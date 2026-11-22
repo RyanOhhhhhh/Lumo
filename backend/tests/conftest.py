@@ -21,6 +21,8 @@ os.environ["ADMIN_NICKNAME"] = "测试管理员"
 # 测试不许碰真的模型：显式清空 key，报告相关的用例自己 monkeypatch
 os.environ["DEEPSEEK_API_KEY"] = ""
 os.environ["REPORT_ENABLED"] = "true"
+# 测试里不要起日报后台线程（用例自己调 run_daily）
+os.environ["DAILY_REPORT_ENABLED"] = "false"
 
 from fastapi.testclient import TestClient  # noqa: E402
 

@@ -1,4 +1,4 @@
-﻿<#
+<#
   start.ps1 — 「留光」开发环境一键启停
 
   用法（在 D:\留光 下）：
@@ -167,6 +167,8 @@ function Start-Backend {
     }
     $out = Join-Path $LogDir 'backend.out.log'
     $err = Join-Path $LogDir 'backend.err.log'
+    # 日志里有中文，固定 UTF-8，免得重定向到文件后变成乱码
+    $env:PYTHONIOENCODING = 'utf-8'
     $proc = Start-Process -FilePath $Python `
         -ArgumentList '-m','uvicorn','app.main:app','--reload','--host','0.0.0.0','--port',"$BackPort" `
         -WorkingDirectory $Backend `

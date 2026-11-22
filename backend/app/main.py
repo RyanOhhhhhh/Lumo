@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -11,13 +13,28 @@ from .api import admin, auth, entries, geo, media, reports
 from .bootstrap import ensure_admin
 from .config import get_settings
 from .db import init_db
+from .services.scheduler import start_daily_scheduler
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # uvicorn 只给自己的 logger 配 handler，这里补一个根 handler，
+    # 让 services/scheduler.py 这类模块的日志也能出现在终端里
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)s:     %(name)s - %(message)s",
+    )
     init_db()
     ensure_admin()
-    yield
+    settings = get_settings()
+    stop = threading.Event()
+    # 日报每天 00:01 自动生成（只日报，周/月/年手动）；开关关掉就不起线程
+    if settings.report_enabled and settings.daily_report_enabled:
+        start_daily_scheduler(stop)
+    try:
+        yield
+    finally:
+        stop.set()
 
 
 def create_app() -> FastAPI:
