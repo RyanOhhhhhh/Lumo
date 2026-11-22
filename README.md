@@ -1,4 +1,6 @@
-# 留光
+# 留光 / Lumo
+
+> 英文名 **Lumo**；仓库：https://github.com/RyanOhhhhhh/Lumo
 
 私人生活记录：写点文字、放几张图，带上时间和地点，之后按时间轴或地图回看。
 
