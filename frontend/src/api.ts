@@ -112,6 +112,26 @@ export interface Report {
   stale: boolean
 }
 
+/**
+ * 极简内存缓存：切页面（路由卸载组件）时不丢，只有写操作才失效。
+ * 手机上每次回到时间轴都重拉接口 + 重下图片，是最费流量的行为。
+ */
+const cache = new Map<string, { at: number; data: unknown }>()
+const CACHE_TTL_MS = 120_000
+
+function invalidateCache(): void {
+  cache.clear()
+}
+
+async function cached<T>(key: string, loader: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key)
+  const now = Date.now()
+  if (hit && now - hit.at < CACHE_TTL_MS) return hit.data as T
+  const data = await loader()
+  cache.set(key, { at: now, data })
+  return data
+}
+
 export const token = {
   get: () => localStorage.getItem(TOKEN_KEY),
   set: (value: string) => localStorage.setItem(TOKEN_KEY, value),
@@ -178,21 +198,36 @@ export const api = {
     if (cursor) params.set('cursor', cursor)
     if (start) params.set('start', start)
     if (end) params.set('end', end)
-    return request<EntryPage>(`/api/entries?${params.toString()}`)
+    const key = `timeline:${params.toString()}`
+    return cached(key, () => request<EntryPage>(`/api/entries?${params.toString()}`))
   },
-  summary: () => request<MonthSummary[]>('/api/entries/summary'),
-  mapPoints: () => request<MapPoints>('/api/entries/map'),
+  summary: () => cached('summary', () => request<MonthSummary[]>('/api/entries/summary')),
+  mapPoints: () => cached('map', () => request<MapPoints>('/api/entries/map')),
   entry: (id: number) => request<Entry>(`/api/entries/${id}`),
   createEntry: (payload: Record<string, unknown>) =>
-    request<Entry>('/api/entries', { method: 'POST', body: JSON.stringify(payload) }),
+    request<Entry>('/api/entries', { method: 'POST', body: JSON.stringify(payload) }).then((entry) => {
+      invalidateCache()
+      return entry
+    }),
   updateEntry: (id: number, payload: Record<string, unknown>) =>
     request<Entry>(`/api/entries/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
-  hideEntry: (id: number) => request<Entry>(`/api/entries/${id}/hide`, { method: 'POST' }),
-  restoreEntry: (id: number) => request<Entry>(`/api/entries/${id}/restore`, { method: 'POST' }),
+  hideEntry: (id: number) =>
+    request<Entry>(`/api/entries/${id}/hide`, { method: 'POST' }).then((entry) => {
+      invalidateCache()
+      return entry
+    }),
+  restoreEntry: (id: number) =>
+    request<Entry>(`/api/entries/${id}/restore`, { method: 'POST' }).then((entry) => {
+      invalidateCache()
+      return entry
+    }),
   deleteEntryWithPassword: (id: number, password: string) =>
     request<Entry>(`/api/entries/${id}/delete`, {
       method: 'POST',
       body: JSON.stringify({ password })
+    }).then((entry) => {
+      invalidateCache()
+      return entry
     }),
   /** 坐标 -> 「宜阳小区 袁州区 宜春市 江西省」。解析不出来时 place_name 为 null。 */
   reverseGeo: (lat: number, lng: number) =>
@@ -206,7 +241,12 @@ export const api = {
   uploadMedia: (entryId: number, file: File) => {
     const form = new FormData()
     form.append('file', file)
-    return request<Media>(`/api/entries/${entryId}/media`, { method: 'POST', body: form })
+    return request<Media>(`/api/entries/${entryId}/media`, { method: 'POST', body: form }).then(
+      (media) => {
+        invalidateCache()
+        return media
+      }
+    )
   },
   /** 报告列表，按周期倒序。 */
   reports: (kind?: string) =>

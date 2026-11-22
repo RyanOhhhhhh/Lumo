@@ -539,7 +539,6 @@ onBeforeUnmount(() => {
                       v-for="media in entry.media"
                       :key="media.id"
                       :src="media.thumb_url"
-                      :srcset="`${media.thumb_url} 480w, ${media.display_url} 2560w`"
                       :sizes="entry.media.length === 1 ? '(max-width: 720px) 92vw, 620px' : '240px'"
                       :width="media.width"
                       :height="media.height"

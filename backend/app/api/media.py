@@ -46,5 +46,5 @@ def get_file(
     return FileResponse(
         path,
         media_type="image/jpeg" if v != "original" else mime,
-        headers={"Cache-Control": "private, max-age=3600"},
+        headers={"Cache-Control": "private, max-age=604800, immutable"},
     )

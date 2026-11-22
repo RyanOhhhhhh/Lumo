@@ -53,10 +53,16 @@ def _sign(media_id: int, variant: str, exp: int) -> str:
     return hmac.new(secret, msg, hashlib.sha256).hexdigest()[:40]
 
 
+# 过期时间按这个粒度对齐：同一时间格内生成的 URL 完全相同，
+# 浏览器才认得出「这是同一张图」，否则每次进页面都换 URL = 每次重新下载。
+_EXP_BUCKET_SECONDS = 6 * 3600
+
+
 def signed_url(media_id: int, variant: str) -> str:
     if variant not in VARIANTS:
         raise ValueError(variant)
-    exp = int(time.time()) + get_settings().media_url_ttl_seconds
+    ttl = get_settings().media_url_ttl_seconds
+    exp = ((int(time.time()) + ttl) // _EXP_BUCKET_SECONDS + 1) * _EXP_BUCKET_SECONDS
     return f"/api/media/{media_id}/file?v={variant}&e={exp}&s={_sign(media_id, variant, exp)}"
 
 
