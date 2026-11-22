@@ -18,6 +18,9 @@ frontend/public/__devlogin.html
 .uv-cache/
 .tmp/
 logs/
+deploy/data/
+deploy/backups/
+deploy/.env
 
 # 本机临时/日志
 *.log

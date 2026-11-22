@@ -95,6 +95,22 @@ cd backend
 .venv\Scripts\python.exe scripts\smoke_api.py   # 端到端冒烟（会真的写一条记录）
 ```
 
+## 部署（N100 / Docker）
+
+服务和数据都装在 N100 上，两个容器：`api`（FastAPI + SQLite + 照片）和 `web`（Caddy 托管前端并反代 `/api`）。
+
+```bash
+# N100 上
+git clone git@github.com:RyanOhhhhhh/Lumo.git /srv/lumo-src
+mkdir -p /srv/lumo && cp -r /srv/lumo-src/deploy/. /srv/lumo/
+cd /srv/lumo && cp .env.example .env && nano .env      # 填 JWT_SECRET / ADMIN_PASSWORD / AMAP_KEY / DEEPSEEK_API_KEY
+mkdir -p data && sudo chown -R 10001:10001 data
+docker compose up -d --build
+```
+
+数据库和照片落在 `/srv/lumo/data/`（宿主机目录，容器删了也不丢）；每日备份用 `deploy/backup.sh`（见文件头）。
+完整步骤、数据迁移、升级回滚、排错表：**`deploy/README.md`**。
+
 ## 注意
 
 - 数据库与图片在 `backend/data/`（已 gitignore），删了就从零开始。

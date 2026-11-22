@@ -1,0 +1,14 @@
+# 跨平台换行：Windows 上编辑、Linux 上跑脚本，shell 脚本必须是 LF，否则报 bad interpreter
+* text=auto
+
+*.sh            text eol=lf
+*.py            text eol=lf
+Dockerfile      text eol=lf
+*.Dockerfile    text eol=lf
+*.yml           text eol=lf
+*.yaml          text eol=lf
+Caddyfile       text eol=lf
+*.md            text eol=lf
+*.ts            text eol=lf
+*.vue           text eol=lf
+*.json          text eol=lf

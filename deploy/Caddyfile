@@ -1,0 +1,38 @@
+# 留光 · Caddy 站点配置
+#
+# 默认只监听 80：局域网（192.168.x.x）和 ZeroTier（10.10.10.x）都能直接访问。
+# 等绑上域名、要 HTTPS 时，把下面 :80 整段换成注释里的域名块即可（Caddy 自动申请证书）。
+
+:80 {
+	encode zstd gzip
+
+	# 后端：/api 下的全部请求（含签名图片 /api/media/...）转给 api 容器
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	# 前端：Vue 单页应用，找不到的路径一律回 index.html（刷新子路由不 404）
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	# 静态资源缓存：带 hash 的文件名，放心长缓存
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+}
+
+# 有域名之后用这一段（记得 compose.yml 里放开 443 端口、并把域名解析到 N100）：
+#
+# lumo.example.com {
+# 	encode zstd gzip
+# 	handle /api/* {
+# 		reverse_proxy api:8000
+# 	}
+# 	handle {
+# 		root * /srv
+# 		try_files {path} /index.html
+# 		file_server
+# 	}
+# }

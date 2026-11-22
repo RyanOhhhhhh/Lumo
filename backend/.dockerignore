@@ -1,0 +1,9 @@
+# 别把开发环境和数据打进镜像
+.venv/
+data/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+*.log

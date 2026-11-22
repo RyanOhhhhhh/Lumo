@@ -1,0 +1,10 @@
+# 构建前端镜像时不要把开发产物和密钥带进去
+.git/
+**/node_modules/
+**/dist/
+backend/.venv/
+backend/data/
+logs/
+*.log
+.env
+deploy/data/
