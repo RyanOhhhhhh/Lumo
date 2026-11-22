@@ -1,4 +1,4 @@
-"""ORM -> 出参。图片地址每次现签，带过期时间。"""
+﻿"""ORM -> 出参。图片地址每次现签，带过期时间。"""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ def media_to_out(
         captured_at=media.captured_at,
         thumb_url=signed_url(media.id, "thumb"),
         display_url=signed_url(media.id, "display"),
+        original_url=signed_url(media.id, "original"),
         applied_location=applied_location,
     )
 

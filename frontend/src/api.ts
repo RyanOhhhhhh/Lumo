@@ -15,6 +15,7 @@ export interface Media {
   captured_at: string | null
   thumb_url: string
   display_url: string
+  original_url: string
   /** 服务端用照片 EXIF 自动补上的地点（上传时才有） */
   applied_location?: AppliedLocation | null
 }

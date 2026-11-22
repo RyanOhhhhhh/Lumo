@@ -130,6 +130,7 @@ class MediaOut(BaseModel):
     captured_at: datetime | None = None
     thumb_url: str
     display_url: str
+    original_url: str
     applied_location: AppliedLocation | None = None
 
 
