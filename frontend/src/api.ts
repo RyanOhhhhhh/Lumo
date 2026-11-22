@@ -49,8 +49,7 @@ export interface MonthSummary {
   cover_thumb_url: string | null
 }
 
-export interface MapPin {
-  id: number
+export interface MapPin {  id: number
   lat: number
   lng: number
   happened_at: string
@@ -86,6 +85,21 @@ export interface User {
   nickname: string
   role: string
   is_active: boolean
+  created_at: string
+}
+
+/** 一段时间（日/周/月/年）的 AI 回顾。 */
+export interface Report {
+  id: number
+  kind: 'daily' | 'weekly' | 'monthly' | 'yearly'
+  period_start: string
+  period_end: string
+  content_md: string
+  model: string
+  tokens_in: number
+  tokens_out: number
+  status: 'pending' | 'done' | 'failed'
+  error: string | null
   created_at: string
 }
 
@@ -165,7 +179,17 @@ export const api = {
     const form = new FormData()
     form.append('file', file)
     return request<Media>(`/api/entries/${entryId}/media`, { method: 'POST', body: form })
-  }
+  },
+  /** 报告列表，按周期倒序。 */
+  reports: (kind?: string) =>
+    request<Report[]>(`/api/reports${kind ? `?kind=${kind}` : ''}`),
+  /** 生成一份报告。没配 Key 时后端返回 503，detail 就是要显示的那句话。 */
+  generateReport: (kind: string, force = false) =>
+    request<Report>('/api/reports/generate', {
+      method: 'POST',
+      body: JSON.stringify({ kind, force })
+    }),
+  deleteReport: (id: number) => request<void>(`/api/reports/${id}`, { method: 'DELETE' })
 }
 
 /** 后端时间是无时区的 UTC，配合 offset 还原成当地钟面时间。 */

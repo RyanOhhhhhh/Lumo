@@ -10,7 +10,15 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -94,3 +102,31 @@ class Media(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     entry: Mapped[Entry] = relationship(back_populates="media")
+
+
+class Report(Base):
+    """一段时间（日/周/月/年）的 AI 回顾。每用户每期只留一份。"""
+
+    __tablename__ = "reports"
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", "period_start", name="uq_report_period"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+
+    kind: Mapped[str] = mapped_column(String(16), default="daily")  # daily|weekly|monthly|yearly
+    period_start: Mapped[datetime] = mapped_column(DateTime, index=True)
+    period_end: Mapped[datetime] = mapped_column(DateTime)
+
+    content_md: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(64), default="")
+    prompt_version: Mapped[str] = mapped_column(String(16), default="v1")
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+
+    # pending 时说明正在生成（或上次中途失败）；failed 时 error 里有原因
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

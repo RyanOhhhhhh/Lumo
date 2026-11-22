@@ -1,4 +1,4 @@
-﻿"""应用入口：uvicorn app.main:app --reload"""
+"""应用入口：uvicorn app.main:app --reload"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api import admin, auth, entries, geo, media
+from .api import admin, auth, entries, geo, media, reports
 from .bootstrap import ensure_admin
 from .config import get_settings
 from .db import init_db
@@ -37,6 +37,7 @@ def create_app() -> FastAPI:
     app.include_router(entries.router)
     app.include_router(media.router)
     app.include_router(geo.router)
+    app.include_router(reports.router)
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict[str, str]:

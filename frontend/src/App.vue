@@ -69,6 +69,13 @@ watch(() => route.fullPath, loadMe)
           </svg>
           <span>地图</span>
         </router-link>
+        <router-link :to="{ name: 'reports' }" class="nav-item" active-class="active">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
+            <circle cx="12" cy="12" r="3.4" />
+          </svg>
+          <span>报告</span>
+        </router-link>
       </nav>
 
       <div class="me">

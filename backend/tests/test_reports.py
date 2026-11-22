@@ -1,0 +1,119 @@
+"""AI 报告：周期切分、事实统计、生成链路。
+
+调用模型的部分用 monkeypatch 替掉，测试不联网、不花钱。
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import reporting
+
+
+def test_period_bounds_daily_weekly_monthly_yearly() -> None:
+    # 2026-11-22 是周日；本地 0 点 = UTC 前一天 16:00
+    daily_start, daily_end = reporting.period_bounds("daily", date(2026, 11, 22))
+    assert daily_start == datetime(2026, 11, 21, 16, 0)
+    assert daily_end == datetime(2026, 11, 22, 16, 0)
+
+    week_start, week_end = reporting.period_bounds("weekly", date(2026, 11, 22))
+    assert week_start == datetime(2026, 11, 15, 16, 0)  # 周一 00:00
+    assert week_end - week_start == timedelta(days=7)
+
+    month_start, month_end = reporting.period_bounds("monthly", date(2026, 11, 22))
+    assert month_start == datetime(2026, 10, 31, 16, 0)
+    assert month_end == datetime(2026, 11, 30, 16, 0)
+
+    year_start, year_end = reporting.period_bounds("yearly", date(2026, 11, 22))
+    assert year_start == datetime(2025, 12, 31, 16, 0)
+    assert year_end == datetime(2026, 12, 31, 16, 0)
+
+
+def test_unknown_kind_rejected() -> None:
+    with pytest.raises(reporting.ReportError):
+        reporting.period_bounds("hourly", date(2026, 11, 22))
+
+
+def test_build_messages_carries_facts_and_material() -> None:
+    facts = {"entry_count": 3, "photo_count": 5, "top_places": [{"place": "橘子洲头", "times": 2}]}
+    messages = reporting.build_messages("daily", facts, "- 11-22 09:06 图书馆 ｜ 测试", "本期记录")
+    assert messages[0]["role"] == "system"
+    assert "不要补充材料里没有的地点" in messages[0]["content"]
+    user_block = messages[1]["content"]
+    assert "日报" in user_block
+    assert '"entry_count": 3' in user_block
+    assert "橘子洲头" in user_block
+    assert "图书馆" in user_block
+
+
+def test_generate_report_without_key_raises(client, admin_headers) -> None:
+    monkey = client.post(
+        "/api/reports/generate",
+        json={"kind": "daily"},
+        headers=admin_headers,
+    )
+    # 没有记录 -> 502（这段时间还没有记录）；有记录但没配 key -> 503
+    assert monkey.status_code in (502, 503)
+    assert "API Key" in monkey.text or "还没有记录" in monkey.text
+
+
+def test_generate_report_saved(client, admin_headers, monkeypatch) -> None:
+    # 造一条今天的记录，保证周期内有数据
+    created = client.post(
+        "/api/entries",
+        json={"content": "测试报告的记录", "tz_offset_minutes": 480},
+        headers=admin_headers,
+    )
+    assert created.status_code == 201, created.text
+
+    # 没有真实 Key，这里给一个假的配置 + 假的模型调用
+    monkeypatch.setattr(
+        reporting,
+        "get_settings",
+        lambda: SimpleNamespace(
+            report_enabled=True,
+            deepseek_api_key="test-key",
+            deepseek_base_url="https://api.deepseek.com/v1",
+            deepseek_model="deepseek-flash",
+            report_material_max_chars=12000,
+            report_timeout_seconds=5.0,
+        ),
+    )
+    monkeypatch.setattr(
+        reporting,
+        "call_deepseek",
+        lambda messages: ("# 今天的回顾\n\n去了趟图书馆。", 128, 64),
+    )
+    resp = client.post(
+        "/api/reports/generate",
+        json={"kind": "daily", "force": True},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "done"
+    assert "图书馆" in body["content_md"]
+    assert body["tokens_in"] == 128
+
+    again = client.post(
+        "/api/reports/generate",
+        json={"kind": "daily", "force": False},
+        headers=admin_headers,
+    )
+    assert again.status_code == 200
+    assert again.json()["id"] == body["id"]  # 已存在就复用，不重复花钱
+
+    listing = client.get("/api/reports", headers=admin_headers)
+    assert listing.status_code == 200
+    assert any(item["id"] == body["id"] for item in listing.json())
+
+    deleted = client.delete(f"/api/reports/{body['id']}", headers=admin_headers)
+    assert deleted.status_code == 204
+
+
+def test_reports_require_auth(client) -> None:
+    assert client.get("/api/reports").status_code == 401
+    assert client.post("/api/reports/generate", json={"kind": "daily"}).status_code == 401

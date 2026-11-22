@@ -1,0 +1,292 @@
+"""AI 报告：把一段时间里的记录整理成一段可读的文字。
+
+设计原则见 docs/决策记录.md 第 11.4 节：
+
+- **默认手动触发**，不后台自动跑；一次调用同步返回，前端按钮转圈即可。
+- **照片默认不发**：`REPORT_INCLUDE_PHOTOS` 打开也只统计张数，不传图片内容。
+- **先算事实再写作**：条数、地点、时段由 SQL/Python 算好，和记录正文一起喂给模型，
+  模型只负责组织语言，减少编造。
+- **分层摘要**：日报←原始记录；周报←日报；月报←周报；年报←月报。
+  下级报告缺失时自动退回原始记录，不会因为「还没生成日报」而无法出周报。
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from datetime import date, datetime, time, timedelta
+from typing import Any
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from ..config import get_settings
+from ..models import Entry, Report, User
+
+# 报告按 +08:00 切分自然日（记录本身仍按各自 happened_tz_offset 显示）
+LOCAL_TZ_OFFSET = 480
+PROMPT_VERSION = "v1"
+
+KIND_LABEL = {"daily": "日报", "weekly": "周报", "monthly": "月报", "yearly": "年报"}
+CHILD_KIND = {"weekly": "daily", "monthly": "weekly", "yearly": "monthly"}
+LENGTH_HINT = {
+    "daily": "300～500 字，3～5 段",
+    "weekly": "500～800 字，4～6 段",
+    "monthly": "600～1000 字，5～7 段",
+    "yearly": "800～1200 字，6～8 段",
+}
+
+
+class ReportError(RuntimeError):
+    """没配 key、没有数据、调用失败都抛这个；API 层据此返回 503 / 502。"""
+
+
+def local_dt(value: datetime, offset_minutes: int | None) -> datetime:
+    return value + timedelta(minutes=offset_minutes or LOCAL_TZ_OFFSET)
+
+
+def period_bounds(kind: str, anchor: date) -> tuple[datetime, datetime]:
+    """返回该周期的 [start, end)，是给数据库用的 UTC naive 时间。"""
+    if kind == "daily":
+        start = datetime.combine(anchor, time.min)
+        end = start + timedelta(days=1)
+    elif kind == "weekly":
+        start = datetime.combine(anchor - timedelta(days=anchor.weekday()), time.min)
+        end = start + timedelta(days=7)
+    elif kind == "monthly":
+        start = datetime(anchor.year, anchor.month, 1)
+        end = (
+            datetime(anchor.year + 1, 1, 1)
+            if anchor.month == 12
+            else datetime(anchor.year, anchor.month + 1, 1)
+        )
+    elif kind == "yearly":
+        start = datetime(anchor.year, 1, 1)
+        end = datetime(anchor.year + 1, 1, 1)
+    else:
+        raise ReportError(f"未知的报告类型：{kind}")
+    shift = timedelta(minutes=LOCAL_TZ_OFFSET)
+    return start - shift, end - shift
+
+
+def collect_facts(
+    db: Session, user: User, start: datetime, end: datetime
+) -> tuple[dict[str, Any], list[Entry]]:
+    entries = list(
+        db.scalars(
+            select(Entry)
+            .options(selectinload(Entry.media))
+            .where(
+                Entry.user_id == user.id,
+                Entry.deleted_at.is_(None),
+                Entry.happened_at >= start,
+                Entry.happened_at < end,
+            )
+            .order_by(Entry.happened_at)
+        ).all()
+    )
+    if not entries:
+        return {}, []
+
+    local = [local_dt(e.happened_at, e.happened_tz_offset) for e in entries]
+    # 地点只取第一段（区县/景点），避免「天安门广场 东城区 北京市」这种重复统计
+    places = Counter(
+        (e.place_name or "").split(" ")[0] for e in entries if e.place_name
+    )
+    hours = Counter(t.hour for t in local)
+    days = Counter(t.date() for t in local)
+
+    facts: dict[str, Any] = {
+        "entry_count": len(entries),
+        "photo_count": sum(len(e.media) for e in entries),
+        "days_with_entries": len(days),
+        "first_local": local[0].strftime("%Y-%m-%d %H:%M"),
+        "last_local": local[-1].strftime("%Y-%m-%d %H:%M"),
+        "top_places": [{"place": p, "times": n} for p, n in places.most_common(5)],
+        "hours": [{"hour": h, "times": n} for h, n in sorted(hours.items())],
+        "busiest_day": (
+            {"date": days.most_common(1)[0][0].isoformat(), "times": days.most_common(1)[0][1]}
+            if days
+            else None
+        ),
+    }
+    return facts, entries
+
+
+def entry_lines(entries: list[Entry], limit_chars: int) -> str:
+    lines: list[str] = []
+    for entry in entries:
+        when = local_dt(entry.happened_at, entry.happened_tz_offset).strftime("%m-%d %H:%M")
+        parts = [f"- {when}"]
+        if entry.place_name:
+            parts.append(entry.place_name)
+        if entry.media:
+            parts.append(f"{len(entry.media)} 张照片")
+        text = (entry.content or "").strip().replace("\n", " ")
+        if text:
+            parts.append(text)
+        lines.append(" ｜ ".join(parts))
+    blob = "\n".join(lines)
+    if len(blob) > limit_chars:
+        blob = blob[:limit_chars] + "\n- （后面的记录太多，已省略）"
+    return blob
+
+
+def child_lines(
+    db: Session, user: User, kind: str, start: datetime, end: datetime
+) -> tuple[str, str] | None:
+    """返回 (标题, 下级报告正文)；没有下级报告时返回 None。"""
+    child_kind = CHILD_KIND.get(kind)
+    if child_kind is None:
+        return None
+    rows = list(
+        db.scalars(
+            select(Report)
+            .where(
+                Report.user_id == user.id,
+                Report.kind == child_kind,
+                Report.status == "done",
+                Report.period_start >= start,
+                Report.period_start < end,
+            )
+            .order_by(Report.period_start)
+        ).all()
+    )
+    if not rows:
+        return None
+    body = "\n\n".join(row.content_md for row in rows if row.content_md)
+    if not body.strip():
+        return None
+    return KIND_LABEL[child_kind], body
+
+
+def build_messages(
+    kind: str, facts: dict[str, Any], material: str, material_label: str
+) -> list[dict[str, str]]:
+    system = (
+        "你是「留光」的整理者，负责把一个人一段时间里的生活记录写成温和、克制的回顾。\n"
+        "硬性要求：\n"
+        "1. 只能用给出的材料，不要补充材料里没有的地点、人物、事件；提到的数字必须与统计一致。\n"
+        "2. 不做心理诊断，不评判生活方式，不写空泛的鸡汤。\n"
+        "3. 最多给一句轻建议，可以不给。\n"
+        "4. 输出 Markdown 纯文本：最多一个一级标题，段落之间空行，不要代码块，不要表格。\n"
+        "5. 用中文，第一人称的旁观视角（「你」或省略主语），不要自称 AI。"
+    )
+    user = (
+        f"报告类型：{KIND_LABEL[kind]}\n"
+        f"篇幅：{LENGTH_HINT[kind]}\n\n"
+        "客观统计（程序算出，请以此为准）：\n"
+        f"{json.dumps(facts, ensure_ascii=False, indent=2)}\n\n"
+        f"{material_label}：\n{material}\n\n"
+        "请据此写成这份报告。"
+    )
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+
+def call_deepseek(messages: list[dict[str, str]]) -> tuple[str, int, int]:
+    settings = get_settings()
+    if not settings.deepseek_api_key:
+        raise ReportError(
+            "还没有配置 DeepSeek API Key：把它写进 backend/.env 的 DEEPSEEK_API_KEY 再重启后端"
+        )
+    url = settings.deepseek_base_url.rstrip("/") + "/chat/completions"
+    payload = {
+        "model": settings.deepseek_model,
+        "messages": messages,
+        "temperature": 0.7,
+        "max_tokens": 1600,
+        "stream": False,
+    }
+    headers = {"Authorization": f"Bearer {settings.deepseek_api_key}"}
+    try:
+        # trust_env=False：本机有系统代理，走代理会 502
+        with httpx.Client(
+            timeout=settings.report_timeout_seconds, trust_env=False
+        ) as client:
+            resp = client.post(url, json=payload, headers=headers)
+    except httpx.HTTPError as exc:
+        raise ReportError(f"调用模型失败：{exc}") from exc
+    if resp.status_code != 200:
+        raise ReportError(f"模型返回 {resp.status_code}：{resp.text[:200]}")
+    data = resp.json()
+    try:
+        text = (data["choices"][0]["message"]["content"] or "").strip()
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ReportError("模型返回里没有正文") from exc
+    if not text:
+        raise ReportError("模型返回了空正文")
+    usage = data.get("usage") or {}
+    return (
+        text,
+        int(usage.get("prompt_tokens") or 0),
+        int(usage.get("completion_tokens") or 0),
+    )
+
+
+def generate_report(
+    db: Session, user: User, kind: str, anchor: date | None = None, force: bool = False
+) -> Report:
+    settings = get_settings()
+    if not settings.report_enabled:
+        raise ReportError("报告功能已关闭（REPORT_ENABLED=false）")
+    # 没配 key 属于配置问题，不是「生成失败」，先在这里挡住，别在库里留下失败记录
+    if not settings.deepseek_api_key:
+        raise ReportError(
+            "还没有配置 DeepSeek API Key：把它写进 backend/.env 的 DEEPSEEK_API_KEY 再重启后端"
+        )
+    start, end = period_bounds(kind, anchor or date.today())
+
+    existing = db.scalar(
+        select(Report).where(
+            Report.user_id == user.id,
+            Report.kind == kind,
+            Report.period_start == start,
+        )
+    )
+    if existing is not None and existing.status == "done" and not force:
+        return existing
+
+    facts, entries = collect_facts(db, user, start, end)
+    if not entries:
+        raise ReportError("这段时间还没有记录")
+
+    material_label = "本期记录"
+    material = entry_lines(entries, settings.report_material_max_chars)
+    child = child_lines(db, user, kind, start, end)
+    if child is not None:
+        material_label, body = child
+        material = body[: settings.report_material_max_chars]
+
+    report = existing or Report(
+        user_id=user.id, kind=kind, period_start=start, period_end=end
+    )
+    report.period_end = end
+    report.status = "pending"
+    report.error = None
+    report.model = settings.deepseek_model
+    report.prompt_version = PROMPT_VERSION
+    db.add(report)
+    db.commit()
+    db.refresh(report)
+
+    try:
+        text, tokens_in, tokens_out = call_deepseek(
+            build_messages(kind, facts, material, material_label)
+        )
+    except ReportError as exc:
+        report.status = "failed"
+        report.error = str(exc)
+        db.commit()
+        raise
+
+    report.content_md = text
+    report.tokens_in = tokens_in
+    report.tokens_out = tokens_out
+    report.status = "done"
+    db.commit()
+    db.refresh(report)
+    return report

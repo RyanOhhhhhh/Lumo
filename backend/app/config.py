@@ -46,6 +46,16 @@ class Settings(BaseSettings):
     geocode_user_agent: str = "liuguang/0.1 (personal photo diary)"
     geocode_timeout_seconds: float = 5.0
 
+    # AI 报告（DeepSeek）。没配 key 时 /api/reports/generate 返回 503，其它功能不受影响。
+    # 照片默认不发（见决策记录 11.4）：这里只留开关，开了也仅统计张数，不传图片。
+    report_enabled: bool = True
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com/v1"
+    deepseek_model: str = "deepseek-flash"
+    report_include_photos: bool = False
+    report_timeout_seconds: float = 120.0
+    report_material_max_chars: int = 12000
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]

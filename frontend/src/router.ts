@@ -5,6 +5,7 @@ import TimelineView from './views/TimelineView.vue'
 import ComposeView from './views/ComposeView.vue'
 import MapView from './views/MapView.vue'
 import EntryDetailView from './views/EntryDetailView.vue'
+import ReportsView from './views/ReportsView.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -14,6 +15,7 @@ export const router = createRouter({
     { path: '/new', name: 'compose', component: ComposeView },
     { path: '/map', name: 'map', component: MapView },
     { path: '/entry/:id', name: 'entry', component: EntryDetailView },
+    { path: '/reports', name: 'reports', component: ReportsView },
     { path: '/login', name: 'login', component: LoginView, meta: { bare: true } },
     { path: '/:pathMatch(.*)*', redirect: { name: 'timeline' } }
   ]

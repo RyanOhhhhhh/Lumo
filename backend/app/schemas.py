@@ -7,7 +7,8 @@ happened_tz_offset（分钟）还原，前端自己格式化。
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -215,3 +216,27 @@ class PhotoLocationOut(BaseModel):
     lat: float | None = None
     lng: float | None = None
     captured_at: str | None = None
+
+
+# ---------- AI 报告 ----------
+
+class ReportOut(ORMModel):
+    id: int
+    kind: str
+    period_start: datetime
+    period_end: datetime
+    content_md: str = ""
+    model: str = ""
+    tokens_in: int = 0
+    tokens_out: int = 0
+    status: str
+    error: str | None = None
+    created_at: datetime
+
+
+class ReportGenerateIn(BaseModel):
+    """生成请求：不传 anchor 就用今天所在的自然周期。"""
+
+    kind: Literal["daily", "weekly", "monthly", "yearly"] = "daily"
+    anchor: date | None = None
+    force: bool = False

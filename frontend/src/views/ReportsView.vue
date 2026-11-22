@@ -1,0 +1,357 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { ApiError, api, type Report } from '../api'
+import { renderMarkdown } from '../md'
+
+type Kind = 'daily' | 'weekly' | 'monthly' | 'yearly'
+
+const KINDS: { key: Kind; label: string; single: string }[] = [
+  { key: 'daily', label: '日报', single: '今天' },
+  { key: 'weekly', label: '周报', single: '本周' },
+  { key: 'monthly', label: '月报', single: '本月' },
+  { key: 'yearly', label: '年报', single: '今年' }
+]
+
+const kind = ref<Kind>('daily')
+const reports = ref<Report[]>([])
+const loading = ref(false)
+const busy = ref(false)
+const error = ref('')
+
+const kindMeta = computed(() => KINDS.find((k) => k.key === kind.value)!)
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    reports.value = await api.reports(kind.value)
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '报告列表加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function generate() {
+  busy.value = true
+  error.value = ''
+  try {
+    const report = await api.generateReport(kind.value)
+    const index = reports.value.findIndex((item) => item.id === report.id)
+    if (index >= 0) reports.value.splice(index, 1, report)
+    else reports.value.unshift(report)
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '生成失败，稍后再试'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function remove(report: Report) {
+  if (!window.confirm(`删除${kindMeta.value.label}（${periodText(report)}）？`)) return
+  try {
+    await api.deleteReport(report.id)
+    reports.value = reports.value.filter((item) => item.id !== report.id)
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '删除失败'
+  }
+}
+
+/** 周期起止是 UTC，报告按 +08:00 切日，这里换算成本地日期显示。 */
+function localDate(iso: string): Date {
+  const base = new Date(iso.endsWith('Z') ? iso : `${iso}Z`)
+  return new Date(base.getTime() + 8 * 3600_000)
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function periodText(report: Report): string {
+  const start = localDate(report.period_start)
+  const end = new Date(localDate(report.period_end).getTime() - 24 * 3600_000)
+  const [y, m, d] = [start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate()]
+  if (report.kind === 'yearly') return `${y} 年`
+  if (report.kind === 'monthly') return `${y} 年 ${m} 月`
+  if (report.kind === 'weekly') {
+    const tail = `${pad(end.getUTCMonth() + 1)}-${pad(end.getUTCDate())}`
+    return `${pad(m)}-${pad(d)} ~ ${tail}`
+  }
+  return `${y}-${pad(m)}-${pad(d)}`
+}
+
+function statusText(status: Report['status']): string {
+  if (status === 'done') return '已完成'
+  if (status === 'failed') return '失败'
+  return '生成中'
+}
+
+const emptyHint = computed(() => `还没有${kindMeta.value.label}。点右上角「生成${kindMeta.value.label}」试一份。`)
+
+onMounted(load)
+watch(kind, load)
+</script>
+
+<template>
+  <section class="page">
+    <header class="page-head">
+      <div>
+        <h1>报告</h1>
+        <p class="sub">把记录交给 AI 写成回顾。默认只发文字，不发照片；每份报告可单独删除。</p>
+      </div>
+      <div class="head-actions">
+        <button class="primary" :disabled="busy" @click="generate">
+          {{ busy ? '生成中…' : `生成${kindMeta.label}（${kindMeta.single}）` }}
+        </button>
+      </div>
+    </header>
+
+    <div class="tabs">
+      <button
+        v-for="item in KINDS"
+        :key="item.key"
+        class="tab"
+        :class="{ active: item.key === kind }"
+        @click="kind = item.key"
+      >
+        {{ item.label }}
+      </button>
+    </div>
+
+    <p v-if="error" class="error">
+      {{ error }}
+      <span v-if="error.includes('API Key')" class="error-hint">
+        在 <code>backend/.env</code> 里加一行 <code>DEEPSEEK_API_KEY=你的 key</code>，然后重启后端。
+      </span>
+    </p>
+
+    <p v-if="loading" class="hint">读取中…</p>
+    <p v-else-if="!reports.length && !error" class="hint">{{ emptyHint }}</p>
+
+    <article v-for="report in reports" :key="report.id" class="card">
+      <header class="card-head">
+        <b class="period">{{ periodText(report) }}</b>
+        <span class="badge" :class="report.status">{{ statusText(report.status) }}</span>
+        <span class="grow"></span>
+        <span v-if="report.status === 'done'" class="meta">
+          {{ report.tokens_out }} tokens · {{ report.model }}
+        </span>
+        <button class="link" @click="remove(report)">删除</button>
+      </header>
+
+      <div v-if="report.status === 'done'" class="md" v-html="renderMarkdown(report.content_md)"></div>
+      <p v-else class="hint">{{ report.error || '正在生成，稍后刷新看看。' }}</p>
+    </article>
+
+    <p class="foot">
+      模型 {{ 'deepseek-flash' }}，日报约 0.002 元、月报年报约 0.02 元。报告可以重复生成，同一周期只保留一份。
+    </p>
+  </section>
+</template>
+
+<style scoped>
+.page {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 18px 14px 40px;
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  row-gap: 8px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 22px;
+  color: #3d2c1e;
+}
+
+.sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #9a8878;
+  line-height: 1.5;
+}
+
+.head-actions {
+  margin-left: auto;
+}
+
+.primary {
+  padding: 8px 14px;
+  border: none;
+  border-radius: 999px;
+  background: #3d2c1e;
+  color: #fff7ee;
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  margin: 16px 0 14px;
+}
+
+.tab {
+  padding: 6px 14px;
+  border: 1px solid #ece2d6;
+  border-radius: 999px;
+  background: #fff;
+  color: #7a6a5c;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tab.active {
+  background: #3d2c1e;
+  border-color: #3d2c1e;
+  color: #fff7ee;
+}
+
+.error {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fdf0ec;
+  color: #b4452f;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.error-hint {
+  display: block;
+  margin-top: 4px;
+  color: #8a5a4a;
+}
+
+.hint {
+  color: #9a8878;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.card {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border: 1px solid #f0e8de;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.period {
+  color: #3d2c1e;
+  font-size: 14px;
+}
+
+.badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: #f3ece2;
+  color: #8a7663;
+}
+
+.badge.done {
+  background: #eaf3ea;
+  color: #4b7a4b;
+}
+
+.badge.failed {
+  background: #fdf0ec;
+  color: #b4452f;
+}
+
+.grow {
+  flex: 1;
+}
+
+.meta {
+  font-size: 11.5px;
+  color: #b3a294;
+}
+
+.link {
+  border: none;
+  background: none;
+  color: #b3a294;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.link:hover {
+  color: #b4452f;
+}
+
+.md {
+  color: #4a3a2c;
+  font-size: 14.5px;
+  line-height: 1.85;
+}
+
+.md :deep(h2) {
+  margin: 4px 0 10px;
+  font-size: 17px;
+  color: #3d2c1e;
+}
+
+.md :deep(h3),
+.md :deep(h4),
+.md :deep(h5) {
+  margin: 12px 0 6px;
+  font-size: 15px;
+  color: #3d2c1e;
+}
+
+.md :deep(p) {
+  margin: 0 0 10px;
+}
+
+.md :deep(ul) {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+
+.md :deep(li) {
+  margin: 2px 0;
+}
+
+.md :deep(blockquote) {
+  margin: 0 0 10px;
+  padding-left: 12px;
+  border-left: 3px solid #ece2d6;
+  color: #7a6a5c;
+}
+
+.md :deep(code) {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #f6f1ea;
+  font-size: 13px;
+}
+
+.foot {
+  margin-top: 18px;
+  font-size: 12px;
+  color: #b3a294;
+  line-height: 1.7;
+}
+</style>
