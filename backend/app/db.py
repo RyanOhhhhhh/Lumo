@@ -1,0 +1,69 @@
+"""数据库连接与会话管理。
+
+v1 用 create_all 建表，先不引入 Alembic——表结构在 MVP 阶段还会动，
+等第一次需要保数据升级时再加迁移脚本（见 docs/决策记录.md 第 3 节）。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+from .config import get_settings
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+_settings = get_settings()
+
+engine = create_engine(
+    _settings.database_url,
+    connect_args={"check_same_thread": False},
+    pool_pre_ping=True,
+)
+
+
+@event.listens_for(engine, "connect")
+def _sqlite_pragmas(dbapi_connection, _record) -> None:  # type: ignore[no-untyped-def]
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.execute("PRAGMA synchronous=NORMAL")
+    cursor.close()
+
+
+SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def get_db() -> Iterator[Session]:
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def _ensure_columns() -> None:
+    """SQLite 轻量迁移：create_all 只建新表，不会给老表补列，这里按需补。
+
+    MVP 阶段约定：只做「加列 / 加索引」这类幂等的小改动；一旦需要改列类型
+    或搬数据，就正式引入 Alembic（见 docs/决策记录.md 第 3 节）。
+    """
+    with engine.begin() as conn:
+        columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(users)")}
+        if "username" not in columns:
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN username VARCHAR(64)")
+        conn.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"
+        )
+
+
+def init_db() -> None:
+    from . import models  # noqa: F401  确保模型已注册
+
+    Base.metadata.create_all(bind=engine)
+    _ensure_columns()

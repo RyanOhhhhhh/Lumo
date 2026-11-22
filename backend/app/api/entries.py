@@ -1,0 +1,400 @@
+"""记录 CRUD + 图片上传 + 时间轴分页。
+
+所有查询都以 user_id 过滤——这是多用户数据隔离的唯一入口，别绕过。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from ..config import get_settings
+from ..db import get_db
+from ..deps import get_current_user
+from ..models import Entry, Media, User
+from ..schemas import (
+    AppliedLocation,
+    EntryCreate,
+    EntryOut,
+    EntryPage,
+    EntryPatch,
+    MapPin,
+    MapPoints,
+    MediaOut,
+    MonthSummary,
+)
+from ..serializers import entry_to_out, media_to_out
+from ..services import geocode, images, storage
+from ..services.storage import signed_url
+
+router = APIRouter(prefix="/api/entries", tags=["entries"])
+
+DEFAULT_TZ = 480  # 东八区，用户没给偏移时的兜底
+
+
+def _split_time(dt: datetime, tz_offset: int | None) -> tuple[datetime, int]:
+    """返回 (UTC naive, 偏移分钟)。带时区的直接用，不带时区的按给定偏移当本地时间。"""
+    if dt.tzinfo is not None:
+        offset = int(dt.utcoffset().total_seconds() // 60)
+        return dt.astimezone(timezone.utc).replace(tzinfo=None), offset
+    offset = tz_offset if tz_offset is not None else DEFAULT_TZ
+    return dt - timedelta(minutes=offset), offset
+
+
+def _normalize_coord(lat: float | None, lng: float | None, system: str):
+    """数据库只存 WGS84；地图选点传进来的 GCJ-02 在这里一次转干净。"""
+    if lat is None or lng is None:
+        return None, None, "wgs84"
+    if system == "gcj02":
+        from ..services.geo import gcj02_to_wgs84
+
+        lng, lat = gcj02_to_wgs84(lng, lat)
+    return lat, lng, "wgs84"
+
+
+def _encode_cursor(entry: Entry) -> str:
+    raw = f"{entry.happened_at.isoformat()}|{entry.id}"
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, int]:
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode()).decode()
+        iso, _, entry_id = raw.rpartition("|")
+        return datetime.fromisoformat(iso), int(entry_id)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "分页参数不对") from exc
+
+
+def _own_entry(db: Session, user: User, entry_id: int) -> Entry:
+    entry = db.scalar(
+        select(Entry)
+        .options(selectinload(Entry.media))
+        .where(
+            Entry.id == entry_id,
+            Entry.user_id == user.id,
+            Entry.deleted_at.is_(None),
+        )
+    )
+    if entry is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "记录不存在")
+    return entry
+
+
+@router.post("", response_model=EntryOut, status_code=status.HTTP_201_CREATED)
+def create_entry(
+    payload: EntryCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntryOut:
+    if payload.happened_at is None:
+        # 前端默认不填时间：记成「收到请求的那一刻」，
+        # 偏移必须用客户端给的（拿 UTC 的 0 去存会让时间轴差 8 小时）
+        offset = payload.tz_offset_minutes if payload.tz_offset_minutes is not None else DEFAULT_TZ
+        happened_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    else:
+        happened_at, offset = _split_time(payload.happened_at, payload.tz_offset_minutes)
+    lat, lng, system = _normalize_coord(payload.lat, payload.lng, payload.coord_system)
+    entry = Entry(
+        user_id=user.id,
+        content=(payload.content or "").strip(),
+        happened_at=happened_at,
+        happened_tz_offset=offset,
+        lat=lat,
+        lng=lng,
+        coord_system=system,
+        place_name=payload.place_name,
+        mood=payload.mood,
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    return entry_to_out(entry)
+
+
+@router.get("", response_model=EntryPage)
+def list_entries(
+    limit: int = Query(20, ge=1, le=100),
+    cursor: str | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntryPage:
+    query = (
+        select(Entry)
+        .options(selectinload(Entry.media))
+        .where(Entry.user_id == user.id, Entry.deleted_at.is_(None))
+    )
+    # 时间区间条件同时用于总数统计
+    range_filters = []
+    if start is not None:
+        start_at = _split_time(start, None)[0]
+        query = query.where(Entry.happened_at >= start_at)
+        range_filters.append(Entry.happened_at >= start_at)
+    if end is not None:
+        end_at = _split_time(end, None)[0]
+        query = query.where(Entry.happened_at < end_at)
+        range_filters.append(Entry.happened_at < end_at)
+    if cursor:
+        last_at, last_id = _decode_cursor(cursor)
+        query = query.where(
+            (Entry.happened_at < last_at)
+            | ((Entry.happened_at == last_at) & (Entry.id < last_id))
+        )
+    rows = db.scalars(
+        query.order_by(Entry.happened_at.desc(), Entry.id.desc()).limit(limit + 1)
+    ).all()
+    has_more = len(rows) > limit
+    items = rows[:limit]
+    total = db.scalar(
+        select(func.count(Entry.id)).where(
+            Entry.user_id == user.id, Entry.deleted_at.is_(None), *range_filters
+        )
+    )
+    return EntryPage(
+        items=[entry_to_out(e) for e in items],
+        next_cursor=_encode_cursor(items[-1]) if has_more and items else None,
+        total=int(total or 0),
+    )
+
+
+@router.get("/summary", response_model=list[MonthSummary])
+def timeline_summary(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[MonthSummary]:
+    """时间轴首屏用：按月聚合，只给条数、最近一条时间和一张封面缩略图。
+
+    按**记录自己的时区偏移**归月，不按服务器时区，否则月初月末的记录会串月。
+    这里把记录的时间列全扫一遍再在 Python 里分组，只在首屏调一次；
+    将来真到十万级再换 SQL 侧 strftime 聚合。
+    """
+    rows = db.execute(
+        select(Entry.id, Entry.happened_at, Entry.happened_tz_offset)
+        .where(Entry.user_id == user.id, Entry.deleted_at.is_(None))
+        .order_by(Entry.happened_at.desc(), Entry.id.desc())
+    ).all()
+
+    months: dict[tuple[int, int], dict] = {}
+    for entry_id, happened_at, offset in rows:
+        local = happened_at + timedelta(minutes=offset or 0)
+        key = (local.year, local.month)
+        bucket = months.get(key)
+        if bucket is None:
+            months[key] = {
+                "count": 1,
+                "latest_id": entry_id,
+                "latest_at": happened_at,
+                "offset": offset or 0,
+            }
+        else:
+            bucket["count"] += 1
+
+    # 每个月的封面 = 该月最新一条记录的第一张图（只签缩略图，不签大图）
+    covers: dict[int, int] = {}
+    latest_ids = [bucket["latest_id"] for bucket in months.values()]
+    if latest_ids:
+        media_rows = db.execute(
+            select(Media.entry_id, Media.id)
+            .where(Media.user_id == user.id, Media.entry_id.in_(latest_ids))
+            .order_by(Media.entry_id, Media.sort, Media.id)
+        ).all()
+        for entry_id, media_id in media_rows:
+            covers.setdefault(entry_id, media_id)
+
+    out: list[MonthSummary] = []
+    for (year, month), bucket in sorted(months.items(), key=lambda item: item[0], reverse=True):
+        cover_id = covers.get(bucket["latest_id"])
+        out.append(
+            MonthSummary(
+                year=year,
+                month=month,
+                count=bucket["count"],
+                latest_at=bucket["latest_at"],
+                latest_tz_offset=bucket["offset"],
+                cover_thumb_url=signed_url(cover_id, "thumb") if cover_id else None,
+            )
+        )
+    return out
+
+
+@router.get("/map", response_model=MapPoints)
+def map_points(
+    limit: int = Query(2000, ge=1, le=5000),
+    start: datetime | None = None,
+    end: datetime | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MapPoints:
+    """地图视图用：只返回有坐标的记录，省掉正文和多余字段。
+
+    注意这个路由必须排在 /{entry_id} 前面，否则 "map" 会被当成 id 解析。
+    """
+    query = (
+        select(Entry)
+        .options(selectinload(Entry.media))
+        .where(
+            Entry.user_id == user.id,
+            Entry.deleted_at.is_(None),
+            Entry.lat.is_not(None),
+            Entry.lng.is_not(None),
+        )
+    )
+    if start is not None:
+        query = query.where(Entry.happened_at >= _split_time(start, None)[0])
+    if end is not None:
+        query = query.where(Entry.happened_at < _split_time(end, None)[0])
+    rows = db.scalars(query.order_by(Entry.happened_at.desc()).limit(limit)).all()
+    items = [
+        MapPin(
+            id=entry.id,
+            lat=entry.lat or 0.0,
+            lng=entry.lng or 0.0,
+            happened_at=entry.happened_at,
+            happened_tz_offset=entry.happened_tz_offset,
+            place_name=entry.place_name,
+            content=entry.content[:120],
+            thumb_url=signed_url(entry.media[0].id, "thumb") if entry.media else None,
+            display_url=signed_url(entry.media[0].id, "display") if entry.media else None,
+            media_count=len(entry.media),
+        )
+        for entry in rows
+    ]
+    return MapPoints(items=items, total=len(items))
+
+
+@router.get("/{entry_id}", response_model=EntryOut)
+def get_entry(
+    entry_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntryOut:
+    return entry_to_out(_own_entry(db, user, entry_id))
+
+
+@router.patch("/{entry_id}", response_model=EntryOut)
+def patch_entry(
+    entry_id: int,
+    payload: EntryPatch,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntryOut:
+    entry = _own_entry(db, user, entry_id)
+    if payload.content is not None:
+        entry.content = payload.content.strip()
+    if payload.happened_at is not None:
+        entry.happened_at, entry.happened_tz_offset = _split_time(
+            payload.happened_at, payload.tz_offset_minutes
+        )
+    elif payload.tz_offset_minutes is not None:
+        entry.happened_tz_offset = payload.tz_offset_minutes
+    if payload.lat is not None or payload.lng is not None:
+        entry.lat, entry.lng, entry.coord_system = _normalize_coord(
+            payload.lat, payload.lng, payload.coord_system or "wgs84"
+        )
+    if payload.place_name is not None:
+        entry.place_name = payload.place_name
+    if payload.mood is not None:
+        entry.mood = payload.mood
+    db.commit()
+    db.refresh(entry)
+    return entry_to_out(entry)
+
+
+@router.delete("/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_entry(
+    entry_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    entry = _own_entry(db, user, entry_id)
+    entry.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+
+
+@router.post("/{entry_id}/media", response_model=MediaOut, status_code=status.HTTP_201_CREATED)
+def upload_media(
+    entry_id: int,
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MediaOut:
+    entry = _own_entry(db, user, entry_id)
+    settings = get_settings()
+    data = file.file.read()
+    if not data:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "空文件")
+    if len(data) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"图片超过 {settings.max_upload_mb}MB",
+        )
+    try:
+        rendered = images.render(data, settings.thumb_size, settings.display_max_size)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "这张图我读不出来") from exc
+
+    original_key = storage.new_key(user.id, rendered.original_ext)
+    display_key = storage.new_key(user.id, ".jpg")
+    thumb_key = storage.new_key(user.id, ".jpg")
+    storage.write_bytes(original_key, data)
+    storage.write_bytes(display_key, rendered.display)
+    storage.write_bytes(thumb_key, rendered.thumb)
+
+    is_first_media = len(entry.media) == 0
+    media = Media(
+        user_id=user.id,
+        entry_id=entry.id,
+        original_key=original_key,
+        display_key=display_key,
+        thumb_key=thumb_key,
+        mime=rendered.mime,
+        byte_size=len(data),
+        width=rendered.width,
+        height=rendered.height,
+        captured_at=rendered.captured_at,
+        captured_tz_offset=rendered.captured_tz_offset,
+        exif_json=json.dumps(rendered.exif, ensure_ascii=False) if rendered.exif else None,
+        sort=len(entry.media),
+    )
+    db.add(media)
+
+    # 需求：地点不手填。用户没选地点时，用第一张照片自带的拍摄地点补上。
+    applied: AppliedLocation | None = None
+    gps = (rendered.exif or {}).get("gps") or {}
+    if is_first_media and entry.lat is None and entry.lng is None and gps.get("lat") is not None:
+        entry.lat = float(gps["lat"])
+        entry.lng = float(gps["lng"])
+        entry.coord_system = "wgs84"
+        if not entry.place_name:
+            entry.place_name = geocode.reverse(entry.lat, entry.lng)
+        applied = AppliedLocation(
+            lat=entry.lat, lng=entry.lng, place_name=entry.place_name
+        )
+
+    db.commit()
+    db.refresh(media)
+    return media_to_out(media, applied)
+
+
+@router.delete("/{entry_id}/media/{media_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_media(
+    entry_id: int,
+    media_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    entry = _own_entry(db, user, entry_id)
+    media = next((m for m in entry.media if m.id == media_id), None)
+    if media is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "图片不存在")
+    storage.remove_keys(media.original_key, media.display_key, media.thumb_key)
+    db.delete(media)
+    db.commit()

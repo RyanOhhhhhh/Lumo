@@ -1,0 +1,427 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+import { api, type MapPin } from '../api'
+import { TILE_OPTIONS, TILE_URL, toDisplay } from '../mapTiles'
+import { readMapView, writeMapView } from '../mapState'
+
+const router = useRouter()
+const container = ref<HTMLDivElement | null>(null)
+const pins = ref<MapPin[]>([])
+const loading = ref(false)
+const error = ref('')
+
+let map: L.Map | null = null
+let markers: L.LayerGroup | null = null
+// 缩放到不同层级时把照片换个尺寸，像地图相册那样
+let sizeBucket = 0
+let resizeObserver: ResizeObserver | null = null
+// 用户自己拖过地图之后，就不再因为窗口变化把他拽回原来的视野
+let userMoved = false
+// 上次离开地图时停在哪：有就恢复，没有就按记录范围自动框一次
+let restoredView = false
+
+const SIZE_BUCKETS = [
+  { maxZoom: 10, size: 72 },
+  { maxZoom: 13, size: 88 },
+  { maxZoom: 22, size: 104 }
+]
+
+function thumbSize(): number {
+  const zoom = map?.getZoom() ?? 4
+  const bucket = SIZE_BUCKETS.findIndex((item) => zoom <= item.maxZoom)
+  sizeBucket = bucket < 0 ? SIZE_BUCKETS.length - 1 : bucket
+  return SIZE_BUCKETS[sizeBucket].size
+}
+
+interface Cluster {
+  pin: MapPin
+  members: MapPin[]
+  point: L.Point
+}
+
+/** 缩小时屏幕上挨在一起的记录合成一个，只留最新的那条当代表 */
+function clusterPins(list: MapPin[], size: number): Cluster[] {
+  if (!map) return []
+  const threshold = size * 1.15
+  const sorted = [...list].sort(
+    (a, b) => Date.parse(b.happened_at) - Date.parse(a.happened_at)
+  )
+  const clusters: Cluster[] = []
+  for (const pin of sorted) {
+    const [lat, lng] = toDisplay(pin.lat, pin.lng)
+    const point = map.latLngToContainerPoint(L.latLng(lat, lng))
+    const near = clusters.find((item) => item.point.distanceTo(point) <= threshold)
+    if (near) near.members.push(pin)
+    else clusters.push({ pin, members: [pin], point })
+  }
+  return clusters
+}
+
+function photoIcon(pin: MapPin, size: number, count: number): L.DivIcon {
+  if (!pin.thumb_url) {
+    return L.divIcon({
+      className: 'lg-pin',
+      html: '<i></i>',
+      iconSize: [18, 18],
+      iconAnchor: [9, 9]
+    })
+  }
+  // 合在一起时右下角挂个数字，告诉用户下面还压着几张
+  const badge = count > 1 ? `<i class="lg-badge">${count}</i>` : ''
+  return L.divIcon({
+    className: 'lg-photo',
+    html: `<img src="${pin.thumb_url}" style="width:${size}px;height:${size}px" alt="" />${badge}`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2]
+  })
+}
+
+function openCluster(cluster: Cluster) {
+  if (!map) return
+  if (cluster.members.length > 1) {
+    // 合着的就放大把它们拆开；已经很近了就再推两级
+    if (map.getZoom() >= 13) {
+      const [lat, lng] = toDisplay(cluster.pin.lat, cluster.pin.lng)
+      map.flyTo([lat, lng], Math.min(map.getZoom() + 2, 18))
+    } else {
+      const bounds = L.latLngBounds(
+        cluster.members.map((pin) => {
+          const [lat, lng] = toDisplay(pin.lat, pin.lng)
+          return [lat, lng] as [number, number]
+        })
+      )
+      map.flyToBounds(bounds, { padding: [90, 90], maxZoom: 14 })
+    }
+    return
+  }
+  router.push({ name: 'entry', params: { id: cluster.pin.id } })
+}
+
+function draw() {
+  if (!map) return
+  markers?.remove()
+  markers = L.layerGroup().addTo(map)
+  const size = thumbSize()
+
+  for (const cluster of clusterPins(pins.value, size)) {
+    const [lat, lng] = toDisplay(cluster.pin.lat, cluster.pin.lng)
+    const marker = L.marker([lat, lng], {
+      icon: photoIcon(cluster.pin, size, cluster.members.length),
+      riseOnHover: true
+    })
+    marker.on('click', () => openCluster(cluster))
+    markers.addLayer(marker)
+  }
+}
+
+let drawTimer: number | undefined
+function scheduleDraw() {
+  if (drawTimer) window.clearTimeout(drawTimer)
+  drawTimer = window.setTimeout(() => draw(), 120)
+}
+
+let saveTimer: number | undefined
+/** 记住当前视野：切模块、点进记录再回来都停在这里 */
+function saveView() {
+  if (!map) return
+  if (saveTimer) window.clearTimeout(saveTimer)
+  saveTimer = window.setTimeout(() => writeCurrentView(), 250)
+}
+
+function writeCurrentView() {
+  if (!map) return
+  const center = map.getCenter()
+  writeMapView({ lat: center.lat, lng: center.lng, zoom: map.getZoom() })
+}
+
+function fitView() {
+  if (!map) return
+  if (pins.value.length === 1) {
+    const [lat, lng] = toDisplay(pins.value[0].lat, pins.value[0].lng)
+    map.setView([lat, lng], 13)
+  } else if (pins.value.length > 1) {
+    const bounds = L.latLngBounds(
+      pins.value.map((pin) => {
+        const [lat, lng] = toDisplay(pin.lat, pin.lng)
+        return [lat, lng] as [number, number]
+      })
+    )
+    map.fitBounds(bounds, { padding: [56, 56], maxZoom: 15 })
+  }
+}
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const result = await api.mapPoints()
+    pins.value = result.items
+    draw()
+    if (!restoredView) fitView()
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  if (!container.value) return
+  const saved = readMapView()
+  if (saved) {
+    restoredView = true
+    // 恢复的视野就是用户自己选的，别再让窗口变化去 fitView 打扰他
+    userMoved = true
+  }
+  map = L.map(container.value, {
+    center: saved ? [saved.lat, saved.lng] : [34.5, 108.0],
+    zoom: saved ? saved.zoom : 4,
+    // 这几项决定了滚轮缩放的手感：默认按整档跳，一格就是一级，
+    // 国内地图要一级一级放大看着很僵。放开到 0.25 一档、0.5 一级就顺了。
+    zoomSnap: 0.25,
+    zoomDelta: 0.5,
+    wheelPxPerZoomLevel: 120,
+    wheelDebounceTime: 30,
+    zoomAnimation: true,
+    fadeAnimation: true,
+    markerZoomAnimation: true,
+    zoomControl: true,
+    worldCopyJump: true
+  })
+  L.tileLayer(TILE_URL, TILE_OPTIONS).addTo(map)
+  map.on('dragstart', () => {
+    userMoved = true
+  })
+  // 缩放、平移都会改变照片在屏幕上的距离：重新算一次要不要合并
+  map.on('zoomend moveend', () => {
+    scheduleDraw()
+    saveView()
+  })
+  // 手机横竖屏切换、窗口拉伸、侧栏折叠都会改容器尺寸，
+  // 不通知 Leaflet 的话瓦片和标记会按旧尺寸摆放，照片跑到屏幕外
+  resizeObserver = new ResizeObserver(() => {
+    map?.invalidateSize()
+    if (!userMoved) fitView()
+  })
+  resizeObserver.observe(container.value)
+  load()
+})
+
+onBeforeUnmount(() => {
+  if (drawTimer) window.clearTimeout(drawTimer)
+  if (saveTimer) window.clearTimeout(saveTimer)
+  // 卸载前把最后一帧的视野写掉，否则刚拖完就点进记录会丢掉这次移动
+  writeCurrentView()
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  map?.remove()
+  map = null
+})
+</script>
+
+<template>
+  <div class="map-page">
+    <header class="page-head">
+      <div>
+        <h1>地图</h1>
+        <p>按定位看自己去过的地方，点照片看记录</p>
+      </div>
+      <div class="head-actions">
+        <span v-if="pins.length" class="count">{{ pins.length }} 条记录</span>
+        <button class="ghost" :disabled="loading" @click="load">
+          {{ loading ? '刷新中…' : '刷新' }}
+        </button>
+      </div>
+    </header>
+
+    <div class="map-wrap">
+      <div ref="container" class="map"></div>
+
+      <p v-if="error" class="error">{{ error }}</p>
+
+      <div v-if="!loading && !error && !pins.length" class="empty-tip">
+        还没有带定位的记录。发布时选一下位置，这里就会多一张照片。
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.map-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 100dvh;
+}
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 24px 12px;
+}
+.page-head h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.page-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #a89a8c;
+}
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.count {
+  font-size: 13px;
+  color: #a89a8c;
+}
+.ghost {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid #e6ded4;
+  background: #fff;
+  color: #7a6a5c;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ghost:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.map-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 420px;
+  margin: 0 24px 24px;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid #efe6db;
+  background: #f6f1ea;
+}
+.map {
+  width: 100%;
+  height: 100%;
+  min-height: 420px;
+}
+.error {
+  position: absolute;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: #fdecea;
+  color: #c0392b;
+  font-size: 13px;
+}
+.empty-tip {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(61, 44, 30, 0.86);
+  color: #fff7ee;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .map-page {
+    height: 100dvh;
+  }
+  .map-wrap {
+    flex: 1;
+    min-height: 0;
+    margin: 0 12px 12px;
+    border-radius: 14px;
+  }
+  .map {
+    min-height: 0;
+  }
+  .page-head {
+    padding: 14px 14px 10px;
+  }
+  .empty-tip {
+    white-space: normal;
+    width: max-content;
+    max-width: calc(100% - 24px);
+    text-align: center;
+    border-radius: 14px;
+  }
+}
+</style>
+
+<style>
+/* Leaflet 注入的 DOM 不受 scoped 约束，这几个类必须放全局 */
+.lg-pin {
+  background: none;
+  border: none;
+}
+.lg-pin i {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 2px;
+  border-radius: 50%;
+  background: #3d2c1e;
+  border: 3px solid #fff;
+  box-shadow: 0 2px 8px rgba(60, 40, 20, 0.4);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+.lg-pin i:hover {
+  transform: scale(1.18);
+}
+
+/* 地图相册的照片针：白边 + 阴影，放大纸片感 */
+.lg-photo {
+  background: none;
+  border: none;
+}
+.lg-photo img {
+  display: block;
+  object-fit: cover;
+  border-radius: 16px;
+  border: 4px solid #fff;
+  box-shadow: 0 6px 18px rgba(60, 40, 20, 0.38);
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.lg-photo:hover img {
+  transform: scale(1.08);
+  box-shadow: 0 10px 24px rgba(60, 40, 20, 0.45);
+}
+/* 合在一起时右下角的张数 */
+.lg-badge {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: #3d2c1e;
+  color: #fff7ee;
+  font-size: 11px;
+  font-style: normal;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 8px rgba(60, 40, 20, 0.35);
+  pointer-events: none;
+}
+.leaflet-container {
+  font-family: inherit;
+  background: #f6f1ea;
+}
+</style>

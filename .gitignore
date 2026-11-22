@@ -1,0 +1,28 @@
+# 后端
+backend/.venv/
+backend/data/
+backend/.test-tmp/
+backend/.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 前端
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/public/__devlogin.html
+
+# 工具缓存
+.npm-cache/
+.uv-cache/
+.tmp/
+logs/
+
+# 本机临时/日志
+*.log
+*.tmp
+
+# 系统
+Thumbs.db
+.DS_Store

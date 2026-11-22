@@ -1,0 +1,39 @@
+﻿"""ORM -> 出参。图片地址每次现签，带过期时间。"""
+
+from __future__ import annotations
+
+from .models import Entry, Media
+from .schemas import AppliedLocation, EntryOut, MediaOut
+from .services.storage import signed_url
+
+
+def media_to_out(
+    media: Media, applied_location: AppliedLocation | None = None
+) -> MediaOut:
+    return MediaOut(
+        id=media.id,
+        width=media.width,
+        height=media.height,
+        mime=media.mime,
+        sort=media.sort,
+        captured_at=media.captured_at,
+        thumb_url=signed_url(media.id, "thumb"),
+        display_url=signed_url(media.id, "display"),
+        applied_location=applied_location,
+    )
+
+
+def entry_to_out(entry: Entry) -> EntryOut:
+    return EntryOut(
+        id=entry.id,
+        content=entry.content,
+        happened_at=entry.happened_at,
+        happened_tz_offset=entry.happened_tz_offset,
+        lat=entry.lat,
+        lng=entry.lng,
+        coord_system=entry.coord_system,
+        place_name=entry.place_name,
+        mood=entry.mood,
+        created_at=entry.created_at,
+        media=[media_to_out(m) for m in entry.media],
+    )

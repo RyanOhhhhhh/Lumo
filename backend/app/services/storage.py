@@ -1,0 +1,68 @@
+"""媒体文件落盘与签名 URL。
+
+v1 直接落本地目录（backend/data/media），不引入对象存储；
+访问图片不靠静态目录暴露，而是靠 HMAC 签名 URL —— 知道 media_id 也拿不到别人的图。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import time
+import uuid
+from pathlib import Path
+
+from ..config import get_settings
+
+VARIANTS = ("original", "display", "thumb")
+
+
+def new_key(user_id: int, suffix: str) -> str:
+    return f"{user_id}/{uuid.uuid4().hex}{suffix}"
+
+
+def path_for(key: str) -> Path:
+    root = get_settings().media_root.resolve()
+    target = (root / key).resolve()
+    target.relative_to(root)  # 越界直接抛 ValueError，防目录穿越
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def write_bytes(key: str, data: bytes) -> None:
+    path_for(key).write_bytes(data)
+
+
+def read_bytes(key: str) -> bytes:
+    return path_for(key).read_bytes()
+
+
+def remove_keys(*keys: str | None) -> None:
+    for key in keys:
+        if not key:
+            continue
+        try:
+            path_for(key).unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+
+
+def _sign(media_id: int, variant: str, exp: int) -> str:
+    secret = get_settings().jwt_secret.encode()
+    msg = f"{media_id}:{variant}:{exp}".encode()
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()[:40]
+
+
+def signed_url(media_id: int, variant: str) -> str:
+    if variant not in VARIANTS:
+        raise ValueError(variant)
+    exp = int(time.time()) + get_settings().media_url_ttl_seconds
+    return f"/api/media/{media_id}/file?v={variant}&e={exp}&s={_sign(media_id, variant, exp)}"
+
+
+def verify_signature(media_id: int, variant: str, exp: int, sig: str) -> bool:
+    if variant not in VARIANTS:
+        return False
+    if exp < int(time.time()):
+        return False
+    return hmac.compare_digest(_sign(media_id, variant, exp), sig)
