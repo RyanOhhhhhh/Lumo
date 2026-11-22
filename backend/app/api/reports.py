@@ -14,9 +14,20 @@ from ..db import get_db
 from ..deps import get_current_user
 from ..models import Report, User
 from ..schemas import ReportGenerateIn, ReportOut
-from ..services.reporting import ReportError, generate_report
+from ..services.reporting import ReportError, generate_report, source_fingerprint
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
+
+
+def _to_out(db: Session, user: User, report: Report) -> ReportOut:
+    """额外算出 stale：生成之后这段时间的记录变过没有（变过就该重生成）。"""
+    out = ReportOut.model_validate(report)
+    if report.status == "done":
+        fingerprint, _, _ = source_fingerprint(
+            db, user, report.period_start, report.period_end
+        )
+        out.stale = bool(fingerprint) and fingerprint != report.source_fingerprint
+    return out
 
 
 @router.get("", response_model=list[ReportOut])
@@ -30,7 +41,7 @@ def list_reports(
     if kind:
         stmt = stmt.where(Report.kind == kind)
     stmt = stmt.order_by(Report.period_start.desc()).limit(limit)
-    return [ReportOut.model_validate(row) for row in db.scalars(stmt).all()]
+    return [_to_out(db, user, row) for row in db.scalars(stmt).all()]
 
 
 @router.post("/generate", response_model=ReportOut)
@@ -49,7 +60,7 @@ def generate(
             else status.HTTP_502_BAD_GATEWAY
         )
         raise HTTPException(code, message) from exc
-    return ReportOut.model_validate(report)
+    return _to_out(db, user, report)
 
 
 @router.get("/{report_id}", response_model=ReportOut)
@@ -61,7 +72,7 @@ def get_report(
     report = db.get(Report, report_id)
     if report is None or report.user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "报告不存在")
-    return ReportOut.model_validate(report)
+    return _to_out(db, user, report)
 
 
 @router.delete("/{report_id}", status_code=status.HTTP_204_NO_CONTENT)

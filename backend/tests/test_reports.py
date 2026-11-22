@@ -114,6 +114,71 @@ def test_generate_report_saved(client, admin_headers, monkeypatch) -> None:
     assert deleted.status_code == 204
 
 
-def test_reports_require_auth(client) -> None:
+def test_report_updates_when_entries_change(client, admin_headers, monkeypatch) -> None:
+    """记录变了，重新生成要写回同一份（不新增行），并且能标出「已过期」。"""
+    monkeypatch.setattr(
+        reporting,
+        "get_settings",
+        lambda: SimpleNamespace(
+            report_enabled=True,
+            deepseek_api_key="test-key",
+            deepseek_base_url="https://api.deepseek.com/v1",
+            deepseek_model="deepseek-flash",
+            report_material_max_chars=12000,
+            report_timeout_seconds=5.0,
+        ),
+    )
+    texts = iter(["# 第一版\n\n只有一条记录。", "# 第二版\n\n补上了下午那条。"])
+    monkeypatch.setattr(reporting, "call_deepseek", lambda messages: (next(texts), 10, 10))
+
+    first = client.post(
+        "/api/entries",
+        json={
+            "content": "上午在江边",
+            "happened_at": "2025-03-03T02:00:00",
+            "tz_offset_minutes": 480,
+        },
+        headers=admin_headers,
+    )
+    assert first.status_code == 201, first.text
+
+    created = client.post(
+        "/api/reports/generate",
+        json={"kind": "daily", "anchor": "2025-03-03"},
+        headers=admin_headers,
+    )
+    assert created.status_code == 200, created.text
+    report_id = created.json()["id"]
+    assert "第一版" in created.json()["content_md"]
+    assert created.json()["stale"] is False
+
+    # 又补了一条当天的记录 -> 应该标成过期
+    second = client.post(
+        "/api/entries",
+        json={
+            "content": "下午又去了一趟",
+            "happened_at": "2025-03-03T08:00:00",
+            "tz_offset_minutes": 480,
+        },
+        headers=admin_headers,
+    )
+    assert second.status_code == 201, second.text
+
+    listing = client.get("/api/reports?kind=daily", headers=admin_headers).json()
+    stale_row = next(item for item in listing if item["id"] == report_id)
+    assert stale_row["stale"] is True
+
+    # 不传 force 也会重写这一份，id 不变
+    updated = client.post(
+        "/api/reports/generate",
+        json={"kind": "daily", "anchor": "2025-03-03"},
+        headers=admin_headers,
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["id"] == report_id
+    assert "第二版" in updated.json()["content_md"]
+    assert updated.json()["stale"] is False
+    assert updated.json()["source_entry_count"] == 2
+
     assert client.get("/api/reports").status_code == 401
     assert client.post("/api/reports/generate", json={"kind": "daily"}).status_code == 401

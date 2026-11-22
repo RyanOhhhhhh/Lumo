@@ -12,17 +12,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..config import get_settings
-from ..models import Entry, Report, User
+from ..models import Entry, Media, Report, User
 
 # 报告按 +08:00 切分自然日（记录本身仍按各自 happened_tz_offset 显示）
 LOCAL_TZ_OFFSET = 480
@@ -68,6 +69,45 @@ def period_bounds(kind: str, anchor: date) -> tuple[datetime, datetime]:
         raise ReportError(f"未知的报告类型：{kind}")
     shift = timedelta(minutes=LOCAL_TZ_OFFSET)
     return start - shift, end - shift
+
+
+def source_fingerprint(
+    db: Session, user: User, start: datetime, end: datetime
+) -> tuple[str, int, datetime | None]:
+    """该周期数据的指纹：记录 id / 修改时间 / 照片数任何变化都会变。
+
+    用来判断「这份报告是不是已经过期」，过期就在原行上重写，不新增记录。
+    """
+    rows = list(
+        db.execute(
+            select(Entry.id, Entry.updated_at, Entry.happened_at)
+            .where(
+                Entry.user_id == user.id,
+                Entry.deleted_at.is_(None),
+                Entry.happened_at >= start,
+                Entry.happened_at < end,
+            )
+            .order_by(Entry.happened_at)
+        ).all()
+    )
+    if not rows:
+        return "", 0, None
+    media_counts = dict(
+        db.execute(
+            select(Media.entry_id, func.count())
+            .where(Media.user_id == user.id)
+            .group_by(Media.entry_id)
+        ).all()
+    )
+    payload = "|".join(
+        f"{row.id}:{row.updated_at.isoformat() if row.updated_at else ''}:{media_counts.get(row.id, 0)}"
+        for row in rows
+    )
+    return (
+        hashlib.sha1(payload.encode("utf-8")).hexdigest(),
+        len(rows),
+        max(row.happened_at for row in rows),
+    )
 
 
 def collect_facts(
@@ -197,8 +237,9 @@ def call_deepseek(messages: list[dict[str, str]]) -> tuple[str, int, int]:
     payload = {
         "model": settings.deepseek_model,
         "messages": messages,
+        # 留足余量：模型的思考过程也算在 max_tokens 里，给小了会出现「正文是空的」
+        "max_tokens": 4000,
         "temperature": 0.7,
-        "max_tokens": 1600,
         "stream": False,
     }
     headers = {"Authorization": f"Bearer {settings.deepseek_api_key}"}
@@ -218,7 +259,10 @@ def call_deepseek(messages: list[dict[str, str]]) -> tuple[str, int, int]:
     except (KeyError, IndexError, TypeError) as exc:
         raise ReportError("模型返回里没有正文") from exc
     if not text:
-        raise ReportError("模型返回了空正文")
+        finish = (data.get("choices") or [{}])[0].get("finish_reason")
+        raise ReportError(
+            f"模型返回了空正文（finish_reason={finish}）：多半是思考过程把 max_tokens 用完了，稍后重试或缩短材料"
+        )
     usage = data.get("usage") or {}
     return (
         text,
@@ -247,7 +291,15 @@ def generate_report(
             Report.period_start == start,
         )
     )
-    if existing is not None and existing.status == "done" and not force:
+    fingerprint, entry_count, latest_at = source_fingerprint(db, user, start, end)
+    if (
+        existing is not None
+        and existing.status == "done"
+        and not force
+        # 记录没变过就直接复用，变过就重写这一份（同一个 id）
+        and existing.source_fingerprint == fingerprint
+        and fingerprint
+    ):
         return existing
 
     facts, entries = collect_facts(db, user, start, end)
@@ -269,6 +321,9 @@ def generate_report(
     report.error = None
     report.model = settings.deepseek_model
     report.prompt_version = PROMPT_VERSION
+    report.source_fingerprint = fingerprint
+    report.source_entry_count = entry_count
+    report.source_latest_at = latest_at
     db.add(report)
     db.commit()
     db.refresh(report)

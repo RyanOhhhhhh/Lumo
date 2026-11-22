@@ -100,7 +100,12 @@ export interface Report {
   tokens_out: number
   status: 'pending' | 'done' | 'failed'
   error: string | null
+  source_entry_count: number
+  source_latest_at: string | null
   created_at: string
+  updated_at: string | null
+  /** 生成之后这段时间的记录变过没有；true 表示该重新生成 */
+  stale: boolean
 }
 
 export const token = {

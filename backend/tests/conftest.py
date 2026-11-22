@@ -18,6 +18,9 @@ os.environ["ADMIN_EMAIL"] = "admin@test.local"
 os.environ["ADMIN_USERNAME"] = "admin"
 os.environ["ADMIN_PASSWORD"] = "adminpass123"
 os.environ["ADMIN_NICKNAME"] = "测试管理员"
+# 测试不许碰真的模型：显式清空 key，报告相关的用例自己 monkeypatch
+os.environ["DEEPSEEK_API_KEY"] = ""
+os.environ["REPORT_ENABLED"] = "true"
 
 from fastapi.testclient import TestClient  # noqa: E402
 

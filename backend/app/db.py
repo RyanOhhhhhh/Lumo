@@ -61,6 +61,20 @@ def _ensure_columns() -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"
         )
 
+        # reports 表是后加的，老库要补这几列（记录变没变，靠指纹判断要不要重写报告）
+        report_columns = {
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(reports)")
+        }
+        if report_columns:
+            for name, ddl in (
+                ("source_fingerprint", "ALTER TABLE reports ADD COLUMN source_fingerprint VARCHAR(64) DEFAULT ''"),
+                ("source_entry_count", "ALTER TABLE reports ADD COLUMN source_entry_count INTEGER DEFAULT 0"),
+                ("source_latest_at", "ALTER TABLE reports ADD COLUMN source_latest_at DATETIME"),
+                ("updated_at", "ALTER TABLE reports ADD COLUMN updated_at DATETIME"),
+            ):
+                if name not in report_columns:
+                    conn.exec_driver_sql(ddl)
+
 
 def init_db() -> None:
     from . import models  # noqa: F401  确保模型已注册

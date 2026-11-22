@@ -47,6 +47,20 @@ async function generate() {
   }
 }
 
+async function update(report: Report) {
+  busy.value = true
+  error.value = ''
+  try {
+    const fresh = await api.generateReport(report.kind)
+    const index = reports.value.findIndex((item) => item.id === fresh.id)
+    if (index >= 0) reports.value.splice(index, 1, fresh)
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '更新失败，稍后再试'
+  } finally {
+    busy.value = false
+  }
+}
+
 async function remove(report: Report) {
   if (!window.confirm(`删除${kindMeta.value.label}（${periodText(report)}）？`)) return
   try {
@@ -132,10 +146,14 @@ watch(kind, load)
       <header class="card-head">
         <b class="period">{{ periodText(report) }}</b>
         <span class="badge" :class="report.status">{{ statusText(report.status) }}</span>
+        <span v-if="report.stale" class="badge stale">{{ report.source_entry_count }} 条时生成 · 有新记录</span>
         <span class="grow"></span>
         <span v-if="report.status === 'done'" class="meta">
           {{ report.tokens_out }} tokens · {{ report.model }}
         </span>
+        <button v-if="report.stale" class="link strong" :disabled="busy" @click="update(report)">
+          更新
+        </button>
         <button class="link" @click="remove(report)">删除</button>
       </header>
 
@@ -278,6 +296,21 @@ h1 {
 .badge.failed {
   background: #fdf0ec;
   color: #b4452f;
+}
+
+.badge.stale {
+  background: #fdf5e6;
+  color: #a87a2c;
+}
+
+.link.strong {
+  color: #7a5a2c;
+  font-weight: 600;
+}
+
+.link.strong:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .grow {

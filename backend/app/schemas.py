@@ -231,7 +231,12 @@ class ReportOut(ORMModel):
     tokens_out: int = 0
     status: str
     error: str | None = None
+    source_entry_count: int = 0
+    source_latest_at: datetime | None = None
     created_at: datetime
+    updated_at: datetime | None = None
+    # 生成之后这段时间的记录变过没有；true 表示该重新生成
+    stale: bool = False
 
 
 class ReportGenerateIn(BaseModel):

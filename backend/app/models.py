@@ -129,4 +129,11 @@ class Report(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # 生成时的数据快照：记录增删改、图加图减都会让指纹变化，
+    # 下次生成发现指纹不一致就重写这一份（同一个 id，不新增行）。
+    source_fingerprint: Mapped[str] = mapped_column(String(64), default="")
+    source_entry_count: Mapped[int] = mapped_column(Integer, default=0)
+    source_latest_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
