@@ -318,9 +318,17 @@ def patch_entry(
 @router.delete("/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_entry(
     entry_id: int,
+    payload: EntryDeleteIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> None:
+    """兼容旧客户端的删除入口，**同样要密码**。
+
+    早期版本这里不需要密码，旧页面（浏览器缓存里的老 JS）还能发出无密码请求，
+    所以服务端必须自己挡住——前端提示只是体验，不是防线。
+    """
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "密码不对，删除没有执行")
     entry = _own_entry(db, user, entry_id)
     entry.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()

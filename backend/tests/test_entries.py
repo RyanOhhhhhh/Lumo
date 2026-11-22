@@ -98,11 +98,23 @@ def test_timeline_order_and_cursor(
     assert len(ids) == 4
 
 
-def test_soft_delete_hides_entry(
+def test_soft_delete_requires_password(
     client: TestClient, user_headers: dict[str, str]
 ) -> None:
+    """删除必须带密码：旧前端（缓存的老 JS）不带密码也删不掉。"""
     entry = _create(client, user_headers, content="等会删掉")
-    assert client.delete(f"/api/entries/{entry['id']}", headers=user_headers).status_code == 204
+    url = f"/api/entries/{entry['id']}"
+    # httpx 的 delete() 不接 json，必须用 request()
+    no_password = client.request("DELETE", url, headers=user_headers)
+    assert no_password.status_code == 422  # 缺 body
+    wrong = client.request("DELETE", url, json={"password": "nope"}, headers=user_headers)
+    assert wrong.status_code == 403
+    assert client.get(url, headers=user_headers).status_code == 200
+
+    ok = client.request(
+        "DELETE", url, json={"password": "adminpass123"}, headers=user_headers
+    )
+    assert ok.status_code == 204
     assert client.get(f"/api/entries/{entry['id']}", headers=user_headers).status_code == 404
 
 

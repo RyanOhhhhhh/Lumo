@@ -187,7 +187,6 @@ export const api = {
     request<Entry>('/api/entries', { method: 'POST', body: JSON.stringify(payload) }),
   updateEntry: (id: number, payload: Record<string, unknown>) =>
     request<Entry>(`/api/entries/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
-  deleteEntry: (id: number) => request<void>(`/api/entries/${id}`, { method: 'DELETE' }),
   hideEntry: (id: number) => request<Entry>(`/api/entries/${id}/hide`, { method: 'POST' }),
   restoreEntry: (id: number) => request<Entry>(`/api/entries/${id}/restore`, { method: 'POST' }),
   deleteEntryWithPassword: (id: number, password: string) =>
