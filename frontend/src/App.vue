@@ -319,17 +319,36 @@ watch(() => route.fullPath, loadMe)
   }
   .brand {
     padding: 0;
+    flex: 0 0 auto;
+  }
+  .brand-name {
+    white-space: nowrap;
+    font-size: 20px;
+    letter-spacing: 2px;
   }
   .brand-slogan {
     display: none;
   }
   .nav {
     display: flex;
-    gap: 2px;
+    gap: 0;
+    flex: 0 0 auto;
   }
   .nav-item {
-    padding: 8px 10px;
-    font-size: 14px;
+    padding: 6px 8px;
+    font-size: 13px;
+    gap: 5px;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .nav-item svg {
+    width: 15px;
+    height: 15px;
+  }
+  .exit {
+    padding: 4px 6px;
+    font-size: 12px;
+    white-space: nowrap;
   }
   .me {
     margin: 0 0 0 auto;
