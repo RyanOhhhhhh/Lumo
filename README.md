@@ -62,6 +62,24 @@ npm run dev      # http://127.0.0.1:5173，/api 自动代理到 8000
 
 地点解析需要高德 Web 服务 Key：去 [console.amap.com](https://console.amap.com) 建应用、加一个「Web服务」类型的 Key，填进 `backend/.env` 的 `AMAP_KEY`，重启后端生效。没填时功能不受影响，只是地点显示「未解析」。
 
+AI 回顾（报告页）需要 DeepSeek Key：填 `backend/.env` 的 `DEEPSEEK_API_KEY`，重启后端。没填时报告页会提示怎么配，其它功能不受影响。
+
+**日报会自动生成**：后端每天 `00:01`（+08:00）为每个用户生成「前一天」的日报，只跑一次、只跑日报；周报 / 月报 / 年报不会自动生成，要在页面上手动点。开关和时间可以改（`backend/.env`）：
+
+```
+DAILY_REPORT_ENABLED=true     # 关掉就不起定时线程
+DAILY_REPORT_HOUR=0
+DAILY_REPORT_MINUTE=1
+```
+
+不想让 web 进程管这件事，就关掉开关、改用系统定时任务（同样幂等，重复跑只会复用已有报告）：
+
+```powershell
+# 手动补某天
+.venv\Scripts\python.exe -m scripts.generate_daily --date 2026-11-20
+# N100 上用 cron：5 0 * * * cd /srv/lumo/backend && .venv/bin/python -m scripts.generate_daily
+```
+
 改密码（不用进数据库）：
 
 ```powershell

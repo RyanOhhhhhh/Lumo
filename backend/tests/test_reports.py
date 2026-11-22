@@ -1,4 +1,4 @@
-"""AI 报告：周期切分、事实统计、生成链路。
+﻿"""AI 报告：周期切分、事实统计、生成链路。
 
 调用模型的部分用 monkeypatch 替掉，测试不联网、不花钱。
 """
@@ -78,6 +78,7 @@ def test_generate_report_saved(client, admin_headers, monkeypatch) -> None:
             deepseek_api_key="test-key",
             deepseek_base_url="https://api.deepseek.com/v1",
             deepseek_model="deepseek-flash",
+            report_include_photos=False,
             report_material_max_chars=12000,
             report_timeout_seconds=5.0,
         ),
@@ -124,6 +125,7 @@ def test_report_updates_when_entries_change(client, admin_headers, monkeypatch) 
             deepseek_api_key="test-key",
             deepseek_base_url="https://api.deepseek.com/v1",
             deepseek_model="deepseek-flash",
+            report_include_photos=False,
             report_material_max_chars=12000,
             report_timeout_seconds=5.0,
         ),
@@ -182,3 +184,69 @@ def test_report_updates_when_entries_change(client, admin_headers, monkeypatch) 
 
     assert client.get("/api/reports").status_code == 401
     assert client.post("/api/reports/generate", json={"kind": "daily"}).status_code == 401
+
+
+def test_build_messages_with_photos_is_multimodal() -> None:
+    messages = reporting.build_messages(
+        "daily", {"entry_count": 1}, "- 11-22 09:06 图书馆 ｜ 测试", "本期记录",
+        ["data:image/jpeg;base64,AAAA"],
+    )
+    assert "照片" in messages[0]["content"]
+    parts = messages[1]["content"]
+    assert isinstance(parts, list)
+    assert parts[0]["type"] == "text"
+    assert "附带照片：1 张" in parts[0]["text"]
+    assert parts[1] == {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}}
+
+
+def test_generate_report_include_photos_flag(client, admin_headers, monkeypatch) -> None:
+    """include_photos=true 时把缩略图塞进多模态消息；不传则仍是纯文本。"""
+    monkeypatch.setattr(
+        reporting,
+        "get_settings",
+        lambda: SimpleNamespace(
+            report_enabled=True,
+            deepseek_api_key="test-key",
+            deepseek_base_url="https://api.deepseek.com/v1",
+            deepseek_model="deepseek-flash",
+            report_include_photos=False,
+            report_material_max_chars=12000,
+            report_timeout_seconds=5.0,
+        ),
+    )
+    seen: list = []
+
+    def fake_call(messages):
+        seen.append(messages)
+        return ("# 带图的回顾\n\n画面里是图书馆。", 10, 10)
+
+    monkeypatch.setattr(reporting, "call_deepseek", fake_call)
+    monkeypatch.setattr(reporting, "photo_parts", lambda entries, limit=8: ["data:image/jpeg;base64,BBBB"])
+
+    created = client.post(
+        "/api/entries",
+        json={
+            "content": "带照片的报告",
+            "happened_at": "2025-05-05T02:00:00",
+            "tz_offset_minutes": 480,
+        },
+        headers=admin_headers,
+    )
+    assert created.status_code == 201, created.text
+
+    with_photos = client.post(
+        "/api/reports/generate",
+        json={"kind": "daily", "anchor": "2025-05-05", "include_photos": True},
+        headers=admin_headers,
+    )
+    assert with_photos.status_code == 200, with_photos.text
+    assert isinstance(seen[-1][1]["content"], list)
+
+    # 关掉之后再生成（force 才会重写），消息退回纯文本
+    plain = client.post(
+        "/api/reports/generate",
+        json={"kind": "daily", "anchor": "2025-05-05", "include_photos": False, "force": True},
+        headers=admin_headers,
+    )
+    assert plain.status_code == 200, plain.text
+    assert isinstance(seen[-1][1]["content"], str)

@@ -245,3 +245,5 @@ class ReportGenerateIn(BaseModel):
     kind: Literal["daily", "weekly", "monthly", "yearly"] = "daily"
     anchor: date | None = None
     force: bool = False
+    # 这次生成要不要把缩略图一起发给模型；不传则用 REPORT_INCLUDE_PHOTOS（默认不发）
+    include_photos: bool | None = None

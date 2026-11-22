@@ -18,6 +18,14 @@ const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
 
+// 「高级」是隐藏入口：平时只有一个小小的「高级」按钮，点开才看见照片开关。
+// 状态存在 localStorage，刷新后保持；默认关闭（照片默认不发给模型）。
+const advOpen = ref(false)
+const includePhotos = ref(localStorage.getItem('liuguang.report.photos') === '1')
+watch(includePhotos, (value) => {
+  localStorage.setItem('liuguang.report.photos', value ? '1' : '0')
+})
+
 const kindMeta = computed(() => KINDS.find((k) => k.key === kind.value)!)
 
 async function load() {
@@ -36,7 +44,7 @@ async function generate() {
   busy.value = true
   error.value = ''
   try {
-    const report = await api.generateReport(kind.value)
+    const report = await api.generateReport(kind.value, false, includePhotos.value)
     const index = reports.value.findIndex((item) => item.id === report.id)
     if (index >= 0) reports.value.splice(index, 1, report)
     else reports.value.unshift(report)
@@ -51,7 +59,7 @@ async function update(report: Report) {
   busy.value = true
   error.value = ''
   try {
-    const fresh = await api.generateReport(report.kind)
+    const fresh = await api.generateReport(report.kind, false, includePhotos.value)
     const index = reports.value.findIndex((item) => item.id === fresh.id)
     if (index >= 0) reports.value.splice(index, 1, fresh)
   } catch (err) {
@@ -130,6 +138,18 @@ watch(kind, load)
       >
         {{ item.label }}
       </button>
+      <button class="adv-toggle" :aria-expanded="advOpen" @click="advOpen = !advOpen">高级</button>
+    </div>
+
+    <div v-if="advOpen" class="adv-body">
+      <label class="adv-line">
+        <input v-model="includePhotos" type="checkbox" />
+        <span>生成时把照片一起发给模型</span>
+      </label>
+      <p class="adv-hint">
+        默认关闭。开了之后每份最多带 8 张缩略图，模型会据此描述画面，费用比纯文字高一些；
+        关掉后只发文字，照片不出本机。
+      </p>
     </div>
 
     <p v-if="error" class="error">
@@ -239,6 +259,43 @@ h1 {
   background: #3d2c1e;
   border-color: #3d2c1e;
   color: #fff7ee;
+}
+
+/* 隐藏入口：平时只是个几乎不显眼的小按钮 */
+.adv-toggle {
+  margin-left: auto;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: #c4b5a6;
+  font-size: 12px;
+  cursor: pointer;
+}
+.adv-toggle:hover {
+  color: #8a7768;
+  text-decoration: underline;
+}
+
+.adv-body {
+  margin: -4px 0 14px;
+  padding: 12px 14px;
+  border: 1px dashed #e5d9ca;
+  border-radius: 12px;
+  background: #fdfaf6;
+}
+.adv-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #5d4a3a;
+  font-size: 13px;
+  cursor: pointer;
+}
+.adv-hint {
+  margin: 8px 0 0;
+  color: #9a8878;
+  font-size: 12px;
+  line-height: 1.7;
 }
 
 .error {

@@ -189,10 +189,10 @@ export const api = {
   reports: (kind?: string) =>
     request<Report[]>(`/api/reports${kind ? `?kind=${kind}` : ''}`),
   /** 生成一份报告。没配 Key 时后端返回 503，detail 就是要显示的那句话。 */
-  generateReport: (kind: string, force = false) =>
+  generateReport: (kind: string, force = false, includePhotos: boolean | null = null) =>
     request<Report>('/api/reports/generate', {
       method: 'POST',
-      body: JSON.stringify({ kind, force })
+      body: JSON.stringify({ kind, force, include_photos: includePhotos })
     }),
   deleteReport: (id: number) => request<void>(`/api/reports/${id}`, { method: 'DELETE' })
 }

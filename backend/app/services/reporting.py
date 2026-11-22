@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from collections import Counter
@@ -202,8 +203,12 @@ def child_lines(
 
 
 def build_messages(
-    kind: str, facts: dict[str, Any], material: str, material_label: str
-) -> list[dict[str, str]]:
+    kind: str,
+    facts: dict[str, Any],
+    material: str,
+    material_label: str,
+    images: list[str] | None = None,
+) -> list[dict[str, Any]]:
     system = (
         "你是「留光」的整理者，负责把一个人一段时间里的生活记录写成温和、克制的回顾。\n"
         "硬性要求：\n"
@@ -213,18 +218,57 @@ def build_messages(
         "4. 输出 Markdown 纯文本：最多一个一级标题，段落之间空行，不要代码块，不要表格。\n"
         "5. 用中文，第一人称的旁观视角（「你」或省略主语），不要自称 AI。"
     )
+    if images:
+        system += (
+            "\n6. 这次附了几张照片（缩略图）。可以顺带描述画面里确实能看到的东西，"
+            "但不要猜照片之外的信息，也不要逐张解说。"
+        )
     user = (
         f"报告类型：{KIND_LABEL[kind]}\n"
         f"篇幅：{LENGTH_HINT[kind]}\n\n"
         "客观统计（程序算出，请以此为准）：\n"
         f"{json.dumps(facts, ensure_ascii=False, indent=2)}\n\n"
         f"{material_label}：\n{material}\n\n"
-        "请据此写成这份报告。"
+        + (f"附带照片：{len(images)} 张（按时间顺序）。\n\n" if images else "")
+        + "请据此写成这份报告。"
     )
+    if not images:
+        return [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+    # 多模态消息：文本段 + 若干 image_url（data URL，省一次上传）
+    content: list[dict[str, Any]] = [{"type": "text", "text": user}]
+    for url in images:
+        content.append({"type": "image_url", "image_url": {"url": url}})
     return [
         {"role": "system", "content": system},
-        {"role": "user", "content": user},
+        {"role": "user", "content": content},
     ]
+
+
+def photo_parts(entries: list[Entry], limit: int = 8) -> list[str]:
+    """把本期记录的缩略图转成 data URL，供多模态消息使用（最多 limit 张）。
+
+    只发缩略图（480px 那版），不发原图：一是不需要那么清晰，二是流量与费用差一个量级。
+    """
+    from .storage import read_bytes
+
+    urls: list[str] = []
+    for entry in entries:
+        for media in entry.media:
+            key = media.thumb_key or media.display_key
+            if not key:
+                continue
+            try:
+                data = read_bytes(key)
+            except (OSError, ValueError):
+                continue
+            mime = "image/jpeg" if media.mime in (None, "", "image/jpeg") else media.mime
+            urls.append(f"data:{mime};base64,{base64.b64encode(data).decode()}")
+            if len(urls) >= limit:
+                return urls
+    return urls
 
 
 def call_deepseek(messages: list[dict[str, str]]) -> tuple[str, int, int]:
@@ -272,7 +316,12 @@ def call_deepseek(messages: list[dict[str, str]]) -> tuple[str, int, int]:
 
 
 def generate_report(
-    db: Session, user: User, kind: str, anchor: date | None = None, force: bool = False
+    db: Session,
+    user: User,
+    kind: str,
+    anchor: date | None = None,
+    force: bool = False,
+    include_photos: bool | None = None,
 ) -> Report:
     settings = get_settings()
     if not settings.report_enabled:
@@ -329,8 +378,11 @@ def generate_report(
     db.refresh(report)
 
     try:
+        # 照片默认不发；页面上的「高级」开关或 REPORT_INCLUDE_PHOTOS 打开才带上缩略图
+        want_photos = settings.report_include_photos if include_photos is None else include_photos
+        images = photo_parts(entries) if want_photos else None
         text, tokens_in, tokens_out = call_deepseek(
-            build_messages(kind, facts, material, material_label)
+            build_messages(kind, facts, material, material_label, images)
         )
     except ReportError as exc:
         report.status = "failed"

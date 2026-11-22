@@ -51,7 +51,9 @@ def generate(
     db: Session = Depends(get_db),
 ) -> ReportOut:
     try:
-        report = generate_report(db, user, payload.kind, payload.anchor, payload.force)
+        report = generate_report(
+            db, user, payload.kind, payload.anchor, payload.force, payload.include_photos
+        )
     except ReportError as exc:
         message = str(exc)
         code = (
