@@ -25,7 +25,6 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..config import get_settings
 from ..models import Entry, Media, Report, User
-from .billing import cost_of, fetch_balance
 
 # 报告按 +08:00 切分自然日（记录本身仍按各自 happened_tz_offset 显示）
 LOCAL_TZ_OFFSET = 480
@@ -379,11 +378,9 @@ def generate_report(
         want_photos = settings.report_include_photos if include_photos is None else include_photos
         images = photo_parts(entries) if want_photos else None
         # 余额只有 0.01 元粒度：单次调用常常体现不出来，但它是唯一「实测」的数
-        balance_before = fetch_balance() if settings.report_track_balance else None
         text, usage = call_deepseek(
             build_messages(kind, facts, material, material_label, images)
         )
-        balance_after = fetch_balance() if balance_before is not None else None
     except ReportError as exc:
         report.status = "failed"
         report.error = str(exc)
@@ -394,11 +391,6 @@ def generate_report(
     report.usage_json = json.dumps(usage, ensure_ascii=False) if usage else None
     report.tokens_in = int(usage.get("prompt_tokens") or 0)
     report.tokens_out = int(usage.get("completion_tokens") or 0)
-    report.cost_cny = cost_of(usage)
-    if balance_before is not None:
-        report.balance_before = balance_before[0]
-    if balance_after is not None:
-        report.balance_after = balance_after[0]
     report.status = "done"
     db.commit()
     db.refresh(report)

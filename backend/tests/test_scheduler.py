@@ -21,7 +21,6 @@ def _settings(**overrides):
         "deepseek_base_url": "https://api.deepseek.com/v1",
         "deepseek_model": "deepseek-flash",
         "report_include_photos": False,
-        "report_track_balance": False,
         "report_material_max_chars": 12000,
         "report_timeout_seconds": 5.0,
     }
