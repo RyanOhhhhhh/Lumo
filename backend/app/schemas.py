@@ -177,7 +177,14 @@ class EntryOut(ORMModel):
     place_name: str | None
     mood: str | None
     created_at: datetime
+    # normal / hidden / deleted；记录被隐藏或删除时用户态接口拿不到它，
+    # 这个字段主要是给后台管理页看状态用的
+    status: str = "normal"
     media: list[MediaOut] = []
+
+
+class EntryDeleteIn(BaseModel):
+    password: str
 
 
 class EntryPage(BaseModel):

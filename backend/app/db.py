@@ -63,6 +63,11 @@ def _ensure_columns() -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"
         )
 
+        # entries 加「隐藏」：隐藏的不出现在时间轴/地图/报告里，但还留着
+        entry_columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(entries)")}
+        if "hidden_at" not in entry_columns:
+            conn.exec_driver_sql("ALTER TABLE entries ADD COLUMN hidden_at DATETIME")
+
         # reports 表是后加的，老库要补这几列（记录变没变，靠指纹判断要不要重写报告）
         report_columns = {
             row[1] for row in conn.exec_driver_sql("PRAGMA table_info(reports)")

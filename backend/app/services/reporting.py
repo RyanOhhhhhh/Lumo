@@ -85,6 +85,7 @@ def source_fingerprint(
             .where(
                 Entry.user_id == user.id,
                 Entry.deleted_at.is_(None),
+                Entry.hidden_at.is_(None),
                 Entry.happened_at >= start,
                 Entry.happened_at < end,
             )
@@ -121,6 +122,7 @@ def collect_facts(
             .where(
                 Entry.user_id == user.id,
                 Entry.deleted_at.is_(None),
+                Entry.hidden_at.is_(None),
                 Entry.happened_at >= start,
                 Entry.happened_at < end,
             )

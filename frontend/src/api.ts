@@ -31,6 +31,7 @@ export interface Entry {
   place_name: string | null
   mood: string | null
   created_at: string
+  status: 'normal' | 'hidden' | 'deleted'
   media: Media[]
 }
 
@@ -187,6 +188,13 @@ export const api = {
   updateEntry: (id: number, payload: Record<string, unknown>) =>
     request<Entry>(`/api/entries/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteEntry: (id: number) => request<void>(`/api/entries/${id}`, { method: 'DELETE' }),
+  hideEntry: (id: number) => request<Entry>(`/api/entries/${id}/hide`, { method: 'POST' }),
+  restoreEntry: (id: number) => request<Entry>(`/api/entries/${id}/restore`, { method: 'POST' }),
+  deleteEntryWithPassword: (id: number, password: string) =>
+    request<Entry>(`/api/entries/${id}/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ password })
+    }),
   /** 坐标 -> 「宜阳小区 袁州区 宜春市 江西省」。解析不出来时 place_name 为 null。 */
   reverseGeo: (lat: number, lng: number) =>
     request<ReverseGeo>(`/api/geo/reverse?lat=${lat}&lng=${lng}`),

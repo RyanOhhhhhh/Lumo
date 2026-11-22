@@ -39,6 +39,14 @@ def media_to_out(
     )
 
 
+def entry_status(entry: Entry) -> str:
+    if entry.deleted_at is not None:
+        return "deleted"
+    if entry.hidden_at is not None:
+        return "hidden"
+    return "normal"
+
+
 def entry_to_out(entry: Entry) -> EntryOut:
     return EntryOut(
         id=entry.id,
@@ -51,5 +59,6 @@ def entry_to_out(entry: Entry) -> EntryOut:
         place_name=entry.place_name,
         mood=entry.mood,
         created_at=entry.created_at,
+        status=entry_status(entry),
         media=[media_to_out(m) for m in entry.media],
     )

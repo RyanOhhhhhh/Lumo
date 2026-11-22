@@ -1,4 +1,4 @@
-"""记录 CRUD + 图片上传 + 时间轴分页。
+﻿"""记录 CRUD + 图片上传 + 时间轴分页。
 
 所有查询都以 user_id 过滤——这是多用户数据隔离的唯一入口，别绕过。
 """
@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, selectinload
 from ..config import get_settings
 from ..db import get_db
 from ..deps import get_current_user
+from ..security import verify_password
 from ..models import Entry, Media, User
 from ..schemas import (
     AppliedLocation,
@@ -27,6 +28,7 @@ from ..schemas import (
     MapPoints,
     MediaOut,
     MonthSummary,
+    EntryDeleteIn,
 )
 from ..serializers import entry_to_out, media_to_out
 from ..services import geocode, images, storage
@@ -72,6 +74,11 @@ def _decode_cursor(cursor: str) -> tuple[datetime, int]:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "分页参数不对") from exc
 
 
+def visible_clause():
+    """「用户能看见的记录」= 没隐藏、没删除。列表、地图、摘要、详情都要带上它。"""
+    return (Entry.hidden_at.is_(None), Entry.deleted_at.is_(None))
+
+
 def _own_entry(db: Session, user: User, entry_id: int) -> Entry:
     entry = db.scalar(
         select(Entry)
@@ -79,7 +86,7 @@ def _own_entry(db: Session, user: User, entry_id: int) -> Entry:
         .where(
             Entry.id == entry_id,
             Entry.user_id == user.id,
-            Entry.deleted_at.is_(None),
+            *visible_clause(),
         )
     )
     if entry is None:
@@ -130,7 +137,7 @@ def list_entries(
     query = (
         select(Entry)
         .options(selectinload(Entry.media))
-        .where(Entry.user_id == user.id, Entry.deleted_at.is_(None))
+        .where(Entry.user_id == user.id, *visible_clause())
     )
     # 时间区间条件同时用于总数统计
     range_filters = []
@@ -155,7 +162,7 @@ def list_entries(
     items = rows[:limit]
     total = db.scalar(
         select(func.count(Entry.id)).where(
-            Entry.user_id == user.id, Entry.deleted_at.is_(None), *range_filters
+            Entry.user_id == user.id, *visible_clause(), *range_filters
         )
     )
     return EntryPage(
@@ -178,7 +185,7 @@ def timeline_summary(
     """
     rows = db.execute(
         select(Entry.id, Entry.happened_at, Entry.happened_tz_offset)
-        .where(Entry.user_id == user.id, Entry.deleted_at.is_(None))
+        .where(Entry.user_id == user.id, *visible_clause())
         .order_by(Entry.happened_at.desc(), Entry.id.desc())
     ).all()
 
@@ -242,7 +249,7 @@ def map_points(
         .options(selectinload(Entry.media))
         .where(
             Entry.user_id == user.id,
-            Entry.deleted_at.is_(None),
+            *visible_clause(),
             Entry.lat.is_not(None),
             Entry.lng.is_not(None),
         )
@@ -317,6 +324,72 @@ def delete_entry(
     entry = _own_entry(db, user, entry_id)
     entry.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
+
+
+@router.post("/{entry_id}/hide", response_model=EntryOut)
+def hide_entry(
+    entry_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntryOut:
+    """隐藏：从时间轴、地图、报告里消失，但设置页能恢复。"""
+    entry = _own_entry(db, user, entry_id)
+    entry.hidden_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    db.refresh(entry)
+    return entry_to_out(entry)
+
+
+@router.post("/{entry_id}/restore", response_model=EntryOut)
+def restore_entry(
+    entry_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntryOut:
+    """取消隐藏 / 取消删除，回到正常状态。"""
+    entry = db.scalar(
+        select(Entry)
+        .options(selectinload(Entry.media))
+        .where(Entry.id == entry_id, Entry.user_id == user.id)
+    )
+    if entry is None or (entry.hidden_at is None and entry.deleted_at is None):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "记录不存在")
+    entry.hidden_at = None
+    entry.deleted_at = None
+    db.commit()
+    db.refresh(entry)
+    return entry_to_out(entry)
+
+
+@router.post("/{entry_id}/delete", response_model=EntryOut)
+def delete_entry_with_password(
+    entry_id: int,
+    payload: EntryDeleteIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntryOut:
+    """用户侧「真删除」：要输密码。
+
+    对用户来说记录消失且不能自己恢复（要管理员在后台取消删除）；
+    服务器上的行和图片都还在，只是打了 deleted_at。
+    """
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "密码不对，删除没有执行")
+    entry = _own_entry(db, user, entry_id)
+    entry.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    db.refresh(entry)
+    return entry_to_out(entry)
+
+
+@router.get("/{entry_id}/media", response_model=list[MediaOut])
+def list_media(
+    entry_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[MediaOut]:
+    entry = _own_entry(db, user, entry_id)
+    return [media_to_out(m) for m in entry.media]
 
 
 @router.post("/{entry_id}/media", response_model=MediaOut, status_code=status.HTTP_201_CREATED)

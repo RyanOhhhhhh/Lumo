@@ -15,6 +15,10 @@ const error = ref('')
 const lightbox = ref<Media | null>(null)
 const photoIndex = ref(0)
 const deleting = ref(false)
+const hiding = ref(false)
+const askPassword = ref(false)
+const password = ref('')
+const deleteError = ref('')
 const mapEl = ref<HTMLDivElement | null>(null)
 
 let map: L.Map | null = null
@@ -110,18 +114,49 @@ async function downloadOriginal(media: Media) {
   }
 }
 
-async function removeEntry() {
+function openDelete() {
+  deleteError.value = ''
+  password.value = ''
+  askPassword.value = true
+}
+
+function closeDelete() {
+  askPassword.value = false
+  password.value = ''
+  deleteError.value = ''
+}
+
+/** 删除要输密码：密码只用来挡误点，真正的删除在服务端只是打标记 */
+async function confirmDelete() {
   if (!entry.value || deleting.value) return
-  const ok = window.confirm('删掉这条记录？删掉后时间轴和地图上都不再出现。')
-  if (!ok) return
+  if (!password.value) {
+    deleteError.value = '请输入密码'
+    return
+  }
   deleting.value = true
+  deleteError.value = ''
   try {
-    await api.deleteEntry(entry.value.id)
+    await api.deleteEntryWithPassword(entry.value.id, password.value)
+    askPassword.value = false
     router.push({ name: 'timeline' })
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '删除失败'
+    deleteError.value = err instanceof Error ? err.message : '删除失败'
   } finally {
     deleting.value = false
+  }
+}
+
+/** 隐藏：不删数据，时间轴/地图/报告里都看不到，设置页能恢复 */
+async function hideEntry() {
+  if (!entry.value || hiding.value) return
+  hiding.value = true
+  try {
+    await api.hideEntry(entry.value.id)
+    router.push({ name: 'timeline' })
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '隐藏失败'
+  } finally {
+    hiding.value = false
   }
 }
 
@@ -137,9 +172,10 @@ onMounted(() => window.addEventListener('keydown', onKey))
     <header class="bar">
       <button class="back" @click="goBack">← 返回</button>
       <span v-if="entry" class="when">{{ localTime(entry.happened_at, entry.happened_tz_offset) }}</span>
-      <button v-if="entry" class="del" :disabled="deleting" @click="removeEntry">
-        {{ deleting ? '删除中…' : '删除' }}
+      <button v-if="entry" class="act" :disabled="hiding" @click="hideEntry">
+        {{ hiding ? '隐藏中…' : '隐藏' }}
       </button>
+      <button v-if="entry" class="del" :disabled="deleting" @click="openDelete">删除</button>
     </header>
 
     <p v-if="error" class="error">{{ error }}</p>
@@ -180,6 +216,31 @@ onMounted(() => window.addEventListener('keydown', onKey))
         <span class="map-tip">点地图看全部地点</span>
       </div>
     </main>
+
+    <div v-if="askPassword" class="sheet-mask" @click.self="closeDelete">
+      <div class="sheet">
+        <h3>删除这条记录？</h3>
+        <p class="sheet-tip">
+          删除后时间轴、地图、AI 回顾里都不再出现，你自己也恢复不了（要管理员在后台取消删除）。
+          输入登录密码确认。
+        </p>
+        <input
+          v-model="password"
+          type="password"
+          class="sheet-input"
+          placeholder="当前账号的密码"
+          autocomplete="current-password"
+          @keydown.enter="confirmDelete"
+        />
+        <p v-if="deleteError" class="sheet-err">{{ deleteError }}</p>
+        <div class="sheet-actions">
+          <button class="sheet-btn ghost" @click="closeDelete">取消</button>
+          <button class="sheet-btn danger" :disabled="deleting" @click="confirmDelete">
+            {{ deleting ? '删除中…' : '确认删除' }}
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div v-if="lightbox" class="lightbox" @click.self="closeLightbox">
       <div class="lb-inner">
@@ -313,8 +374,89 @@ onMounted(() => window.addEventListener('keydown', onKey))
 .error {
   color: #c0392b;
 }
+.act {
+  padding: 6px 12px;
+  border: 1px solid #e6ded4;
+  border-radius: 999px;
+  background: #fff;
+  color: #6b5442;
+  font-size: 13px;
+  cursor: pointer;
+}
+.act:hover:not(:disabled) {
+  background: #faf5ef;
+}
+
+.sheet-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(16, 11, 8, 0.55);
+}
+.sheet {
+  width: min(380px, 100%);
+  padding: 20px 20px 16px;
+  border-radius: 18px;
+  background: #fffdfa;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
+}
+.sheet h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: #3d2c1e;
+}
+.sheet-tip {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #8a7666;
+}
+.sheet-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #e6ded4;
+  border-radius: 10px;
+  background: #fff;
+  font-size: 14px;
+  color: #3d2c1e;
+}
+.sheet-err {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #b4553f;
+}
+.sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+.sheet-btn {
+  padding: 8px 14px;
+  border: none;
+  border-radius: 999px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.sheet-btn.ghost {
+  background: #f4ece3;
+  color: #6b5442;
+}
+.sheet-btn.danger {
+  background: #b4553f;
+  color: #fff8f4;
+}
+.sheet-btn:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
 .del {
-  margin-left: auto;
+  margin-left: 0;
   padding: 6px 12px;
   border: 1px solid #e8d5cf;
   border-radius: 999px;
