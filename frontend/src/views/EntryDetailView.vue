@@ -217,6 +217,7 @@ onMounted(() => window.addEventListener('keydown', onKey))
       </div>
     </main>
 
+    <Teleport to="body">
     <div v-if="askPassword" class="sheet-mask" @click.self="closeDelete">
       <div class="sheet">
         <h3>删除这条记录？</h3>
@@ -241,6 +242,8 @@ onMounted(() => window.addEventListener('keydown', onKey))
         </div>
       </div>
     </div>
+
+    </Teleport>
 
     <div v-if="lightbox" class="lightbox" @click.self="closeLightbox">
       <div class="lb-inner">
