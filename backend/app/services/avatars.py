@@ -1,0 +1,115 @@
+"""头像：统一存成 512px 的 JPEG，取图走短签名（`<img>` 带不上 Authorization 头）。
+
+- 用户换头像 → 写到 `media/avatars/{user_id}.jpg`，`users.avatar_key` 记住路径
+- 用户没换过 / 删掉了 → 用仓库里的 `app/assets/default-avatar.png`
+- URL 里带一个 `v`（头像内容摘要），换头像后 URL 变化，浏览器才会真的重新拉
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import io
+import time
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+from ..config import get_settings
+from ..models import User
+from . import storage
+
+JPEG_QUALITY = 88
+
+
+def _max_px() -> int:
+    return get_settings().avatar_max_px
+
+
+def process(data: bytes) -> bytes:
+    """裁成正方形、缩到 512、压成 JPEG。认不出来的图抛 ValueError。"""
+    try:
+        img = Image.open(io.BytesIO(data))
+        img = ImageOps.exif_transpose(img)
+        img.load()
+    except Exception as exc:  # noqa: BLE001 - 任何解码失败都当「不是图片」
+        raise ValueError("这个文件看不像图片，换一张试试") from exc
+
+    img = img.convert("RGB")
+    side = min(img.size)
+    left = (img.width - side) // 2
+    top = (img.height - side) // 2
+    img = img.crop((left, top, left + side, top + side))
+
+    size = _max_px()
+    if img.size != (size, size):
+        img = img.resize((size, size), Image.LANCZOS)
+
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=JPEG_QUALITY, optimize=True, progressive=True)
+    return buf.getvalue()
+
+
+def key_for(user_id: int) -> str:
+    return f"avatars/{user_id}.jpg"
+
+
+def save(user: User, data: bytes) -> None:
+    key = key_for(user.id)
+    storage.write_bytes(key, process(data))
+    user.avatar_key = key
+
+
+def clear(user: User) -> None:
+    storage.remove_keys(user.avatar_key)
+    user.avatar_key = None
+
+
+def version(user: User) -> str:
+    """头像内容的短指纹：换头像后 URL 变化，避免浏览器用旧缓存。"""
+    raw = f"{user.id}:{user.avatar_key or 'default'}"
+    return hashlib.sha1(raw.encode()).hexdigest()[:8]
+
+
+def read(user: User) -> tuple[bytes, str]:
+    """返回 (字节, mime)。用户头像缺失时回落到默认头像。"""
+    if user.avatar_key:
+        try:
+            return storage.read_bytes(user.avatar_key), "image/jpeg"
+        except (OSError, ValueError):
+            pass  # 文件被手动删了，别 500，直接给默认图
+
+    path = Path(get_settings().default_avatar_file)
+    if path.exists():
+        return path.read_bytes(), "image/png"
+    return _fallback_png(), "image/png"
+
+
+def _fallback_png() -> bytes:
+    """连默认头像文件都不在时（比如打包漏了）临时画一张，保证永远有图。"""
+    img = Image.new("RGB", (_max_px(), _max_px()), (243, 232, 218))
+    return _encode_png(img)
+
+
+def _encode_png(img: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _sign(user_id: int, ver: str, exp: int) -> str:
+    secret = get_settings().jwt_secret.encode()
+    msg = f"avatar:{user_id}:{ver}:{exp}".encode()
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()[:40]
+
+
+def url_for(user: User) -> str:
+    exp = int(time.time()) + get_settings().media_url_ttl_seconds
+    ver = version(user)
+    return f"/api/avatars/{user.id}?v={ver}&e={exp}&s={_sign(user.id, ver, exp)}"
+
+
+def verify(user_id: int, ver: str, exp: int, sig: str) -> bool:
+    if not sig or exp < int(time.time()):
+        return False
+    return hmac.compare_digest(_sign(user_id, ver, exp), sig)

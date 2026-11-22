@@ -27,6 +27,24 @@ class UserOut(ORMModel):
     role: str
     is_active: bool
     created_at: datetime
+    # 现签的头像地址；没有单独上传过就是默认头像
+    avatar_url: str | None = None
+
+
+class RegisterRequest(BaseModel):
+    """自助注册：只要账号 + 密码。
+
+    账号规则（8-30 位，只允许字母数字，不许中文/空格/符号）在接口里校验，
+    这样报错文案是中文句子，而不是 pydantic 那一串 422。
+    """
+
+    username: str
+    password: str
+
+    @field_validator("username", "password")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        return (value or "").strip()
 
 
 class LoginRequest(BaseModel):

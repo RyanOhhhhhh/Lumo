@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, token, type User } from './api'
@@ -26,6 +26,46 @@ function logout() {
   token.clear()
   user.value = null
   router.push({ name: 'login' })
+}
+
+/** 头像：点一下选图，右键回默认 */
+const avatarInput = ref<HTMLInputElement | null>(null)
+const avatarBusy = ref(false)
+const avatarError = ref('')
+const initial = computed(() => (user.value?.nickname || user.value?.username || '我').slice(0, 1))
+
+function pickAvatar() {
+  avatarInput.value?.click()
+}
+
+async function onAvatarChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  avatarBusy.value = true
+  avatarError.value = ''
+  try {
+    user.value = await api.uploadAvatar(file)
+  } catch (err) {
+    avatarError.value = err instanceof Error ? err.message : '换头像失败，再试一次'
+  } finally {
+    avatarBusy.value = false
+  }
+}
+
+async function resetAvatar() {
+  if (!user.value || avatarBusy.value) return
+  avatarBusy.value = true
+  avatarError.value = ''
+  try {
+    await api.resetAvatar()
+    await loadMe()
+  } catch (err) {
+    avatarError.value = err instanceof Error ? err.message : '恢复默认头像失败'
+  } finally {
+    avatarBusy.value = false
+  }
 }
 
 onMounted(loadMe)
@@ -79,10 +119,28 @@ watch(() => route.fullPath, loadMe)
       </nav>
 
       <div class="me">
-        <div class="avatar">{{ (user?.nickname || user?.username || '我').slice(0, 1) }}</div>
+        <button
+          class="avatar"
+          :class="{ busy: avatarBusy }"
+          type="button"
+          :title="user?.avatar_url ? '点一下换头像，右键恢复默认' : '点一下传头像'"
+          @click="pickAvatar"
+          @contextmenu.prevent="resetAvatar"
+        >
+          <img v-if="user?.avatar_url" :src="user.avatar_url" alt="头像" />
+          <span v-else>{{ initial }}</span>
+        </button>
+        <input
+          ref="avatarInput"
+          class="avatar-file"
+          type="file"
+          accept="image/*"
+          @change="onAvatarChange"
+        />
         <div class="who">
           <b>{{ user?.nickname || '…' }}</b>
-          <span v-if="user?.username">@{{ user.username }}</span>
+          <span v-if="avatarError" class="avatar-err">{{ avatarError }}</span>
+          <span v-else-if="user?.username">@{{ user.username }}</span>
         </div>
         <button class="exit" title="退出登录" @click="logout">退出</button>
       </div>
@@ -172,15 +230,39 @@ watch(() => route.fullPath, loadMe)
   border-top: 1px solid #f3ece4;
 }
 .avatar {
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
   display: grid;
   place-items: center;
+  padding: 0;
+  border: none;
   border-radius: 50%;
   background: #f3e3d1;
   color: #8a6a4a;
   font-size: 14px;
+  cursor: pointer;
+  overflow: hidden;
+  transition: box-shadow 0.15s, transform 0.15s;
+}
+.avatar:hover {
+  box-shadow: 0 0 0 3px rgba(224, 168, 120, 0.22);
+}
+.avatar.busy {
+  opacity: 0.6;
+  cursor: progress;
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.avatar-file {
+  display: none;
+}
+.avatar-err {
+  color: #c0392b !important;
 }
 .who {
   display: grid;

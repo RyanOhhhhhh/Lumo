@@ -1,4 +1,4 @@
-"""管理员：建号、停用、重置密码。注册不开放，所以这是唯一入口。"""
+﻿"""管理员：建号、停用、重置密码。注册不开放，所以这是唯一入口。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from ..db import get_db
 from ..deps import require_admin
 from ..models import User
 from ..schemas import AdminPasswordReset, UserCreate, UserOut, UserPatch
+from ..serializers import user_to_out
 from ..security import hash_password
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -20,7 +21,7 @@ def list_users(
     _: User = Depends(require_admin), db: Session = Depends(get_db)
 ) -> list[UserOut]:
     users = db.scalars(select(User).order_by(User.id)).all()
-    return [UserOut.model_validate(u) for u in users]
+    return [user_to_out(u) for u in users]
 
 
 @router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
@@ -46,7 +47,7 @@ def create_user(
     db.add(user)
     db.commit()
     db.refresh(user)
-    return UserOut.model_validate(user)
+    return user_to_out(user)
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)
@@ -73,7 +74,7 @@ def patch_user(
         user.role = payload.role
     db.commit()
     db.refresh(user)
-    return UserOut.model_validate(user)
+    return user_to_out(user)
 
 
 @router.post("/users/{user_id}/password", status_code=status.HTTP_204_NO_CONTENT)

@@ -1,4 +1,4 @@
-const TOKEN_KEY = 'liuguang.token'
+﻿const TOKEN_KEY = 'liuguang.token'
 
 export interface AppliedLocation {
   lat: number
@@ -86,6 +86,8 @@ export interface User {
   role: string
   is_active: boolean
   created_at: string
+  /** 现签的头像地址；没上传过就是默认头像 */
+  avatar_url: string | null
 }
 
 /** 一段时间（日/周/月/年）的 AI 回顾。 */
@@ -155,7 +157,20 @@ export const api = {
       body: JSON.stringify({ identifier, password })
     })
   },
+  register: (username: string, password: string) =>
+    request<{ access_token: string; user: User }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password })
+    }),
   me: () => request<User>('/api/auth/me'),
+  /** 换头像：服务端会裁成 512 正方形 JPEG */
+  uploadAvatar: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<User>('/api/auth/me/avatar', { method: 'POST', body: form })
+  },
+  /** 删掉自定义头像，回到默认头像 */
+  resetAvatar: () => request<void>('/api/auth/me/avatar', { method: 'DELETE' }),
   timeline: (cursor?: string | null, limit = 20, start?: string, end?: string) => {
     const params = new URLSearchParams({ limit: String(limit) })
     if (cursor) params.set('cursor', cursor)

@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     admin_password: str = "change-me-please"
     admin_nickname: str = "Ryan"
 
+    # 注册：开放后任何人可用「账号 + 密码」自助注册（账号 8-30 位字母数字）
+    allow_registration: bool = True
+    # 头像：统一存 512px JPEG；没换过头像的人用这张默认图
+    avatar_max_px: int = 512
+    default_avatar_file: str = str(BASE_DIR / "app" / "assets" / "default-avatar.png")
+
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     max_upload_mb: int = 30
     thumb_size: int = 480

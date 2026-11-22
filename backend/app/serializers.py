@@ -1,10 +1,25 @@
-﻿"""ORM -> 出参。图片地址每次现签，带过期时间。"""
+"""ORM -> 出参。图片地址每次现签，带过期时间。"""
 
 from __future__ import annotations
 
-from .models import Entry, Media
-from .schemas import AppliedLocation, EntryOut, MediaOut
+from .models import Entry, Media, User
+from .schemas import AppliedLocation, EntryOut, MediaOut, UserOut
+from .services import avatars
 from .services.storage import signed_url
+
+
+def user_to_out(user: User) -> UserOut:
+    """头像地址每次现签，换头像后 URL 里的 v 会变。"""
+    return UserOut(
+        id=user.id,
+        username=user.username,
+        email=user.email,
+        nickname=user.nickname,
+        role=user.role,
+        is_active=user.is_active,
+        created_at=user.created_at,
+        avatar_url=avatars.url_for(user),
+    )
 
 
 def media_to_out(

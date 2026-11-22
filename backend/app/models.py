@@ -41,6 +41,8 @@ class User(Base):
     nickname: Mapped[str] = mapped_column(String(64), default="")
     role: Mapped[str] = mapped_column(String(16), default="user")  # user | admin
     is_active: Mapped[bool] = mapped_column(default=True)
+    # 头像在 media 下的相对路径；为空表示用默认头像（app/assets/default-avatar.png）
+    avatar_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     entries: Mapped[list["Entry"]] = relationship(back_populates="user")
