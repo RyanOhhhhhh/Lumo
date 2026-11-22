@@ -56,6 +56,14 @@ class Settings(BaseSettings):
     report_timeout_seconds: float = 120.0
     report_material_max_chars: int = 12000
 
+    # 价目表（元 / 百万 token），按官网填，改 .env 即可。
+    # DeepSeek 的响应里没有金额字段，单次花费只能这样算；账户余额另有一套（见 services/billing.py）。
+    price_input_miss: float = 2.0
+    price_input_hit: float = 0.2
+    price_output: float = 3.0
+    # 生成前后各读一次账户余额（多两次往返，但能拿到「实测扣费」）
+    report_track_balance: bool = True
+
     # 日报自动生成：每天 00:01（+08:00）生成「前一天」的日报，只生成一次。
     # 周报 / 月报 / 年报不会自动生成，永远手动。以后设置模块里做成每用户开关。
     daily_report_enabled: bool = True

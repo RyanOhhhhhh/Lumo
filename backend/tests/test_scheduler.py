@@ -21,6 +21,7 @@ def _settings(**overrides):
         "deepseek_base_url": "https://api.deepseek.com/v1",
         "deepseek_model": "deepseek-flash",
         "report_include_photos": False,
+        "report_track_balance": False,
         "report_material_max_chars": 12000,
         "report_timeout_seconds": 5.0,
     }
@@ -36,7 +37,15 @@ def _patch(monkeypatch, settings=None, text="# 昨天的回顾\n\n在江边坐�
 
     def fake_call(messages):
         calls.append(messages)
-        return (text, 100, 50)
+        return (
+            text,
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 50,
+                "prompt_cache_hit_tokens": 0,
+                "prompt_cache_miss_tokens": 100,
+            },
+        )
 
     monkeypatch.setattr(reporting, "call_deepseek", fake_call)
     return calls

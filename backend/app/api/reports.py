@@ -6,17 +6,23 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..config import get_settings
 from ..db import get_db
 from ..deps import get_current_user
 from ..models import Report, User
-from ..schemas import ReportGenerateIn, ReportOut
+from ..schemas import BillingOut, ReportGenerateIn, ReportOut
+from ..services.billing import fetch_balance
 from ..services.reporting import ReportError, generate_report, source_fingerprint
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
+
+LOCAL_TZ_OFFSET = 480
 
 
 def _to_out(db: Session, user: User, report: Report) -> ReportOut:
@@ -63,6 +69,39 @@ def generate(
         )
         raise HTTPException(code, message) from exc
     return _to_out(db, user, report)
+
+
+@router.get("/billing", response_model=BillingOut)
+def billing(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BillingOut:
+    """账户余额 + 报告花费合计。
+
+    余额是真实数字（DeepSeek `/user/balance`），花费是按价目表精算的——两者的区别
+    见 `services/billing.py` 的模块注释。
+    """
+    settings = get_settings()
+    now_local = datetime.utcnow() + timedelta(minutes=LOCAL_TZ_OFFSET)
+    month_start_local = now_local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month_start = month_start_local - timedelta(minutes=LOCAL_TZ_OFFSET)
+
+    rows = db.scalars(
+        select(Report).where(Report.user_id == user.id, Report.status == "done")
+    ).all()
+    month_cost = sum(row.cost_cny or 0.0 for row in rows if row.period_start >= month_start)
+    balance = fetch_balance()
+    return BillingOut(
+        balance=balance[0] if balance else None,
+        currency=balance[1] if balance else "CNY",
+        month_cost=round(month_cost, 6),
+        month_reports=sum(1 for row in rows if row.period_start >= month_start),
+        total_cost=round(sum(row.cost_cny or 0.0 for row in rows), 6),
+        total_reports=len(rows),
+        price_input_miss=settings.price_input_miss,
+        price_input_hit=settings.price_input_hit,
+        price_output=settings.price_output,
+    )
 
 
 @router.get("/{report_id}", response_model=ReportOut)

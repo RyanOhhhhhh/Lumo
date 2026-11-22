@@ -106,6 +106,24 @@ export interface Report {
   updated_at: string | null
   /** 生成之后这段时间的记录变过没有；true 表示该重新生成 */
   stale: boolean
+  /** 这次花掉多少钱（元）：按官方价目表精算，缓存命中/未命中分开算 */
+  cost_cny: number | null
+  /** 生成前后读到的账户余额（元），差值是实测扣费，0.01 元粒度 */
+  balance_before: number | null
+  balance_after: number | null
+}
+
+/** 花销概览：账户真实余额 + 报告累计花费。 */
+export interface Billing {
+  balance: number | null
+  currency: string
+  month_cost: number
+  month_reports: number
+  total_cost: number
+  total_reports: number
+  price_input_miss: number
+  price_input_hit: number
+  price_output: number
 }
 
 export const token = {
@@ -194,7 +212,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ kind, force, include_photos: includePhotos })
     }),
-  deleteReport: (id: number) => request<void>(`/api/reports/${id}`, { method: 'DELETE' })
+  deleteReport: (id: number) => request<void>(`/api/reports/${id}`, { method: 'DELETE' }),
+  /** 账户余额与花费合计（余额是真实数字，花费按价目表精算） */
+  billing: () => request<Billing>('/api/reports/billing')
 }
 
 /** 后端时间是无时区的 UTC，配合 offset 还原成当地钟面时间。 */

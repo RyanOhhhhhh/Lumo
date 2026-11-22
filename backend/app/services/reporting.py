@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..config import get_settings
 from ..models import Entry, Media, Report, User
+from .billing import cost_of, fetch_balance
 
 # 报告按 +08:00 切分自然日（记录本身仍按各自 happened_tz_offset 显示）
 LOCAL_TZ_OFFSET = 480
@@ -271,7 +272,7 @@ def photo_parts(entries: list[Entry], limit: int = 8) -> list[str]:
     return urls
 
 
-def call_deepseek(messages: list[dict[str, str]]) -> tuple[str, int, int]:
+def call_deepseek(messages: list[dict[str, str]]) -> tuple[str, dict]:
     settings = get_settings()
     if not settings.deepseek_api_key:
         raise ReportError(
@@ -308,11 +309,7 @@ def call_deepseek(messages: list[dict[str, str]]) -> tuple[str, int, int]:
             f"模型返回了空正文（finish_reason={finish}）：多半是思考过程把 max_tokens 用完了，稍后重试或缩短材料"
         )
     usage = data.get("usage") or {}
-    return (
-        text,
-        int(usage.get("prompt_tokens") or 0),
-        int(usage.get("completion_tokens") or 0),
-    )
+    return (text, usage)
 
 
 def generate_report(
@@ -381,9 +378,12 @@ def generate_report(
         # 照片默认不发；页面上的「高级」开关或 REPORT_INCLUDE_PHOTOS 打开才带上缩略图
         want_photos = settings.report_include_photos if include_photos is None else include_photos
         images = photo_parts(entries) if want_photos else None
-        text, tokens_in, tokens_out = call_deepseek(
+        # 余额只有 0.01 元粒度：单次调用常常体现不出来，但它是唯一「实测」的数
+        balance_before = fetch_balance() if settings.report_track_balance else None
+        text, usage = call_deepseek(
             build_messages(kind, facts, material, material_label, images)
         )
+        balance_after = fetch_balance() if balance_before is not None else None
     except ReportError as exc:
         report.status = "failed"
         report.error = str(exc)
@@ -391,8 +391,14 @@ def generate_report(
         raise
 
     report.content_md = text
-    report.tokens_in = tokens_in
-    report.tokens_out = tokens_out
+    report.usage_json = json.dumps(usage, ensure_ascii=False) if usage else None
+    report.tokens_in = int(usage.get("prompt_tokens") or 0)
+    report.tokens_out = int(usage.get("completion_tokens") or 0)
+    report.cost_cny = cost_of(usage)
+    if balance_before is not None:
+        report.balance_before = balance_before[0]
+    if balance_after is not None:
+        report.balance_after = balance_after[0]
     report.status = "done"
     db.commit()
     db.refresh(report)

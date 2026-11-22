@@ -1,4 +1,4 @@
-﻿"""AI 报告：周期切分、事实统计、生成链路。
+"""AI 报告：周期切分、事实统计、生成链路。
 
 调用模型的部分用 monkeypatch 替掉，测试不联网、不花钱。
 """
@@ -79,6 +79,7 @@ def test_generate_report_saved(client, admin_headers, monkeypatch) -> None:
             deepseek_base_url="https://api.deepseek.com/v1",
             deepseek_model="deepseek-flash",
             report_include_photos=False,
+            report_track_balance=False,
             report_material_max_chars=12000,
             report_timeout_seconds=5.0,
         ),
@@ -86,7 +87,15 @@ def test_generate_report_saved(client, admin_headers, monkeypatch) -> None:
     monkeypatch.setattr(
         reporting,
         "call_deepseek",
-        lambda messages: ("# 今天的回顾\n\n去了趟图书馆。", 128, 64),
+        lambda messages: (
+            "# 今天的回顾\n\n去了趟图书馆。",
+            {
+                "prompt_tokens": 128,
+                "completion_tokens": 64,
+                "prompt_cache_hit_tokens": 28,
+                "prompt_cache_miss_tokens": 100,
+            },
+        ),
     )
     resp = client.post(
         "/api/reports/generate",
@@ -126,12 +135,13 @@ def test_report_updates_when_entries_change(client, admin_headers, monkeypatch) 
             deepseek_base_url="https://api.deepseek.com/v1",
             deepseek_model="deepseek-flash",
             report_include_photos=False,
+            report_track_balance=False,
             report_material_max_chars=12000,
             report_timeout_seconds=5.0,
         ),
     )
     texts = iter(["# 第一版\n\n只有一条记录。", "# 第二版\n\n补上了下午那条。"])
-    monkeypatch.setattr(reporting, "call_deepseek", lambda messages: (next(texts), 10, 10))
+    monkeypatch.setattr(reporting, "call_deepseek", lambda messages: (next(texts), {"prompt_tokens": 100, "completion_tokens": 50, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 100}))
 
     first = client.post(
         "/api/entries",
@@ -210,6 +220,7 @@ def test_generate_report_include_photos_flag(client, admin_headers, monkeypatch)
             deepseek_base_url="https://api.deepseek.com/v1",
             deepseek_model="deepseek-flash",
             report_include_photos=False,
+            report_track_balance=False,
             report_material_max_chars=12000,
             report_timeout_seconds=5.0,
         ),
@@ -218,7 +229,7 @@ def test_generate_report_include_photos_flag(client, admin_headers, monkeypatch)
 
     def fake_call(messages):
         seen.append(messages)
-        return ("# 带图的回顾\n\n画面里是图书馆。", 10, 10)
+        return ("# 带图的回顾\n\n画面里是图书馆。", {"prompt_tokens": 120, "completion_tokens": 60, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 120})
 
     monkeypatch.setattr(reporting, "call_deepseek", fake_call)
     monkeypatch.setattr(reporting, "photo_parts", lambda entries, limit=8: ["data:image/jpeg;base64,BBBB"])
@@ -250,3 +261,32 @@ def test_generate_report_include_photos_flag(client, admin_headers, monkeypatch)
     )
     assert plain.status_code == 200, plain.text
     assert isinstance(seen[-1][1]["content"], str)
+
+def test_cost_of_splits_cache_hit_and_miss(monkeypatch) -> None:
+    """花了多少钱：缓存命中与未命中分开计价，输出 token 单独算。"""
+    from app.services import billing
+
+    monkeypatch.setattr(
+        billing,
+        "get_settings",
+        lambda: SimpleNamespace(
+            price_input_miss=2.0,
+            price_input_hit=0.2,
+            price_output=3.0,
+        ),
+    )
+    usage = {
+        "prompt_tokens": 128,
+        "completion_tokens": 64,
+        "prompt_cache_hit_tokens": 28,
+        "prompt_cache_miss_tokens": 100,
+    }
+    # (100*2 + 28*0.2 + 64*3) / 1e6 = 0.0003976
+    assert billing.cost_of(usage) == 0.000398
+    # 没有 hit/miss 字段时，整段算未命中
+    assert billing.cost_of({"prompt_tokens": 100, "completion_tokens": 0}) == 0.0002
+    assert billing.cost_of(None) is None
+
+
+def test_billing_endpoint_requires_auth(client) -> None:
+    assert client.get("/api/reports/billing").status_code == 401

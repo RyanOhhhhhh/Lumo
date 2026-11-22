@@ -71,6 +71,10 @@ def _ensure_columns() -> None:
                 ("source_entry_count", "ALTER TABLE reports ADD COLUMN source_entry_count INTEGER DEFAULT 0"),
                 ("source_latest_at", "ALTER TABLE reports ADD COLUMN source_latest_at DATETIME"),
                 ("updated_at", "ALTER TABLE reports ADD COLUMN updated_at DATETIME"),
+                ("cost_cny", "ALTER TABLE reports ADD COLUMN cost_cny FLOAT"),
+                ("usage_json", "ALTER TABLE reports ADD COLUMN usage_json TEXT"),
+                ("balance_before", "ALTER TABLE reports ADD COLUMN balance_before FLOAT"),
+                ("balance_after", "ALTER TABLE reports ADD COLUMN balance_after FLOAT"),
             ):
                 if name not in report_columns:
                     conn.exec_driver_sql(ddl)

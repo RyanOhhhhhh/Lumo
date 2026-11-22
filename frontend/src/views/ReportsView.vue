@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { ApiError, api, type Report } from '../api'
+import { ApiError, api, type Billing, type Report } from '../api'
 import { renderMarkdown } from '../md'
 
 type Kind = 'daily' | 'weekly' | 'monthly' | 'yearly'
@@ -28,6 +28,25 @@ watch(includePhotos, (value) => {
 
 const kindMeta = computed(() => KINDS.find((k) => k.key === kind.value)!)
 
+// 花销：余额是账户里的真实数字（DeepSeek /user/balance），花费是按价目表算的
+const billing = ref<Billing | null>(null)
+
+async function loadBilling() {
+  try {
+    billing.value = await api.billing()
+  } catch {
+    billing.value = null
+  }
+}
+
+/** 钱：小额保留 4 位（一次日报才几厘钱），大额 2 位 */
+function money(value: number | null | undefined): string {
+  if (value === null || value === undefined) return '—'
+  if (value === 0) return '0'
+  if (Math.abs(value) < 0.01) return value.toFixed(4).replace(/0+$/, '')
+  return value.toFixed(2)
+}
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -48,6 +67,7 @@ async function generate() {
     const index = reports.value.findIndex((item) => item.id === report.id)
     if (index >= 0) reports.value.splice(index, 1, report)
     else reports.value.unshift(report)
+    void loadBilling()
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '生成失败，稍后再试'
   } finally {
@@ -62,6 +82,7 @@ async function update(report: Report) {
     const fresh = await api.generateReport(report.kind, false, includePhotos.value)
     const index = reports.value.findIndex((item) => item.id === fresh.id)
     if (index >= 0) reports.value.splice(index, 1, fresh)
+    void loadBilling()
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '更新失败，稍后再试'
   } finally {
@@ -110,7 +131,10 @@ function statusText(status: Report['status']): string {
 
 const emptyHint = computed(() => `还没有${kindMeta.value.label}。点右上角「生成${kindMeta.value.label}」试一份。`)
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  void loadBilling()
+})
 watch(kind, load)
 </script>
 
@@ -141,8 +165,24 @@ watch(kind, load)
       <button class="adv-toggle" :aria-expanded="advOpen" @click="advOpen = !advOpen">高级</button>
     </div>
 
-    <div v-if="advOpen" class="adv-body">
-      <label class="adv-line">
+    <div v-if="billing" class="billing">
+      <span class="b-item">
+        账户余额
+        <b>{{ billing.balance === null ? '读不到' : `¥${money(billing.balance)}` }}</b>
+      </span>
+      <span class="b-sep">·</span>
+      <span class="b-item">
+        本月已花 <b>¥{{ money(billing.month_cost) }}</b>
+        <span class="b-dim">（{{ billing.month_reports }} 份）</span>
+      </span>
+      <span class="b-sep">·</span>
+      <span class="b-item">
+        累计 <b>¥{{ money(billing.total_cost) }}</b>
+        <span class="b-dim">（{{ billing.total_reports }} 份）</span>
+      </span>
+    </div>
+
+    <div v-if="advOpen" class="adv-body">      <label class="adv-line">
         <input v-model="includePhotos" type="checkbox" />
         <span>生成时把照片一起发给模型</span>
       </label>
@@ -169,6 +209,7 @@ watch(kind, load)
         <span v-if="report.stale" class="badge stale">{{ report.source_entry_count }} 条时生成 · 有新记录</span>
         <span class="grow"></span>
         <span v-if="report.status === 'done'" class="meta">
+          <span v-if="report.cost_cny !== null" class="cost">¥{{ money(report.cost_cny) }} · </span>
           {{ report.tokens_out }} tokens · {{ report.model }}
         </span>
         <button v-if="report.stale" class="link strong" :disabled="busy" @click="update(report)">
@@ -186,6 +227,10 @@ watch(kind, load)
     </p>
     <p class="foot">
       日报每天 00:01 自动生成「前一天」的（只生成一次，记录改过会在下次生成时更新）；周报、月报、年报不会自动生成，要自己点。
+    </p>
+    <p class="foot">
+      金额说明：余额是账户里的真实数字；单份花费按官方价目表精算（缓存命中/未命中分开算），
+      接口本身不返回金额。早期几份报告生成时还没有记录花费，显示为空。
     </p>
   </section>
 </template>
@@ -380,6 +425,37 @@ h1 {
 .meta {
   font-size: 11.5px;
   color: #b3a294;
+}
+
+/* 花销条：余额是真实数字，花费按价目表算 */
+.billing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fbf6ef;
+  color: #8a7767;
+  font-size: 12.5px;
+}
+
+.billing .b-item b {
+  color: #3d2c1e;
+  font-weight: 600;
+}
+
+.billing .b-sep {
+  color: #d8c9ba;
+}
+
+.billing .b-dim {
+  color: #b3a294;
+}
+
+.cost {
+  color: #8a7767;
 }
 
 .link {

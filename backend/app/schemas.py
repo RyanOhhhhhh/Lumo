@@ -233,6 +233,10 @@ class ReportOut(ORMModel):
     error: str | None = None
     source_entry_count: int = 0
     source_latest_at: datetime | None = None
+    # 这次花了多少钱：cost_cny 按价目表精算；余额差值是实测（0.01 元粒度，小额常显 0）
+    cost_cny: float | None = None
+    balance_before: float | None = None
+    balance_after: float | None = None
     created_at: datetime
     updated_at: datetime | None = None
     # 生成之后这段时间的记录变过没有；true 表示该重新生成
@@ -247,3 +251,20 @@ class ReportGenerateIn(BaseModel):
     force: bool = False
     # 这次生成要不要把缩略图一起发给模型；不传则用 REPORT_INCLUDE_PHOTOS（默认不发）
     include_photos: bool | None = None
+
+
+class BillingOut(BaseModel):
+    """花销概览：账户真实余额 + 报告累计花费（按价目表精算）。"""
+
+    # 账户余额（真实数字，来自 DeepSeek /user/balance）；没配 key 或网络不通时为 None
+    balance: float | None = None
+    currency: str = "CNY"
+    # 本月 / 全部：花费（元）与份数，只统计 status == "done" 的报告
+    month_cost: float = 0.0
+    month_reports: int = 0
+    total_cost: float = 0.0
+    total_reports: int = 0
+    # 价目表（元 / 百万 token），前端脚注要显示，改了价也能对得上
+    price_input_miss: float = 0.0
+    price_input_hit: float = 0.0
+    price_output: float = 0.0

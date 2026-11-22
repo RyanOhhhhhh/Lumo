@@ -135,5 +135,12 @@ class Report(Base):
     source_entry_count: Mapped[int] = mapped_column(Integer, default=0)
     source_latest_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+    # 这次花掉的钱：cost_cny 按官方价目表精算（缓存命中/未命中分开算），
+    # balance_before/after 是生成前后读到的账户余额，差值是「实测扣费」（0.01 元粒度）。
+    cost_cny: Mapped[float | None] = mapped_column(Float, nullable=True)
+    usage_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    balance_before: Mapped[float | None] = mapped_column(Float, nullable=True)
+    balance_after: Mapped[float | None] = mapped_column(Float, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

@@ -1,6 +1,12 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
+// 后端地址：默认 8000。想临时连别的实例（比如 8010 上的调试后端）就设 LUMO_API：
+//   LUMO_API=http://127.0.0.1:8010 npm run dev -- --port 5174
+// （用 globalThis 取 process：这里没有装 @types/node，直接写 process 过不了类型检查）
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+const apiTarget = env?.LUMO_API || 'http://127.0.0.1:8000'
+
 // 前端只连本地后端，走代理避免 CORS 和签名 URL 的跨域麻烦
 export default defineConfig({
   plugins: [vue()],
@@ -16,7 +22,7 @@ export default defineConfig({
     },
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8000',
+        target: apiTarget,
         changeOrigin: false
       }
     }
