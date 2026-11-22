@@ -18,6 +18,13 @@ frontend/public/__devlogin.html
 .uv-cache/
 .tmp/
 logs/
+# 部署（容器数据与密钥）
+/deploy/data/
+/deploy/backups/
+/deploy/.env
+/data/
+/backups/
+/.env
 deploy/data/
 deploy/backups/
 deploy/.env

@@ -98,18 +98,23 @@ cd backend
 ## 部署（N100 / Docker）
 
 服务和数据都装在 N100 上，两个容器：`api`（FastAPI + SQLite + 照片）和 `web`（Caddy 托管前端并反代 `/api`）。
+数据库和照片落在仓库根目录的 `data/`（宿主机真实目录，容器删了也不丢）。
 
 ```bash
-# N100 上
-git clone git@github.com:RyanOhhhhhh/Lumo.git /srv/lumo-src
-mkdir -p /srv/lumo && cp -r /srv/lumo-src/deploy/. /srv/lumo/
-cd /srv/lumo && cp .env.example .env && nano .env      # 填 JWT_SECRET / ADMIN_PASSWORD / AMAP_KEY / DEEPSEEK_API_KEY
-mkdir -p data && sudo chown -R 10001:10001 data
-docker compose up -d --build
+# 一键（装 Docker、拉代码、生成 .env、建目录、起服务）
+curl -fsSL https://raw.githubusercontent.com/RyanOhhhhhh/Lumo/main/deploy/install.sh | bash
 ```
 
-数据库和照片落在 `/srv/lumo/data/`（宿主机目录，容器删了也不丢）；每日备份用 `deploy/backup.sh`（见文件头）。
-完整步骤、数据迁移、升级回滚、排错表：**`deploy/README.md`**。
+手动三步（macOS / Windows / 其他系统也适用，只是 `chown` 那步不同）：
+
+```bash
+git clone git@github.com:RyanOhhhhhh/Lumo.git /srv/lumo && cd /srv/lumo
+cp deploy/.env.example .env && nano .env       # JWT_SECRET / ADMIN_PASSWORD / AMAP_KEY / DEEPSEEK_API_KEY
+mkdir -p data && sudo chown -R 10001:10001 data
+docker compose -f deploy/compose.yml up -d --build
+```
+
+各系统的差异、数据迁移、每日备份、域名 + HTTPS、升级回滚、排错表都在 **`deploy/README.md`**。
 
 ## 注意
 

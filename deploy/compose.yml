@@ -1,18 +1,19 @@
 # 留光 · N100 上的容器编排
 #
-# 目录约定（N100 上）：
-#   /srv/lumo/
-#   ├── compose.yml      ← 本文件
-#   ├── .env             ← 密钥（DEEPSEEK_API_KEY / JWT_SECRET / ADMIN_PASSWORD / AMAP_KEY），不进仓库
-#   ├── Caddyfile        ← 同目录
-#   ├── data/            ← 数据库 + 照片，宿主机上的真身，容器只是挂进去
-#   └── backups/         ← 每天备份出来的 .db
+# 目录约定（整个仓库就是一个目录，不再拆两份）：
+#   /srv/lumo/                ← git clone 出来的仓库
+#   ├── deploy/compose.yml    ← 本文件（cd /srv/lumo 后 `docker compose -f deploy/compose.yml up -d`）
+#   ├── .env                  ← 密钥，仓库根目录，不进仓库（cp deploy/.env.example .env）
+#   ├── data/                 ← 数据库 + 照片，宿主机上的真身，容器只是挂进去
+#   └── deploy/Caddyfile
 #
-# 常用命令：
-#   docker compose up -d --build     首次 / 升级
-#   docker compose logs -f api       看后端日志
-#   docker compose restart api       只重启后端
-#   docker compose down              停掉（数据在 ./data，不会丢）
+# 常用命令（都在 /srv/lumo 下执行）：
+#   docker compose -f deploy/compose.yml up -d --build     首次 / 升级
+#   docker compose -f deploy/compose.yml logs -f api       看后端日志
+#   docker compose -f deploy/compose.yml restart api       只重启后端
+#   docker compose -f deploy/compose.yml down              停掉（数据在 data/，不会丢）
+#
+# 注：下面所有相对路径都是相对**本文件所在目录**（deploy/）解析的，所以写 ../data、../.env。
 
 name: lumo
 
@@ -23,16 +24,16 @@ services:
     image: lumo-api:latest
     restart: unless-stopped
     env_file:
-      - .env
+      - ../.env
     environment:
       # 覆盖镜像里的默认值，指向挂载出来的 /data
       DATABASE_URL: sqlite:////data/liuguang.db
       MEDIA_ROOT: /data/media
       TZ: Asia/Shanghai
-      # 同源部署（Caddy 同时serve前端和反代 /api），不需要跨域
+      # 同源部署（Caddy 同时托管前端和反代 /api），不需要跨域
       CORS_ORIGINS: ""
     volumes:
-      - ./data:/data
+      - ../data:/data
     healthcheck:
       test:
         - CMD
@@ -49,7 +50,7 @@ services:
       timeout: 6s
       retries: 3
       start_period: 20s
-    # 不对外暴露端口：只有 web 容器能访问它（宿主机想直连调试时临时加 ports）
+    # 不对外暴露端口：只有 web 容器能访问它（想直连调试时临时加 ports）
     expose:
       - "8000"
 
