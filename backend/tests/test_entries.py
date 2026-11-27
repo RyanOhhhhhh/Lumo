@@ -37,6 +37,30 @@ def test_missing_happened_at_uses_now(
     assert entry["happened_tz_offset"] == 480
 
 
+def test_mood_is_stored_and_editable(
+    client: TestClient, user_headers: dict[str, str]
+) -> None:
+    """心情存的是键（前端再翻成表情+文字），改一次也就跟着变。"""
+    entry = _create(client, user_headers, content="心情测试", mood="happy", tz_offset_minutes=480)
+    assert entry["mood"] == "happy"
+
+    resp = client.patch(f"/api/entries/{entry['id']}", json={"mood": "calm"}, headers=user_headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["mood"] == "calm"
+
+    # 早期是自由文字，长一点也得能存（只是限长 32）
+    resp = client.patch(
+        f"/api/entries/{entry['id']}", json={"mood": "今天有点累"}, headers=user_headers
+    )
+    assert resp.status_code == 200
+    assert resp.json()["mood"] == "今天有点累"
+
+    too_long = client.patch(
+        f"/api/entries/{entry['id']}", json={"mood": "x" * 33}, headers=user_headers
+    )
+    assert too_long.status_code == 422
+
+
 def test_gcj02_input_is_stored_as_wgs84(
     client: TestClient, user_headers: dict[str, str]
 ) -> None:
@@ -66,6 +90,39 @@ def test_empty_entry_allowed_then_patched(
     )
     assert resp.status_code == 200
     assert resp.json()["content"] == "补上的文字"
+
+
+def test_edit_count_and_last_edited_at(
+    client: TestClient, user_headers: dict[str, str]
+) -> None:
+    """手动改一次算一次编辑：详情页要显示「第几次改、最后改于」."""
+    entry = _create(client, user_headers, content="原来的")
+    assert entry["edit_count"] == 0
+    assert entry["last_edited_at"] is None
+
+    first = client.patch(
+        f"/api/entries/{entry['id']}",
+        json={"content": "改了一次"},
+        headers=user_headers,
+    )
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["edit_count"] == 1
+    assert body["last_edited_at"]
+
+    second = client.patch(
+        f"/api/entries/{entry['id']}",
+        json={"place_name": "家里", "mood": "平静"},
+        headers=user_headers,
+    )
+    assert second.status_code == 200
+    assert second.json()["edit_count"] == 2
+    assert second.json()["last_edited_at"] >= body["last_edited_at"]
+
+    # 空 PATCH 不该算一次编辑
+    empty = client.patch(f"/api/entries/{entry['id']}", json={}, headers=user_headers)
+    assert empty.status_code == 200
+    assert empty.json()["edit_count"] == 2
 
 
 def test_timeline_order_and_cursor(

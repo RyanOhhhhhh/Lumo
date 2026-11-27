@@ -136,7 +136,18 @@ class MediaOut(BaseModel):
 
 # ---------- 记录 ----------
 
-class EntryCreate(BaseModel):
+class _MoodMixin(BaseModel):
+    """心情标签。
+
+    库里存的是**键**（`happy` / `calm` …，前端 `src/mood.ts` 里有一份带表情的清单），
+    显示时才翻成「😄 开心」。不在这里做白名单校验：这个字段早期是自由文字，
+    老记录里可能还是「有点累」，锁死枚举会让它们变成"非法数据"。
+    """
+
+    mood: str | None = Field(default=None, max_length=32)
+
+
+class EntryCreate(_MoodMixin):
     content: str = ""
     happened_at: datetime | None = None
     tz_offset_minutes: int | None = Field(default=None, ge=-720, le=840)
@@ -144,7 +155,6 @@ class EntryCreate(BaseModel):
     lng: float | None = Field(default=None, ge=-180, le=180)
     coord_system: str = "wgs84"
     place_name: str | None = None
-    mood: str | None = None
 
     @field_validator("coord_system")
     @classmethod
@@ -155,7 +165,7 @@ class EntryCreate(BaseModel):
         return v
 
 
-class EntryPatch(BaseModel):
+class EntryPatch(_MoodMixin):
     content: str | None = None
     happened_at: datetime | None = None
     tz_offset_minutes: int | None = Field(default=None, ge=-720, le=840)
@@ -163,7 +173,6 @@ class EntryPatch(BaseModel):
     lng: float | None = Field(default=None, ge=-180, le=180)
     coord_system: str | None = None
     place_name: str | None = None
-    mood: str | None = None
 
 
 class EntryOut(ORMModel):
@@ -177,6 +186,9 @@ class EntryOut(ORMModel):
     place_name: str | None
     mood: str | None
     created_at: datetime
+    # 用户手动编辑过几次，以及最后一次编辑时间（没改过是 0 / null）
+    edit_count: int = 0
+    last_edited_at: datetime | None = None
     # normal / hidden / deleted；记录被隐藏或删除时用户态接口拿不到它，
     # 这个字段主要是给后台管理页看状态用的
     status: str = "normal"
@@ -189,6 +201,22 @@ class EntryDeleteIn(BaseModel):
 
 class EntryPage(BaseModel):
     items: list[EntryOut]
+    next_cursor: str | None = None
+    total: int | None = None
+
+
+class GalleryItem(MediaOut):
+    """图库一张图：图片本身 + 它属于哪条记录（用来跳回去）。"""
+
+    entry_id: int
+    entry_happened_at: datetime
+    entry_tz_offset: int
+    place_name: str | None = None
+    entry_excerpt: str = ""
+
+
+class GalleryPage(BaseModel):
+    items: list[GalleryItem]
     next_cursor: str | None = None
     total: int | None = None
 
@@ -275,3 +303,318 @@ class ReportGenerateIn(BaseModel):
     include_photos: bool | None = None
 
 
+
+# ---------- 设置（个人偏好） ----------
+
+# 记录页开箱可用的短语，用户可以改/删/加（最多 6 条）
+DEFAULT_COMPOSE_TEMPLATES = ["今天吃了什么", "随手一拍", "在路上"]
+
+MAX_COMPOSE_TEMPLATES = 6
+MAX_TEMPLATE_CHARS = 20
+
+
+def _clean_template_list(value: list[str]) -> list[str]:
+    """去掉空白、去重、限条数与长度。前后端都按这套规则，避免存的和显示的不一样。"""
+    out: list[str] = []
+    for item in value:
+        text = (item or "").strip()
+        if not text:
+            continue
+        if len(text) > MAX_TEMPLATE_CHARS:
+            raise ValueError(f"每条短语不超过 {MAX_TEMPLATE_CHARS} 个字")
+        if text not in out:
+            out.append(text)
+    if len(out) > MAX_COMPOSE_TEMPLATES:
+        raise ValueError(f"最多 {MAX_COMPOSE_TEMPLATES} 条短语")
+    return out
+
+class UserPrefs(BaseModel):
+    """个人偏好。每项都有默认值，老数据/新客户端混用时不会炸。
+
+    存在 users.prefs_json 里（JSON），以后加项不用改表。
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    # 发布成功后：回时间轴，还是留在记录页接着写
+    compose_after_save: Literal["timeline", "stay"] = "timeline"
+    # 打开记录页时自动要一次定位（省电默认关，用「用当前位置」手动触发）
+    compose_auto_location: bool = False
+    # 选图后自动把照片的拍摄时间/地点填进来
+    compose_use_photo_exif: bool = True
+    # 进时间轴时展开哪些月份：最新一个月 / 全折叠
+    # （原来的「全展开」2026-11-25 按 Ryan 要求去掉：一屏拉几百条，太费流量）
+    timeline_default_open: Literal["latest", "none"] = "latest"
+    # 地图视野记多久：永久（localStorage）/ 本次会话（sessionStorage）/ 不记
+    map_remember_view: Literal["persistent", "session", "off"] = "session"
+    # 时间怎么显示：24 小时制（22:40）/ 12 小时制（下午 10:40）
+    time_format: Literal["24h", "12h"] = "24h"
+    # 时间轴的日期下面是否标周几
+    show_weekday: bool = True
+    # 登录后先进哪个模块
+    home_view: Literal["timeline", "map", "compose"] = "timeline"
+    # 记录页自动存草稿：关掉浏览器/切走再回来，写了没发的文字还在
+    compose_draft: bool = True
+    # 报告的语气：像朋友聊天（warm）/ 平实记录（plain）
+    report_tone: Literal["warm", "plain"] = "warm"
+    # 报告篇幅：简短（short）/ 详细（long）
+    report_length: Literal["short", "long"] = "short"
+    # 生成报告时把照片一起发给模型看（默认不传，省流量也省钱）
+    report_include_photos: bool = False
+    # 报告末尾要不要给一句轻建议
+    report_advice: bool = True
+    # 到点自动生成报告（日报次日、周报下周一、月报次月 1 号、年报次年 1 月 1 号）
+    report_auto: bool = True
+    # 自动生成在几点（本地时间）：默认 00:01
+    report_auto_hour: int = Field(default=0, ge=0, le=23)
+    report_auto_minute: int = Field(default=1, ge=0, le=59)
+
+    # —— 系统 / 外观 ——
+    # 主题（整页配色：纸色、卡片、字色、强调色一起换）。键名沿用 theme_accent 是为了兼容已存的偏好
+    theme_accent: Literal[
+        "clay", "cream", "matcha", "mist", "sakura", "klein", "film", "midnight"
+    ] = "clay"
+    # 界面缩放：紧凑 94% / 标准 100% / 宽松 108%
+    ui_scale: Literal["compact", "normal", "roomy"] = "normal"
+    # 减少动效：关掉页面过渡与地图动画（晕动敏感或老设备用）
+    reduce_motion: bool = False
+    # 记录页的常用短语，点一下插进正文（最多 6 条，每条不超过 20 字）
+    compose_templates: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_COMPOSE_TEMPLATES)
+    )
+
+    @field_validator("compose_templates")
+    @classmethod
+    def _clean_templates(cls, value: list[str]) -> list[str]:
+        return _clean_template_list(value)
+
+
+class UserPrefsPatch(BaseModel):
+    """PATCH 语义：只改传进来的项，没传的保持原值。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    compose_after_save: Literal["timeline", "stay"] | None = None
+    compose_auto_location: bool | None = None
+    compose_use_photo_exif: bool | None = None
+    timeline_default_open: Literal["latest", "none"] | None = None
+    map_remember_view: Literal["persistent", "session", "off"] | None = None
+    time_format: Literal["24h", "12h"] | None = None
+    show_weekday: bool | None = None
+    home_view: Literal["timeline", "map", "compose"] | None = None
+    compose_draft: bool | None = None
+    report_tone: Literal["warm", "plain"] | None = None
+    report_length: Literal["short", "long"] | None = None
+    report_include_photos: bool | None = None
+    report_advice: bool | None = None
+    report_auto: bool | None = None
+    report_auto_hour: int | None = Field(default=None, ge=0, le=23)
+    report_auto_minute: int | None = Field(default=None, ge=0, le=59)
+    theme_accent: (
+        Literal["clay", "cream", "matcha", "mist", "sakura", "klein", "film", "midnight"]
+        | None
+    ) = None
+    ui_scale: Literal["compact", "normal", "roomy"] | None = None
+    reduce_motion: bool | None = None
+    compose_templates: list[str] | None = None
+
+    @field_validator("compose_templates")
+    @classmethod
+    def _clean_templates(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return _clean_template_list(value)
+
+
+class NicknamePatch(BaseModel):
+    """改昵称：1-24 字，首尾空格会去掉。"""
+
+    nickname: str = Field(min_length=1, max_length=24)
+
+    @field_validator("nickname")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("昵称不能只有空格")
+        return cleaned
+
+
+class SettingsStats(BaseModel):
+    """设置页「我的数据」：条数、张数、占用空间、时间跨度。"""
+
+    entry_count: int = 0
+    hidden_count: int = 0
+    media_count: int = 0
+    storage_bytes: int = 0
+    first_entry_at: datetime | None = None
+    latest_entry_at: datetime | None = None
+    first_entry_tz_offset: int = 480
+    latest_entry_tz_offset: int = 480
+    account_created_at: datetime
+    report_count: int = 0
+
+
+class ReportKindStat(BaseModel):
+    """某一类报告（日/周/月/年）的历史统计。"""
+
+    kind: str
+    runs: int = 0
+    done: int = 0
+    failed: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    last_at: datetime | None = None
+
+
+class ReportStats(BaseModel):
+    """报告生成的历史流水统计：次数、被替换的次数、token 用量。
+
+    数据来自 `report_runs` 表（只追加），所以「已经被重新生成覆盖掉的旧报告」
+    也算在里面——`reports` 表里每期只留一份，看不到这些。
+    """
+
+    total_runs: int = 0
+    replaced_runs: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    first_at: datetime | None = None
+    last_at: datetime | None = None
+    by_kind: list[ReportKindStat] = []
+
+
+# ---------------------------------------------------------------------------
+# 管理后台（/api/admin/*）：跨用户看全部数据，只有 role=admin 能调
+# ---------------------------------------------------------------------------
+
+
+class AdminUserRow(BaseModel):
+    id: int
+    username: str | None = None
+    email: str
+    nickname: str = ""
+    role: str = "user"
+    is_active: bool = True
+    created_at: datetime
+    entry_count: int = 0
+    hidden_count: int = 0
+    media_count: int = 0
+    bytes: int = 0
+    last_entry_at: datetime | None = None
+
+
+class AdminUserPage(BaseModel):
+    items: list[AdminUserRow] = []
+    total: int = 0
+
+
+class AdminEntryRow(BaseModel):
+    id: int
+    user_id: int
+    username: str | None = None
+    nickname: str = ""
+    happened_at: datetime
+    happened_tz_offset: int = 480
+    place_name: str | None = None
+    content: str = ""
+    status: str = "normal"
+    media_count: int = 0
+    thumb_url: str | None = None
+    created_at: datetime
+
+
+class AdminEntryPage(BaseModel):
+    items: list[AdminEntryRow] = []
+    total: int = 0
+    page: int = 1
+    size: int = 30
+
+
+class AdminMediaRow(BaseModel):
+    id: int
+    user_id: int
+    username: str | None = None
+    entry_id: int
+    mime: str = "image/jpeg"
+    byte_size: int = 0
+    width: int = 0
+    height: int = 0
+    created_at: datetime
+    thumb_url: str = ""
+    display_url: str = ""
+    entry_happened_at: datetime | None = None
+    entry_tz_offset: int = 480
+    place_name: str | None = None
+    entry_status: str = "normal"
+
+
+class AdminMediaPage(BaseModel):
+    items: list[AdminMediaRow] = []
+    total: int = 0
+    bytes_total: int = 0
+    page: int = 1
+    size: int = 40
+
+
+class AdminReportRow(BaseModel):
+    id: int
+    user_id: int
+    username: str | None = None
+    kind: str = "daily"
+    period_start: datetime
+    period_end: datetime
+    status: str = "pending"
+    model: str = ""
+    tokens_in: int = 0
+    tokens_out: int = 0
+    updated_at: datetime
+    excerpt: str = ""
+
+
+class AdminReportPage(BaseModel):
+    items: list[AdminReportRow] = []
+    total: int = 0
+    page: int = 1
+    size: int = 30
+
+
+class AdminDayCount(BaseModel):
+    day: str  # 本地日期 YYYY-MM-DD
+    entries: int = 0
+    media: int = 0
+
+
+class AdminOverview(BaseModel):
+    users_total: int = 0
+    users_active: int = 0
+    entries_total: int = 0
+    entries_hidden: int = 0
+    entries_deleted: int = 0
+    media_total: int = 0
+    media_bytes: int = 0
+    reports_total: int = 0
+    runs_total: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    recent: list[AdminDayCount] = []
+
+
+class AdminTableRow(BaseModel):
+    name: str
+    rows: int = 0
+
+
+class AdminSystem(BaseModel):
+    app_version: str
+    python: str
+    platform: str
+    db_path: str
+    db_bytes: int = 0
+    media_dir: str
+    media_files: int = 0
+    media_bytes: int = 0
+    tables: list[AdminTableRow] = []
+    started_at: datetime | None = None
+    uptime_seconds: int = 0
+    report_enabled: bool = True
+    scheduler_enabled: bool = True

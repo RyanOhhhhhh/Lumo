@@ -7,10 +7,16 @@
 from __future__ import annotations
 
 import io
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+
+
+def _avatar_version(url: str) -> str:
+    """URL 里的 v 是头像内容指纹；e 是签名过期时间，会随时间推进，不能拿来比。"""
+    return parse_qs(urlsplit(url).query).get("v", [""])[0]
 
 
 def _png(size: tuple[int, int] = (300, 200), color: tuple[int, int, int] = (90, 140, 200)) -> bytes:
@@ -111,7 +117,7 @@ def test_avatar_upload_and_reset(client: TestClient) -> None:
     # 删掉头像回到默认
     assert client.delete("/api/auth/me/avatar", headers=headers).status_code == 204
     after = client.get("/api/auth/me", headers=headers).json()
-    assert after["avatar_url"] == default_url
+    assert _avatar_version(after["avatar_url"]) == _avatar_version(default_url)
 
     # 签名不对 / 过期都拿不到
     assert client.get("/api/avatars/1?v=x&e=1&s=y").status_code == 403

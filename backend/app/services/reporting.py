@@ -24,11 +24,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..config import get_settings
-from ..models import Entry, Media, Report, User
+from ..models import Entry, Media, Report, ReportRun, User
+from .prefs import prefs_of
 
 # 报告按 +08:00 切分自然日（记录本身仍按各自 happened_tz_offset 显示）
 LOCAL_TZ_OFFSET = 480
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 
 KIND_LABEL = {"daily": "日报", "weekly": "周报", "monthly": "月报", "yearly": "年报"}
 CHILD_KIND = {"weekly": "daily", "monthly": "weekly", "yearly": "monthly"}
@@ -38,6 +39,18 @@ LENGTH_HINT = {
     "monthly": "600～1000 字，5～7 段",
     "yearly": "800～1200 字，6～8 段",
 }
+LONG_LENGTH_HINT = {
+    "daily": "500～700 字，4～6 段",
+    "weekly": "800～1100 字，5～7 段",
+    "monthly": "1000～1500 字，6～8 段",
+    "yearly": "1400～2000 字，7～10 段",
+}
+
+
+def length_hint(kind: str, length: str) -> str:
+    """篇幅：short 按原来的字数，long 给更从容的篇幅。"""
+    table = LONG_LENGTH_HINT if length == "long" else LENGTH_HINT
+    return table.get(kind, LENGTH_HINT["daily"])
 
 
 class ReportError(RuntimeError):
@@ -204,35 +217,55 @@ def child_lines(
     return KIND_LABEL[child_kind], body
 
 
+TONE_HINTS = {
+    "warm": (
+        "语气像相处很久的朋友，坐下来随口聊起这段时间：可以具体到那天几点、在哪里、天气怎样，"
+        "可以有温度、有停顿，但别夸张煽情，也别用「亲爱的」这类称呼。"
+    ),
+    "plain": "语气平实、干净，像一个不打扰的旁白，按时间把事情说清楚；少用形容词，不抒情，也不分点罗列。",
+}
+
+
 def build_messages(
     kind: str,
     facts: dict[str, Any],
     material: str,
     material_label: str,
     images: list[str] | None = None,
+    tone: str = "warm",
+    length: str = "short",
+    advice: bool = True,
 ) -> list[dict[str, Any]]:
     system = (
-        "你是「留光」的整理者，负责把一个人一段时间里的生活记录写成温和、克制的回顾。\n"
-        "硬性要求：\n"
-        "1. 只能用给出的材料，不要补充材料里没有的地点、人物、事件；提到的数字必须与统计一致。\n"
-        "2. 不做心理诊断，不评判生活方式，不写空泛的鸡汤。\n"
-        "3. 最多给一句轻建议，可以不给。\n"
-        "4. 输出 Markdown 纯文本：最多一个一级标题，段落之间空行，不要代码块，不要表格。\n"
-        "5. 用中文，第一人称的旁观视角（「你」或省略主语），不要自称 AI。"
+        "你是「留光」里替 Ryan 回顾生活的老朋友。你不是在写分析报告，是在跟他说话。\n"
+        "怎么写：\n"
+        "1. 从具体的东西切入——某一天、某个地点、某张照片里的光；不要从「本期共 N 条记录」开头。\n"
+        "2. 用第二人称「你」，像一起回忆刚发生的事；不要写「用户」「记录者」「数据显示」。\n"
+        "3. 数字心里有数就行，不必逐项罗列：把「12 条」写成「那个月你几乎每周都出去了一趟」这样。\n"
+        "4. 只用给出的材料，不编造材料里没有的地点、人物、对话；提到的次数要与统计对得上。\n"
+        "5. 不做心理诊断，不评价生活方式好坏，不写空泛鸡汤。\n"
+        "6. 输出纯文本段落：段与段之间空一行，不要代码块、不要表格、不要分点清单；"
+        "最多一个一级标题，也可以不要。\n"
+        f"7. 用中文。{TONE_HINTS.get(tone, TONE_HINTS['warm'])}\n"
     )
+    if advice:
+        system += "8. 结尾可以留一句很轻的话（一句惦记或建议），像朋友临走顺口说的，不勉强。\n"
+    else:
+        system += "8. 不要给建议，也不要在结尾总结升华，说完就停。\n"
     if images:
         system += (
-            "\n6. 这次附了几张照片（缩略图）。可以顺带描述画面里确实能看到的东西，"
-            "但不要猜照片之外的信息，也不要逐张解说。"
+            "9. 这次附了几张照片。可以提到画面里确实看得到的东西（天光、颜色、街道、桌上的东西），"
+            "但不要猜照片之外的信息，也不要一张一张解说。\n"
         )
     user = (
-        f"报告类型：{KIND_LABEL[kind]}\n"
-        f"篇幅：{LENGTH_HINT[kind]}\n\n"
-        "客观统计（程序算出，请以此为准）：\n"
+        f"给谁写：Ryan\n"
+        f"写什么：{KIND_LABEL[kind]}\n"
+        f"篇幅：{length_hint(kind, length)}\n\n"
+        "这段时间的实际数据（程序算出的事实，供你参考，不必逐条写进正文）：\n"
         f"{json.dumps(facts, ensure_ascii=False, indent=2)}\n\n"
         f"{material_label}：\n{material}\n\n"
         + (f"附带照片：{len(images)} 张（按时间顺序）。\n\n" if images else "")
-        + "请据此写成这份报告。"
+        + "现在写吧——就当刚看完这些，正跟他说着。"
     )
     if not images:
         return [
@@ -376,16 +409,39 @@ def generate_report(
     db.refresh(report)
 
     try:
-        # 照片默认不发；页面上的「高级」开关或 REPORT_INCLUDE_PHOTOS 打开才带上缩略图
-        want_photos = settings.report_include_photos if include_photos is None else include_photos
+        prefs = prefs_of(user)
+        # 照片默认不发；设置里的开关或 REPORT_INCLUDE_PHOTOS 打开才带上缩略图
+        want_photos = prefs.report_include_photos if include_photos is None else include_photos
         images = photo_parts(entries) if want_photos else None
         # 余额只有 0.01 元粒度：单次调用常常体现不出来，但它是唯一「实测」的数
         text, usage = call_deepseek(
-            build_messages(kind, facts, material, material_label, images)
+            build_messages(
+                kind,
+                facts,
+                material,
+                material_label,
+                images,
+                tone=prefs.report_tone,
+                length=prefs.report_length,
+                advice=prefs.report_advice,
+            )
         )
     except ReportError as exc:
         report.status = "failed"
         report.error = str(exc)
+        db.add(
+            ReportRun(
+                user_id=user.id,
+                report_id=report.id,
+                kind=kind,
+                period_start=start,
+                period_end=end,
+                model=settings.deepseek_model,
+                prompt_version=PROMPT_VERSION,
+                status="failed",
+                error=str(exc)[:500],
+            )
+        )
         db.commit()
         raise
 
@@ -394,6 +450,20 @@ def generate_report(
     report.tokens_in = int(usage.get("prompt_tokens") or 0)
     report.tokens_out = int(usage.get("completion_tokens") or 0)
     report.status = "done"
+    db.add(
+        ReportRun(
+            user_id=user.id,
+            report_id=report.id,
+            kind=kind,
+            period_start=start,
+            period_end=end,
+            model=settings.deepseek_model,
+            prompt_version=PROMPT_VERSION,
+            tokens_in=report.tokens_in,
+            tokens_out=report.tokens_out,
+            status="done",
+        )
+    )
     db.commit()
     db.refresh(report)
     return report

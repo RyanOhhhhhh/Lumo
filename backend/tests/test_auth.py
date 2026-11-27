@@ -6,7 +6,10 @@ from fastapi.testclient import TestClient
 def test_health(client: TestClient) -> None:
     resp = client.get("/api/health")
     assert resp.status_code == 200
-    assert resp.json()["status"] == "ok"
+    body = resp.json()
+    assert body["status"] == "ok"
+    # 版本号要能从接口读到，前端「设置 → 版本」显示的就是它
+    assert body["version"].count(".") == 2
 
 
 def test_login_wrong_password(client: TestClient) -> None:

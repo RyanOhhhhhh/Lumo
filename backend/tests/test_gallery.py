@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+
+def _entry_with_photos(
+    client: TestClient, headers: dict[str, str], jpeg: bytes, count: int = 1, content: str = "带图记录"
+) -> dict:
+    resp = client.post("/api/entries", json={"content": content, "place_name": "宜阳小区"}, headers=headers)
+    assert resp.status_code == 201, resp.text
+    entry = resp.json()
+    for index in range(count):
+        resp = client.post(
+            f"/api/entries/{entry['id']}/media",
+            files={"file": (f"photo-{index}.jpg", jpeg, "image/jpeg")},
+            headers=headers,
+        )
+        assert resp.status_code == 201, resp.text
+    return entry
+
+
+def _all_items(client: TestClient, headers: dict[str, str], limit: int = 200) -> list[dict]:
+    """把图库翻完（测试库是共享的，只能按自己的 entry_id 断言，不能断言全局条数）。"""
+    items: list[dict] = []
+    cursor = None
+    while True:
+        url = f"/api/media?limit={limit}" + (f"&cursor={cursor}" if cursor else "")
+        resp = client.get(url, headers=headers)
+        assert resp.status_code == 200, resp.text
+        page = resp.json()
+        items.extend(page["items"])
+        cursor = page["next_cursor"]
+        if not cursor:
+            return items
+
+
+def test_gallery_lists_own_photos_with_entry_link(
+    client: TestClient, user_headers: dict[str, str], sample_jpeg: bytes
+) -> None:
+    first = _entry_with_photos(client, user_headers, sample_jpeg, count=2, content="第一条带图记录")
+    second = _entry_with_photos(client, user_headers, sample_jpeg, count=1, content="第二条")
+
+    items = _all_items(client, user_headers)
+    mine = [item for item in items if item["entry_id"] in (first["id"], second["id"])]
+    assert len(mine) == 3
+
+    # 新的在前
+    ids = [item["id"] for item in mine]
+    assert ids == sorted(ids, reverse=True)
+
+    newest = mine[0]
+    assert newest["entry_id"] == second["id"]
+    assert newest["entry_excerpt"] == "第二条"
+    assert newest["place_name"] == "宜阳小区"
+    assert newest["entry_happened_at"]
+    assert newest["thumb_url"].startswith("/api/media/")
+    # 图库里的缩略图地址应该能直接取到图
+    assert client.get(newest["thumb_url"]).status_code == 200
+
+    linked = [item for item in mine if item["entry_id"] == first["id"]]
+    assert len(linked) == 2
+
+
+def test_gallery_cursor_pagination(
+    client: TestClient, user_headers: dict[str, str], sample_jpeg: bytes
+) -> None:
+    entry = _entry_with_photos(client, user_headers, sample_jpeg, count=3)
+
+    page1 = client.get("/api/media?limit=2", headers=user_headers).json()
+    assert len(page1["items"]) == 2
+    assert page1["next_cursor"]
+
+    page2 = client.get(f"/api/media?limit=2&cursor={page1['next_cursor']}", headers=user_headers).json()
+    assert len(page2["items"]) == 2
+
+    # 两页之间不重复，且我这三张都在
+    ids1 = {item["id"] for item in page1["items"]}
+    ids2 = {item["id"] for item in page2["items"]}
+    assert not (ids1 & ids2)
+    mine = [item for item in page1["items"] + page2["items"] if item["entry_id"] == entry["id"]]
+    assert len(mine) == 3
+
+
+def test_gallery_skips_hidden_and_other_users(
+    client: TestClient,
+    user_headers: dict[str, str],
+    second_user: dict,
+    sample_jpeg: bytes,
+) -> None:
+    hidden_entry = _entry_with_photos(client, user_headers, sample_jpeg, count=1, content="会被隐藏的")
+    visible_entry = _entry_with_photos(client, user_headers, sample_jpeg, count=1, content="留着的")
+    before = client.get("/api/media", headers=user_headers).json()["total"]
+
+    assert client.post(f"/api/entries/{hidden_entry['id']}/hide", headers=user_headers).status_code == 200
+
+    page = client.get("/api/media", headers=user_headers).json()
+    assert page["total"] == before - 1
+    ids = [item["entry_id"] for item in page["items"]]
+    assert hidden_entry["id"] not in ids
+    assert visible_entry["id"] in ids
+
+    # 另一个用户看不到别人的图
+    other = {"Authorization": f"Bearer {second_user['token']}"}
+    assert client.get("/api/media", headers=other).json()["total"] == 0
+    # 未登录直接 401
+    assert client.get("/api/media").status_code == 401
+
+
+def test_gallery_signed_url_is_reused(
+    client: TestClient, user_headers: dict[str, str], sample_jpeg: bytes
+) -> None:
+    """同一时间格内两次请求应给出一模一样的 URL，浏览器才认得出是同一张图。"""
+    _entry_with_photos(client, user_headers, sample_jpeg, count=1)
+    first = client.get("/api/media?limit=1", headers=user_headers).json()["items"][0]
+    second = client.get("/api/media?limit=1", headers=user_headers).json()["items"][0]
+    assert first["thumb_url"] == second["thumb_url"]
+    assert first["display_url"] == second["display_url"]

@@ -59,6 +59,8 @@ def _ensure_columns() -> None:
             conn.exec_driver_sql("ALTER TABLE users ADD COLUMN username VARCHAR(64)")
         if "avatar_key" not in columns:
             conn.exec_driver_sql("ALTER TABLE users ADD COLUMN avatar_key VARCHAR(255)")
+        if "prefs_json" not in columns:
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN prefs_json TEXT")
         conn.exec_driver_sql(
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"
         )
@@ -67,6 +69,13 @@ def _ensure_columns() -> None:
         entry_columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(entries)")}
         if "hidden_at" not in entry_columns:
             conn.exec_driver_sql("ALTER TABLE entries ADD COLUMN hidden_at DATETIME")
+        # 「改过几次 + 最后一次改的时间」：老记录按 0 次算
+        if "edit_count" not in entry_columns:
+            conn.exec_driver_sql(
+                "ALTER TABLE entries ADD COLUMN edit_count INTEGER NOT NULL DEFAULT 0"
+            )
+        if "last_edited_at" not in entry_columns:
+            conn.exec_driver_sql("ALTER TABLE entries ADD COLUMN last_edited_at DATETIME")
 
         # reports 表是后加的，老库要补这几列（记录变没变，靠指纹判断要不要重写报告）
         report_columns = {

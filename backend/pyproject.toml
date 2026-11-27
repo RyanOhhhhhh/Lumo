@@ -1,12 +1,14 @@
 [project]
 name = "liuguang-backend"
-version = "0.1.0"
+version = "0.11.1"
 description = "留光 · 私人生活记录 App 后端"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
-    "sqlalchemy>=2.0.36",
+    # 钉在 2.0.x：2.1 的 C 扩展 _util_cy / _result_cy 在本机报 WinError 4551
+    # (ERROR_SXS_CANT_GEN_ACTCTX)，2.0.43 起正常，升 2.1 前先在真实环境试
+    "sqlalchemy>=2.0.43,<2.1",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "python-multipart>=0.0.12",

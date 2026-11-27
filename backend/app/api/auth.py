@@ -12,7 +12,14 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import get_current_user
 from ..models import User
-from ..schemas import LoginRequest, PasswordChange, RegisterRequest, TokenOut, UserOut
+from ..schemas import (
+    LoginRequest,
+    NicknamePatch,
+    PasswordChange,
+    RegisterRequest,
+    TokenOut,
+    UserOut,
+)
 from ..security import create_access_token, hash_password, verify_password
 from ..serializers import user_to_out
 from ..services import avatars
@@ -108,6 +115,19 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenOu
 
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(get_current_user)) -> UserOut:
+    return user_to_out(user)
+
+
+@router.patch("/me", response_model=UserOut)
+def update_me(
+    payload: NicknamePatch,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserOut:
+    """改昵称。账号名（username）不改：它参与登录，改了容易把自己锁在门外。"""
+    user.nickname = payload.nickname
+    db.commit()
+    db.refresh(user)
     return user_to_out(user)
 
 

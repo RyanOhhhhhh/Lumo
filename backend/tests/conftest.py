@@ -35,6 +35,18 @@ def client() -> TestClient:
         yield test_client
 
 
+@pytest.fixture()
+def db_session():
+    """直接拿一个数据库会话，用于构造「老库里存着旧值」这类场景。"""
+    from app.db import SessionLocal
+
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
 @pytest.fixture(scope="session")
 def admin_token(client: TestClient) -> str:
     resp = client.post(

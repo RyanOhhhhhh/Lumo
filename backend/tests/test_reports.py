@@ -41,7 +41,9 @@ def test_build_messages_carries_facts_and_material() -> None:
     facts = {"entry_count": 3, "photo_count": 5, "top_places": [{"place": "橘子洲头", "times": 2}]}
     messages = reporting.build_messages("daily", facts, "- 11-22 09:06 图书馆 ｜ 测试", "本期记录")
     assert messages[0]["role"] == "system"
-    assert "不要补充材料里没有的地点" in messages[0]["content"]
+    # v2 起提示词改成「像朋友说话」，不再是一句话式的整理者说明
+    assert "不是在写分析报告" in messages[0]["content"]
+    assert "不编造材料里没有的地点" in messages[0]["content"]
     user_block = messages[1]["content"]
     assert "日报" in user_block
     assert '"entry_count": 3' in user_block
@@ -258,3 +260,137 @@ def test_generate_report_include_photos_flag(client, admin_headers, monkeypatch)
     )
     assert plain.status_code == 200, plain.text
     assert isinstance(seen[-1][1]["content"], str)
+
+
+def test_build_messages_tones_and_length() -> None:
+    """提示词要能按「语气 / 篇幅 / 要不要建议」三档变化（设置里的报告选项）。"""
+    facts = {"entry_count": 1, "photo_count": 0}
+    warm = reporting.build_messages("weekly", facts, "- 11-22 09:06 图书馆", "本期记录")
+    assert "像相处很久的朋友" in warm[0]["content"]
+    assert "一句很轻的话" in warm[0]["content"]
+    assert "500～800 字" in warm[1]["content"]
+
+    plain = reporting.build_messages(
+        "weekly",
+        facts,
+        "- 11-22 09:06 图书馆",
+        "本期记录",
+        tone="plain",
+        length="long",
+        advice=False,
+    )
+    assert "不打扰的旁白" in plain[0]["content"]
+    assert "不要给建议" in plain[0]["content"]
+    assert "800～1100 字" in plain[1]["content"]
+
+
+def test_generate_report_uses_user_prefs(client, admin_headers, monkeypatch) -> None:
+    """设置里的报告选项要真的传进提示词，而不是只存在库里。"""
+    monkeypatch.setattr(
+        reporting,
+        "get_settings",
+        lambda: SimpleNamespace(
+            report_enabled=True,
+            deepseek_api_key="test-key",
+            deepseek_base_url="https://api.deepseek.com/v1",
+            deepseek_model="deepseek-flash",
+            report_include_photos=False,
+            report_material_max_chars=12000,
+            report_timeout_seconds=5.0,
+        ),
+    )
+    seen: list = []
+    monkeypatch.setattr(
+        reporting,
+        "call_deepseek",
+        lambda messages: (
+            seen.append(messages) or ("# 平实的回顾\n\n那天去了图书馆。", {"prompt_tokens": 1, "completion_tokens": 1})
+        ),
+    )
+
+    patched = client.patch(
+        "/api/settings",
+        json={"report_tone": "plain", "report_length": "long", "report_advice": False},
+        headers=admin_headers,
+    )
+    assert patched.status_code == 200, patched.text
+
+    created = client.post(
+        "/api/entries",
+        json={
+            "content": "按偏好生成报告",
+            "happened_at": "2025-06-06T02:00:00",
+            "tz_offset_minutes": 480,
+        },
+        headers=admin_headers,
+    )
+    assert created.status_code == 201, created.text
+
+    made = client.post(
+        "/api/reports/generate",
+        json={"kind": "daily", "anchor": "2025-06-06", "force": True},
+        headers=admin_headers,
+    )
+    assert made.status_code == 200, made.text
+    assert "不打扰的旁白" in seen[-1][0]["content"]
+    assert "不要给建议" in seen[-1][0]["content"]
+    assert "500～700 字" in seen[-1][1]["content"]
+
+    # 改回默认，别影响后面的用例
+    client.patch(
+        "/api/settings",
+        json={"report_tone": "warm", "report_length": "short", "report_advice": True},
+        headers=admin_headers,
+    )
+
+
+def test_report_runs_are_logged_for_stats(client, admin_headers, monkeypatch) -> None:
+    """每生成一次都留一条流水，设置页的「我的数据」靠它统计（含被覆盖掉的旧报告）。"""
+    created = client.post(
+        "/api/entries",
+        json={"content": "报告流水用的记录", "tz_offset_minutes": 480},
+        headers=admin_headers,
+    )
+    assert created.status_code == 201, created.text
+
+    monkeypatch.setattr(
+        reporting,
+        "get_settings",
+        lambda: SimpleNamespace(
+            report_enabled=True,
+            deepseek_api_key="test-key",
+            deepseek_base_url="https://api.deepseek.com/v1",
+            deepseek_model="deepseek-flash",
+            report_include_photos=False,
+            report_material_max_chars=12000,
+            report_timeout_seconds=5.0,
+        ),
+    )
+    monkeypatch.setattr(
+        reporting,
+        "call_deepseek",
+        lambda messages: ("一次回顾。", {"prompt_tokens": 200, "completion_tokens": 80}),
+    )
+
+    before = client.get("/api/settings/report-stats", headers=admin_headers).json()
+
+    # 同一个周期连生成两次（force），第二次会覆盖第一份报告
+    for _ in range(2):
+        resp = client.post(
+            "/api/reports/generate",
+            json={"kind": "daily", "force": True},
+            headers=admin_headers,
+        )
+        assert resp.status_code == 200, resp.text
+
+    stats = client.get("/api/settings/report-stats", headers=admin_headers).json()
+    assert stats["total_runs"] == before["total_runs"] + 2
+    assert stats["tokens_in"] == before["tokens_in"] + 400
+    assert stats["tokens_out"] == before["tokens_out"] + 160
+    # 同一周期生成两次 -> 至少有一条属于「被替换」
+    assert stats["replaced_runs"] >= before["replaced_runs"] + 1
+
+    daily = next(item for item in stats["by_kind"] if item["kind"] == "daily")
+    assert daily["done"] >= 2
+    assert daily["tokens_in"] >= 400
+    assert stats["first_at"] and stats["last_at"]

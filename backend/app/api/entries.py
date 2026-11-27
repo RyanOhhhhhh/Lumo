@@ -1,4 +1,4 @@
-﻿"""记录 CRUD + 图片上传 + 时间轴分页。
+"""记录 CRUD + 图片上传 + 时间轴分页。
 
 所有查询都以 user_id 过滤——这是多用户数据隔离的唯一入口，别绕过。
 """
@@ -17,7 +17,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import get_current_user
 from ..security import verify_password
-from ..models import Entry, Media, User
+from ..models import Entry, Media, User, utcnow
 from ..schemas import (
     AppliedLocation,
     EntryCreate,
@@ -294,6 +294,8 @@ def patch_entry(
     db: Session = Depends(get_db),
 ) -> EntryOut:
     entry = _own_entry(db, user, entry_id)
+    # 只有真的带了要改的字段才记一次编辑，空 PATCH 不算
+    touched = bool(payload.model_dump(exclude_unset=True, exclude_none=True))
     if payload.content is not None:
         entry.content = payload.content.strip()
     if payload.happened_at is not None:
@@ -310,6 +312,9 @@ def patch_entry(
         entry.place_name = payload.place_name
     if payload.mood is not None:
         entry.mood = payload.mood
+    if touched:
+        entry.edit_count = (entry.edit_count or 0) + 1
+        entry.last_edited_at = utcnow()
     db.commit()
     db.refresh(entry)
     return entry_to_out(entry)

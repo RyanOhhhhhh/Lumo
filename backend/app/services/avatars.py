@@ -21,6 +21,9 @@ from . import storage
 
 JPEG_QUALITY = 88
 
+# 过期时间对齐到 6 小时：同一时间格内 URL 完全相同，浏览器才肯缓存头像。
+_EXP_BUCKET_SECONDS = 6 * 3600
+
 
 def _max_px() -> int:
     return get_settings().avatar_max_px
@@ -104,7 +107,8 @@ def _sign(user_id: int, ver: str, exp: int) -> str:
 
 
 def url_for(user: User) -> str:
-    exp = int(time.time()) + get_settings().media_url_ttl_seconds
+    ttl = get_settings().media_url_ttl_seconds
+    exp = ((int(time.time()) + ttl) // _EXP_BUCKET_SECONDS + 1) * _EXP_BUCKET_SECONDS
     ver = version(user)
     return f"/api/avatars/{user.id}?v={ver}&e={exp}&s={_sign(user.id, ver, exp)}"
 

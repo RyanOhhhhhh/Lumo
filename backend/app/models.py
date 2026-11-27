@@ -43,6 +43,9 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(default=True)
     # 头像在 media 下的相对路径；为空表示用默认头像（app/assets/default-avatar.png）
     avatar_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # 个人偏好（JSON 字符串）：发布后跳哪、时间轴默认展开、地图记不记视野等，
+    # 见 schemas.UserPrefs。放 JSON 是为了加设置项时不用改表结构
+    prefs_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     entries: Mapped[list["Entry"]] = relationship(back_populates="user")
@@ -70,6 +73,9 @@ class Entry(Base):
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    # 用户手动改过几次（改内容/时间/地点/心情都算一次），详情页会显示「第 N 次编辑」
+    edit_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_edited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     hidden_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -138,6 +144,38 @@ class Report(Base):
     source_entry_count: Mapped[int] = mapped_column(Integer, default=0)
     source_latest_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
-
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ReportRun(Base):
+    """每次真正调用模型生成报告的流水（成功、失败都记一条）。
+
+    为什么要单独一张表：`reports` 每用户每期只保留一份，重新生成会覆盖同一行，
+    所以「历史上总结过几次、被替换过几次、一共花了多少 token」在 reports 里查不到。
+    这张表只追加、不修改，设置页的统计就基于它。
+    """
+
+    __tablename__ = "report_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    # 对应 reports.id；报告被删掉后这里仍留着这个号（不设外键，免得删报告被卡住）
+    report_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
+
+    kind: Mapped[str] = mapped_column(String(16), default="daily")
+    period_start: Mapped[datetime] = mapped_column(DateTime, index=True)
+    period_end: Mapped[datetime] = mapped_column(DateTime)
+
+    model: Mapped[str] = mapped_column(String(64), default="")
+    prompt_version: Mapped[str] = mapped_column(String(16), default="")
+
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+
+    # done | failed；failed 时 error 里是模型或网络给的原因
+    status: Mapped[str] = mapped_column(String(16), default="done")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # 用 created_at 而不是 updated_at：流水只追加，没有「更新」这回事
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

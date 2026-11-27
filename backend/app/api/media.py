@@ -2,21 +2,75 @@
 
 好处：<img src> 直接能用、可以安全地交给浏览器缓存；
 坏处：URL 里有签名，转发出去的人 1 小时内能看到这张图。个人 App 可接受。
+
+另外提供图库用的列表接口：把「所有图片」按上传顺序倒序分页给出，
+每条带上它属于哪条记录，前端点图能直接跳回去。
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query, status
+import base64
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..db import SessionLocal
-from ..models import Media
+from ..db import SessionLocal, get_db
+from ..deps import get_current_user
+from ..models import Entry, Media, User
+from ..schemas import GalleryPage
+from ..serializers import gallery_item_to_out
 from ..services import storage
 
 router = APIRouter(prefix="/api/media", tags=["media"])
 
 _KEY_FIELD = {"original": "original_key", "display": "display_key", "thumb": "thumb_key"}
+
+# 用户能看见的图 = 记录没隐藏、没删除
+_VISIBLE = (Entry.hidden_at.is_(None), Entry.deleted_at.is_(None))
+
+
+def _encode_cursor(media_id: int) -> str:
+    return base64.urlsafe_b64encode(str(media_id).encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> int:
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        return int(base64.urlsafe_b64decode(padded.encode()).decode())
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "分页参数不对") from exc
+
+
+@router.get("", response_model=GalleryPage)
+def list_gallery(
+    limit: int = Query(60, ge=1, le=200),
+    cursor: str | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> GalleryPage:
+    """图库：按图片 id 倒序（≈ 上传/拍摄顺序倒序），游标分页。"""
+    query = (
+        select(Media, Entry)
+        .join(Entry, Media.entry_id == Entry.id)
+        .where(Media.user_id == user.id, *_VISIBLE)
+    )
+    if cursor:
+        query = query.where(Media.id < _decode_cursor(cursor))
+    rows = db.execute(query.order_by(Media.id.desc()).limit(limit + 1)).all()
+    has_more = len(rows) > limit
+    items = rows[:limit]
+    total = db.scalar(
+        select(func.count(Media.id))
+        .join(Entry, Media.entry_id == Entry.id)
+        .where(Media.user_id == user.id, *_VISIBLE)
+    )
+    return GalleryPage(
+        items=[gallery_item_to_out(media, entry) for media, entry in items],
+        next_cursor=_encode_cursor(items[-1][0].id) if has_more and items else None,
+        total=int(total or 0),
+    )
 
 
 @router.get("/{media_id}/file")

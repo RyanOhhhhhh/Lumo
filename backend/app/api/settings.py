@@ -1,0 +1,277 @@
+"""设置接口：个人偏好、数据统计、导出。
+
+偏好存 `users.prefs_json`（一段 JSON），这样加设置项不用动表结构；
+读取时永远从「默认值 + 存下来的差异」合成，所以老数据、删掉的项都不会出问题。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Response
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from ..deps import get_current_user
+from ..db import get_db
+from ..models import Entry, Media, Report, ReportRun, User
+from ..schemas import ReportKindStat, ReportStats, SettingsStats, UserPrefs, UserPrefsPatch
+from ..services import storage
+from ..services.prefs import prefs_of as _prefs_of
+
+router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+
+@router.get("", response_model=UserPrefs)
+def read_prefs(user: User = Depends(get_current_user)) -> UserPrefs:
+    return _prefs_of(user)
+
+
+@router.patch("", response_model=UserPrefs)
+def update_prefs(
+    payload: UserPrefsPatch,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserPrefs:
+    merged = _prefs_of(user).model_dump()
+    merged.update(payload.model_dump(exclude_unset=True, exclude_none=True))
+    prefs = UserPrefs.model_validate(merged)
+    user.prefs_json = json.dumps(prefs.model_dump(), ensure_ascii=False)
+    db.commit()
+    return prefs
+
+
+def _dir_bytes(keys: list[str | None]) -> int:
+    """三份文件（原图/展示图/缩略图）在磁盘上的实际占用。"""
+    total = 0
+    for key in keys:
+        if not key:
+            continue
+        try:
+            total += storage.path_for(key).stat().st_size
+        except OSError:
+            # 文件被手工删过也算正常，别让统计接口整个 500
+            continue
+    return total
+
+
+@router.get("/stats", response_model=SettingsStats)
+def stats(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SettingsStats:
+    visible = (Entry.user_id == user.id, Entry.deleted_at.is_(None))
+    entry_count = db.scalar(select(func.count(Entry.id)).where(*visible)) or 0
+    hidden_count = (
+        db.scalar(
+            select(func.count(Entry.id)).where(
+                *visible, Entry.hidden_at.is_not(None)
+            )
+        )
+        or 0
+    )
+
+    media_rows = db.execute(
+        select(Media).where(Media.user_id == user.id, Media.entry_id.in_(
+            select(Entry.id).where(*visible)
+        ))
+    ).scalars().all()
+    keys: list[str | None] = []
+    for m in media_rows:
+        keys.extend([m.original_key, m.display_key, m.thumb_key])
+
+    first_entry = db.execute(
+        select(Entry)
+        .where(*visible)
+        .order_by(Entry.happened_at.asc(), Entry.id.asc())
+        .limit(1)
+    ).scalar_one_or_none()
+    latest_entry = db.execute(
+        select(Entry)
+        .where(*visible)
+        .order_by(Entry.happened_at.desc(), Entry.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+    report_count = db.scalar(select(func.count(Report.id)).where(Report.user_id == user.id)) or 0
+
+    return SettingsStats(
+        entry_count=entry_count,
+        hidden_count=hidden_count,
+        media_count=len(media_rows),
+        storage_bytes=_dir_bytes(keys),
+        first_entry_at=first_entry.happened_at if first_entry else None,
+        latest_entry_at=latest_entry.happened_at if latest_entry else None,
+        first_entry_tz_offset=first_entry.happened_tz_offset if first_entry else 480,
+        latest_entry_tz_offset=latest_entry.happened_tz_offset if latest_entry else 480,
+        account_created_at=user.created_at,
+        report_count=report_count,
+    )
+
+
+@router.get("/report-stats", response_model=ReportStats)
+def report_stats(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ReportStats:
+    """报告生成的历史统计：共几次、被重新生成覆盖掉几次、按类型分、token 用量。
+
+    数据源是 `report_runs`（只追加的流水），所以已经被覆盖的旧报告也计在内。
+    """
+    rows = db.execute(
+        select(ReportRun)
+        .where(ReportRun.user_id == user.id)
+        .order_by(ReportRun.created_at.asc(), ReportRun.id.asc())
+    ).scalars().all()
+
+    by_kind: dict[str, ReportKindStat] = {}
+    for row in rows:
+        stat = by_kind.setdefault(row.kind, ReportKindStat(kind=row.kind))
+        stat.runs += 1
+        if row.status == "done":
+            stat.done += 1
+        else:
+            stat.failed += 1
+        stat.tokens_in += row.tokens_in or 0
+        stat.tokens_out += row.tokens_out or 0
+        stat.last_at = row.created_at
+
+    # 「被替换」= 同一个 (类型, 周期) 被生成过多次，除最新那条以外的都算被替换
+    latest_by_period: dict[tuple[str, datetime], int] = {}
+    for row in rows:
+        latest_by_period[(row.kind, row.period_start)] = max(
+            latest_by_period.get((row.kind, row.period_start), 0), row.id
+        )
+    replaced = sum(1 for row in rows if row.id != latest_by_period[(row.kind, row.period_start)])
+
+    order = {"daily": 0, "weekly": 1, "monthly": 2, "yearly": 3}
+    return ReportStats(
+        total_runs=len(rows),
+        replaced_runs=replaced,
+        tokens_in=sum(r.tokens_in or 0 for r in rows),
+        tokens_out=sum(r.tokens_out or 0 for r in rows),
+        first_at=rows[0].created_at if rows else None,
+        last_at=rows[-1].created_at if rows else None,
+        by_kind=sorted(by_kind.values(), key=lambda s: order.get(s.kind, 9)),
+    )
+
+
+@router.get("/export")
+def export_all(
+    format: Literal["json", "md"] = "json",
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """导出自己的全部记录（图片给的是签名链接，不是二进制）。
+
+    `format=md` 给一份能直接读的 Markdown（拿去存档、粘进笔记软件）；
+    默认 JSON 给程序用。真要备份图片，用 deploy/backup.sh 的 rsync。
+    """
+    entries = db.execute(
+        select(Entry)
+        .where(Entry.user_id == user.id, Entry.deleted_at.is_(None))
+        .options(selectinload(Entry.media))
+        .order_by(Entry.happened_at.asc(), Entry.id.asc())
+    ).scalars().all()
+
+    payload = {
+        "app": "留光",
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "user": {
+            "username": user.username,
+            "nickname": user.nickname,
+            "email": user.email,
+            "created_at": user.created_at.isoformat(),
+        },
+        "count": len(entries),
+        "entries": [
+            {
+                "id": entry.id,
+                "content": entry.content,
+                "happened_at": entry.happened_at.isoformat(),
+                "happened_tz_offset": entry.happened_tz_offset,
+                "lat": entry.lat,
+                "lng": entry.lng,
+                "place_name": entry.place_name,
+                "mood": entry.mood,
+                "hidden": entry.hidden_at is not None,
+                "created_at": entry.created_at.isoformat(),
+                "media": [
+                    {
+                        "id": m.id,
+                        "mime": m.mime,
+                        "width": m.width,
+                        "height": m.height,
+                        "byte_size": m.byte_size,
+                        "captured_at": m.captured_at.isoformat() if m.captured_at else None,
+                        # 链接有效期 1 小时；要长期保存请用 deploy/backup.sh
+                        "url": storage.signed_url(m.id, "original"),
+                    }
+                    for m in entry.media
+                ],
+            }
+            for entry in entries
+        ],
+    }
+
+    body = json.dumps(payload, ensure_ascii=False, indent=2)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    if format == "md":
+        body = _to_markdown(payload)
+        filename = f"liuguang-{stamp}.md"
+        media_type = "text/markdown; charset=utf-8"
+    else:
+        filename = f"liuguang-{stamp}.json"
+        media_type = "application/json; charset=utf-8"
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _local_time(iso: str, offset_minutes: int) -> str:
+    """把存下来的 UTC 时间换回记录发生时的地方时间（不依赖服务器时区）。"""
+    moment = datetime.fromisoformat(iso) + timedelta(minutes=offset_minutes)
+    return moment.strftime("%Y-%m-%d %H:%M")
+
+
+def _to_markdown(payload: dict) -> str:
+    """把导出的 JSON 摊成一份能直接读的 Markdown。
+
+    每段用 `---` 隔开、图片用 Markdown 图片语法，粘进任何笔记软件都能看。
+    """
+    user = payload["user"]
+    lines = [
+        f"# 留光 · {user['nickname']} 的记录",
+        "",
+        f"导出于 {_local_time(payload['exported_at'], 480)}　共 {payload['count']} 条",
+        "",
+    ]
+    if not payload["count"]:
+        lines += ["还没有记录。", ""]
+        return "\n".join(lines)
+
+    for item in payload["entries"]:
+        offset = item["happened_tz_offset"]
+        title = _local_time(item["happened_at"], offset)
+        if item["place_name"]:
+            title = f"{title} · {item['place_name']}"
+        if item["hidden"]:
+            title = f"{title}（已隐藏）"
+        lines += ["---", "", f"## {title}", ""]
+
+        text = (item["content"] or "").strip()
+        if text:
+            lines += [text, ""]
+
+        if item["lat"] is not None and item["lng"] is not None:
+            lines += [f"坐标：{item['lat']:.7f}, {item['lng']:.7f}", ""]
+
+        for media in item["media"]:
+            alt = media["captured_at"] or "照片"
+            lines += [f"![{alt}]({media['url']})", ""]
+
+    return "\n".join(lines)
