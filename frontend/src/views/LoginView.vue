@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, token } from '../api'
+import { loadPrefs, prefsSync } from '../settings'
 
 const router = useRouter()
 
@@ -64,7 +65,10 @@ async function submit() {
         ? await api.login(identifier.value.trim(), password.value)
         : await api.register(username.value.trim(), password.value)
     token.set(result.access_token)
-    router.push({ name: 'timeline' })
+    // 设置里可以改「登录后先进哪个模块」；偏好拉不到就按默认进时间轴
+    await loadPrefs(true)
+    const home = prefsSync().home_view
+    router.push({ name: home === 'map' ? 'map' : home === 'compose' ? 'compose' : 'timeline' })
   } catch (err) {
     error.value = err instanceof Error ? err.message : '操作失败，再试一次'
   } finally {
@@ -168,6 +172,11 @@ async function submit() {
       <p v-else class="hint">
         注册后头像先是一张默认图，登录后在左下角可以换
       </p>
+
+      <!-- 管理后台入口：点进去还要单独输一次管理员账号密码，和这里的登录互不影响 -->
+      <p class="hint admin-entry">
+        <router-link to="/admin/login">管理后台 →</router-link>
+      </p>
     </div>
   </div>
 </template>
@@ -178,14 +187,25 @@ async function submit() {
   display: grid;
   place-items: center;
   padding: 24px;
-  background: radial-gradient(1200px 600px at 20% -10%, #ffe7d1 0%, transparent 60%),
-    radial-gradient(900px 500px at 110% 10%, #e6f0ff 0%, transparent 55%), #fdfbf8;
+  /* 登录页也吃主题：两团很淡的强调色晕染铺在纸色上（老浏览器认不出的那两行会直接被忽略） */
+  background: radial-gradient(
+      1200px 600px at 20% -10%,
+      color-mix(in srgb, var(--accent, #3d2c1e) 12%, var(--paper, #fdfbf8)) 0%,
+      transparent 60%
+    ),
+    radial-gradient(
+      900px 500px at 110% 10%,
+      color-mix(in srgb, var(--accent, #3d2c1e) 8%, var(--paper, #fdfbf8)) 0%,
+      transparent 55%
+    ),
+    var(--paper, #fdfbf8);
 }
 .login-card {
   width: min(380px, 100%);
   padding: 32px 28px 26px;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.86);
+  background: var(--surface, #fff);
+  background: color-mix(in srgb, var(--surface, #fff) 88%, transparent);
   backdrop-filter: blur(8px);
   box-shadow: 0 20px 50px rgba(60, 40, 20, 0.12);
 }
@@ -193,7 +213,7 @@ async function submit() {
   margin: 0;
   font-size: 40px;
   letter-spacing: 6px;
-  color: #3d2c1e;
+  color: var(--ink);
 }
 .slogan {
   margin: 6px 0 20px;
@@ -208,7 +228,7 @@ async function submit() {
   padding: 4px;
   margin-bottom: 18px;
   border-radius: 999px;
-  background: #f3ece4;
+  background: var(--soft);
 }
 .tab {
   padding: 8px 0;
@@ -221,8 +241,8 @@ async function submit() {
   transition: background 0.15s, color 0.15s;
 }
 .tab.on {
-  background: #fff;
-  color: #3d2c1e;
+  background: var(--surface);
+  color: var(--ink);
   box-shadow: 0 2px 8px rgba(61, 44, 30, 0.08);
 }
 
@@ -234,15 +254,15 @@ async function submit() {
   display: grid;
   gap: 6px;
   font-size: 13px;
-  color: #7a6a5c;
+  color: var(--muted);
 }
 .field input {
   padding: 11px 12px;
-  border: 1px solid #e6ded4;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fffdfb;
+  background: var(--surface);
   font-size: 15px;
-  color: #3d2c1e;
+  color: var(--ink);
   outline: none;
 }
 .field input:focus {
@@ -251,7 +271,7 @@ async function submit() {
 }
 .rule {
   font-size: 12px;
-  color: #b0a294;
+  color: var(--faint);
 }
 .rule.bad {
   color: #c0392b;
@@ -261,8 +281,8 @@ async function submit() {
   padding: 12px;
   border: none;
   border-radius: 10px;
-  background: #3d2c1e;
-  color: #fff7ee;
+  background: var(--accent, var(--ink));
+  color: var(--on-accent);
   font-size: 15px;
   cursor: pointer;
 }
@@ -279,7 +299,7 @@ async function submit() {
   margin: 18px 0 0;
   text-align: center;
   font-size: 12px;
-  color: #b0a294;
+  color: var(--faint);
 }
 .link {
   border: none;
@@ -289,5 +309,18 @@ async function submit() {
   font-size: 12px;
   cursor: pointer;
   text-decoration: underline;
+}
+.admin-entry {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.admin-entry a {
+  color: var(--faint);
+  text-decoration: none;
+  letter-spacing: 0.5px;
+}
+.admin-entry a:hover {
+  color: var(--muted);
 }
 </style>

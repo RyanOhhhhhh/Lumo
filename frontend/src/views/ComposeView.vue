@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, currentTzOffset, toLocalIso } from '../api'
 import { readExifGps } from '../exif'
+import { loadPrefs, prefsSync } from '../settings'
 import MapPicker from '../components/MapPicker.vue'
+import { MOODS } from '../mood'
 
 const router = useRouter()
 
@@ -19,6 +21,7 @@ const happenedAt = ref('')
 const lat = ref<number | null>(null)
 const lng = ref<number | null>(null)
 const placeName = ref('')
+const mood = ref('')
 const locSource = ref<LocSource | null>(null)
 const placeLoading = ref(false)
 const locating = ref(false)
@@ -26,6 +29,9 @@ const pickerOpen = ref(false)
 
 const submitting = ref(false)
 const error = ref('')
+const saved = ref('')
+/** 有草稿被恢复时显示的小提示，存「几点存的那份」 */
+const draftHint = ref('')
 
 const hasCoord = computed(() => lat.value !== null && lng.value !== null)
 const canSubmit = computed(() => Boolean(content.value.trim() || files.value.length))
@@ -64,10 +70,6 @@ function clearTime() {
   happenedAt.value = ''
 }
 
-const timeHint = computed(() =>
-  happenedAt.value ? '' : '不选就是发布的那一刻（按当前时间记录）'
-)
-
 async function onPick(event: Event) {
   const input = event.target as HTMLInputElement
   const picked = Array.from(input.files ?? [])
@@ -76,8 +78,9 @@ async function onPick(event: Event) {
     previews.value.push(URL.createObjectURL(file))
   }
   input.value = ''
-  // 第一张照片自带拍摄地点时直接用它（需求里的第一优先级）
-  if (!hasCoord.value && picked.length) {
+  // 第一张照片自带拍摄地点时直接用它（需求里的第一优先级）；
+  // 设置里关掉「照片带出时间地点」后就不自动填，仍可手动「用当前位置 / 地图选点」
+  if (!hasCoord.value && picked.length && prefsSync().compose_use_photo_exif) {
     await usePhotoLocation(picked[0])
   }
 }
@@ -182,7 +185,8 @@ async function submit() {
       lat: lat.value,
       lng: lng.value,
       coord_system: 'wgs84',
-      place_name: placeName.value || null
+      place_name: placeName.value || null,
+      mood: mood.value || null
     }
     // 没选时间就不传 happened_at，后端按收到请求的时刻记账
     if (happenedAt.value) payload.happened_at = toLocalIso(happenedAt.value)
@@ -190,7 +194,14 @@ async function submit() {
     for (const file of files.value) {
       await api.uploadMedia(entry.id, file)
     }
-    router.push({ name: 'timeline' })
+    // 发布后去哪，看设置：默认回时间轴，也可以留在这一页接着写
+    clearDraft()
+    if (prefsSync().compose_after_save === 'stay') {
+      resetForm()
+      saved.value = '已发布，接着写下一条'
+    } else {
+      router.push({ name: 'timeline' })
+    }
   } catch (err) {
     error.value = err instanceof Error ? err.message : '发布失败'
   } finally {
@@ -198,7 +209,137 @@ async function submit() {
   }
 }
 
-onBeforeUnmount(() => previews.value.forEach((url) => URL.revokeObjectURL(url)))
+/** 清空表单，留在记录页继续写下一条 */
+function resetForm() {
+  previews.value.forEach((url) => URL.revokeObjectURL(url))
+  content.value = ''
+  files.value = []
+  previews.value = []
+  happenedAt.value = ''
+  mood.value = ''
+  error.value = ''
+  clearLocation()
+}
+
+/** 设置里开了「进记录页自动定位」时的静默定位：失败不弹错误，免得每次都被打扰 */
+function autoLocate() {
+  if (!navigator.geolocation || insecureContext.value) return
+  locating.value = true
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      locating.value = false
+      setLocation(pos.coords.latitude, pos.coords.longitude, 'device')
+    },
+    () => {
+      locating.value = false
+    },
+    { enableHighAccuracy: true, timeout: 10_000 }
+  )
+}
+
+/* ---------- 草稿：写了没发，回来还在 ---------- */
+
+const DRAFT_KEY = 'liuguang.compose.draft'
+let draftTimer: number | undefined
+
+interface Draft {
+  content: string
+  happenedAt: string
+  lat: number | null
+  lng: number | null
+  placeName: string
+  locSource: LocSource | null
+  savedAt: number
+}
+
+function clearDraft() {
+  window.clearTimeout(draftTimer)
+  localStorage.removeItem(DRAFT_KEY)
+  draftHint.value = ''
+}
+
+/** 停止输入 500ms 后落一份草稿。图片是 File 对象，存不进 localStorage，只存文字与地点。 */
+function writeDraft() {
+  if (!prefsSync().compose_draft) return
+  const worthKeeping = Boolean(content.value.trim()) || hasCoord.value || Boolean(happenedAt.value)
+  if (!worthKeeping) {
+    localStorage.removeItem(DRAFT_KEY)
+    return
+  }
+  const draft: Draft = {
+    content: content.value,
+    happenedAt: happenedAt.value,
+    lat: lat.value,
+    lng: lng.value,
+    placeName: placeName.value,
+    locSource: locSource.value,
+    savedAt: Date.now()
+  }
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
+  } catch {
+    // 隐私模式 / 配额满：草稿存不下不该影响正常写记录
+  }
+}
+
+function scheduleDraft() {
+  if (!prefsSync().compose_draft) return
+  window.clearTimeout(draftTimer)
+  draftTimer = window.setTimeout(writeDraft, 500)
+}
+
+/** 回到记录页时把上次没发出去的草稿接回来 */
+function restoreDraft() {
+  draftHint.value = ''
+  if (!prefsSync().compose_draft) {
+    localStorage.removeItem(DRAFT_KEY)
+    return
+  }
+  const raw = localStorage.getItem(DRAFT_KEY)
+  if (!raw) return
+  try {
+    const draft = JSON.parse(raw) as Partial<Draft>
+    if (!draft.content?.trim() && draft.lat == null && !draft.happenedAt) {
+      localStorage.removeItem(DRAFT_KEY)
+      return
+    }
+    content.value = draft.content ?? ''
+    happenedAt.value = draft.happenedAt ?? ''
+    lat.value = draft.lat ?? null
+    lng.value = draft.lng ?? null
+    placeName.value = draft.placeName ?? ''
+    locSource.value = draft.locSource ?? null
+    const pad = (n: number) => String(n).padStart(2, '0')
+    draftHint.value = draft.savedAt
+      ? `已恢复 ${pad(new Date(draft.savedAt).getMonth() + 1)}-${pad(new Date(draft.savedAt).getDate())} ${pad(
+          new Date(draft.savedAt).getHours()
+        )}:${pad(new Date(draft.savedAt).getMinutes())} 的草稿`
+      : '已恢复上次的草稿'
+  } catch {
+    localStorage.removeItem(DRAFT_KEY)
+  }
+}
+
+function discardDraft() {
+  clearDraft()
+  content.value = ''
+  happenedAt.value = ''
+  clearLocation()
+}
+
+watch([content, happenedAt, lat, lng, placeName], scheduleDraft)
+
+onMounted(async () => {
+  await loadPrefs()
+  restoreDraft()
+  if (prefsSync().compose_auto_location && !hasCoord.value) autoLocate()
+})
+
+onBeforeUnmount(() => {
+  // 离开这一页时立刻落一次，不等防抖
+  if (prefsSync().compose_draft) writeDraft()
+  previews.value.forEach((url) => URL.revokeObjectURL(url))
+})
 </script>
 
 <template>
@@ -230,18 +371,47 @@ onBeforeUnmount(() => previews.value.forEach((url) => URL.revokeObjectURL(url)))
         </label>
       </div>
 
-      <textarea v-model="content" rows="5" placeholder="今天发生了什么？只发图也可以。" />
+      <p v-if="draftHint" class="draft-hint">
+        {{ draftHint }}
+        <button class="mini plain" @click="discardDraft">丢弃草稿</button>
+      </p>
+      <textarea
+        v-model="content"
+        class="body-input"
+        rows="9"
+        placeholder="今天发生了什么？只发图也可以。"
+      />
 
       <div class="rows">
         <div class="row">
           <span>时间</span>
           <div class="time-field">
-            <input v-model="happenedAt" type="datetime-local" />
+            <div class="time-input" :class="{ blank: !happenedAt }">
+              <input v-model="happenedAt" type="datetime-local" />
+              <span v-if="!happenedAt" class="time-ghost">不选就按发布那一刻</span>
+            </div>
             <button class="mini" title="日期和时间都换成此刻" @click="setNow">现在</button>
             <button v-if="happenedAt" class="mini plain" @click="clearTime">清除</button>
           </div>
         </div>
-        <p v-if="timeHint" class="time-hint">{{ timeHint }}</p>
+
+        <div class="row">
+          <span>心情</span>
+          <div class="moods">
+            <button
+              v-for="item in MOODS"
+              :key="item.key"
+              type="button"
+              class="mood-chip"
+              :class="{ on: mood === item.key }"
+              :title="item.label"
+              @click="mood = mood === item.key ? '' : item.key"
+            >
+              <i aria-hidden="true">{{ item.emoji }}</i>
+              {{ item.label }}
+            </button>
+          </div>
+        </div>
 
         <div class="row">
           <span>地点</span>
@@ -263,6 +433,7 @@ onBeforeUnmount(() => previews.value.forEach((url) => URL.revokeObjectURL(url)))
       </div>
 
       <p v-if="error" class="error">{{ error }}</p>
+      <p v-else-if="saved" class="saved">{{ saved }}</p>
     </main>
 
     <MapPicker v-model="pickerOpen" :lat="lat" :lng="lng" @picked="onPicked" />
@@ -272,22 +443,24 @@ onBeforeUnmount(() => previews.value.forEach((url) => URL.revokeObjectURL(url)))
 <style scoped>
 .compose {
   min-height: 100dvh;
-  background: #fdfbf8;
+  background: var(--paper);
 }
 .bar {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: rgba(253, 251, 248, 0.92);
+  /* 顶栏要跟着主题走：先用纸色兜底，再用 color-mix 做半透明（老浏览器忽略第二行也不出错） */
+  background: var(--paper);
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
   backdrop-filter: blur(10px);
-  border-bottom: 1px solid #f0e8de;
+  border-bottom: 1px solid var(--soft);
 }
 .bar-inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  max-width: 640px;
+  max-width: 760px;
   margin: 0 auto;
   padding: 16px 16px 12px;
 }
@@ -299,7 +472,7 @@ onBeforeUnmount(() => previews.value.forEach((url) => URL.revokeObjectURL(url)))
 .head p {
   margin: 4px 0 0;
   font-size: 13px;
-  color: #a89a8c;
+  color: var(--faint);
 }
 .head-actions {
   display: flex;
@@ -314,15 +487,15 @@ onBeforeUnmount(() => previews.value.forEach((url) => URL.revokeObjectURL(url)))
   cursor: pointer;
 }
 .ghost {
-  border: 1px solid #e6ded4;
+  border: 1px solid var(--line);
   background: transparent;
-  color: #7a6a5c;
+  color: var(--muted);
   padding: 8px 14px;
 }
 .primary {
   border: none;
-  background: #3d2c1e;
-  color: #fff7ee;
+  background: var(--accent, var(--ink));
+  color: var(--on-accent);
   padding: 8px 16px;
 }
 .primary:disabled {
@@ -330,7 +503,7 @@ onBeforeUnmount(() => previews.value.forEach((url) => URL.revokeObjectURL(url)))
   cursor: default;
 }
 .body {
-  max-width: 640px;
+  max-width: 760px;
   margin: 0 auto;
   padding: 16px;
   display: grid;
@@ -349,7 +522,7 @@ onBeforeUnmount(() => previews.value.forEach((url) => URL.revokeObjectURL(url)))
   height: 96px;
   border-radius: 12px;
   overflow: hidden;
-  background: #f3ece4;
+  background: var(--soft);
 }
 .thumb img {
   width: 100%;
@@ -373,25 +546,25 @@ onBeforeUnmount(() => previews.value.forEach((url) => URL.revokeObjectURL(url)))
 .add {
   display: grid;
   place-items: center;
-  color: #b0a294;
+  color: var(--faint);
   font-size: 24px;
   cursor: pointer;
 }
 textarea {
   width: 100%;
   padding: 14px;
-  border: 1px solid #eee4d9;
+  border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fff;
+  background: var(--surface);
   font: inherit;
   font-size: 15px;
   line-height: 1.7;
-  color: #3d2c1e;
+  color: var(--ink);
   resize: vertical;
   outline: none;
 }
 textarea:focus {
-  border-color: #e0a878;
+  border-color: var(--accent, var(--ink));
   box-shadow: 0 0 0 3px rgba(224, 168, 120, 0.16);
 }
 .rows {
@@ -399,7 +572,7 @@ textarea:focus {
   gap: 10px;
   padding: 14px;
   border-radius: 14px;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid #f1e9df;
 }
 .row {
@@ -413,15 +586,49 @@ textarea:focus {
   width: 36px;
   flex: 0 0 auto;
 }
+.moods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.mood-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: var(--muted);
+  background: var(--soft);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.mood-chip i {
+  font-style: normal;
+  font-size: 14px;
+  line-height: 1;
+}
+.mood-chip:hover {
+  border-color: var(--line);
+}
+.mood-chip.on {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
 .row input {
   flex: 1;
   padding: 8px 10px;
-  border: 1px solid #eee4d9;
+  border: 1px solid var(--line);
   border-radius: 8px;
   font: inherit;
   font-size: 14px;
-  color: #3d2c1e;
-  background: #fffdfb;
+  color: var(--ink);
+  background: var(--surface);
 }
 .time-field {
   flex: 1;
@@ -434,18 +641,61 @@ textarea:focus {
   flex: 1;
   min-width: 140px;
 }
+/* 没选时间时，浏览器原生会显示「年/月/日 --:--」，太丑：把字隐掉，盖一层「现在」 */
+.time-input {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.time-input input {
+  width: 100%;
+}
+.time-input.blank input {
+  color: transparent;
+}
+.time-input.blank input::-webkit-datetime-edit {
+  color: transparent;
+}
+.time-input .time-ghost {
+  position: absolute;
+  left: 12px;
+  font-size: 14px;
+  color: var(--faint);
+  pointer-events: none;
+  /* 只当文字用，不要 .ghost 那套按钮的边框与胶囊底 */
+  border: 0;
+  background: none;
+  padding: 0;
+}
 .time-hint {
   margin: -4px 0 0 48px;
   font-size: 12px;
-  color: #b0a294;
+  color: var(--faint);
 }
+/* 正文框放宽放宽：写长文字时别被一行行挤着 */
+.body-input {
+  min-height: 230px;
+  line-height: 1.85;
+}
+.draft-hint {
+  margin: 0 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--faint);
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 8px 12px;}
 .place {
   flex: 1;
   display: flex;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
-  color: #3d2c1e;
+  color: var(--ink);
   font-size: 14px;
 }
 .place b {
@@ -455,15 +705,15 @@ textarea:focus {
   white-space: nowrap;
 }
 .place b.muted {
-  color: #b0a294;
+  color: var(--faint);
   font-weight: 400;
 }
 .place em {
   flex: 0 0 auto;
   font-style: normal;
   font-size: 11px;
-  color: #b0a294;
-  border: 1px solid #efe6db;
+  color: var(--faint);
+  border: 1px solid var(--soft);
   border-radius: 999px;
   padding: 1px 7px;
 }
@@ -474,9 +724,9 @@ textarea:focus {
 }
 .mini {
   padding: 7px 13px;
-  border: 1px solid #e6ded4;
-  background: #fffdfb;
-  color: #7a6a5c;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
 }
 .mini:disabled {
   opacity: 0.6;
@@ -485,16 +735,21 @@ textarea:focus {
 .mini.plain {
   border-color: transparent;
   background: transparent;
-  color: #b0a294;
+  color: var(--faint);
 }
 .loc-hint {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: #b0a294;
+  color: var(--faint);
 }
 .error {
   color: #c0392b;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.saved {
+  color: #3f7d4f;
   font-size: 13px;
   line-height: 1.6;
 }

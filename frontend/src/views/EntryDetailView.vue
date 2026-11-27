@@ -1,9 +1,12 @@
-﻿<script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { api, localTime, type Entry, type Media } from '../api'
+import { api, currentTzOffset, localTime, toLocalIso, type Entry, type Media } from '../api'
+import { dateTimeText } from '../settings'
+import { MOODS, moodView } from '../mood'
+import { seedFromEntries } from '../galleryStore'
 import { TILE_OPTIONS, TILE_URL, toDisplay } from '../mapTiles'
 
 const route = useRoute()
@@ -20,6 +23,17 @@ const askPassword = ref(false)
 const password = ref('')
 const deleteError = ref('')
 const mapEl = ref<HTMLDivElement | null>(null)
+
+// 编辑态：只有真的改了才提交，改完立刻刷新这一条
+const editing = ref(false)
+const saving = ref(false)
+const saveError = ref('')
+const draftContent = ref('')
+const draftWhen = ref('')
+const draftPlace = ref('')
+const draftMood = ref('')
+const moodInfo = computed(() => moodView(entry.value?.mood))
+const textarea = ref<HTMLTextAreaElement | null>(null)
 
 let map: L.Map | null = null
 
@@ -39,6 +53,7 @@ async function load() {
   error.value = ''
   try {
     entry.value = await api.entry(id)
+    seedFromEntries([entry.value])
     if (entry.value.lat !== null && entry.value.lng !== null) {
       // 等 DOM 里出现地图容器再初始化
       requestAnimationFrame(() => initMap())
@@ -147,8 +162,7 @@ async function confirmDelete() {
 }
 
 /** 隐藏：不删数据，时间轴/地图/报告里都看不到，设置页能恢复 */
-async function hideEntry() {
-  if (!entry.value || hiding.value) return
+async function hideEntry() {  if (!entry.value || hiding.value) return
   hiding.value = true
   try {
     await api.hideEntry(entry.value.id)
@@ -157,6 +171,54 @@ async function hideEntry() {
     error.value = err instanceof Error ? err.message : '隐藏失败'
   } finally {
     hiding.value = false
+  }
+}
+
+/** 进入编辑态：把当前值灌进草稿，时间换成 datetime-local 要的格式 */
+function startEdit() {
+  if (!entry.value) return
+  draftContent.value = entry.value.content
+  draftWhen.value = localTime(
+    entry.value.happened_at,
+    entry.value.happened_tz_offset
+  ).replace(' ', 'T')
+  draftPlace.value = entry.value.place_name ?? ''
+  draftMood.value = entry.value.mood ?? ''
+  saveError.value = ''
+  editing.value = true
+  requestAnimationFrame(() => {
+    textarea.value?.focus()
+    textarea.value?.setSelectionRange(draftContent.value.length, draftContent.value.length)
+  })
+}
+
+function cancelEdit() {
+  editing.value = false
+  saveError.value = ''
+}
+
+/** 保存：空字符串也要带上，否则后端不知道你是想清空 */
+async function saveEdit() {
+  if (!entry.value || saving.value) return
+  saving.value = true
+  saveError.value = ''
+  try {
+    const payload: Record<string, unknown> = {
+      content: draftContent.value.trim(),
+      place_name: draftPlace.value.trim(),
+      mood: draftMood.value.trim(),
+      // 时间用这条记录自己的时区偏移，免得跨时区记录被改成 +8 之后位置变了
+      tz_offset_minutes: entry.value.happened_tz_offset,
+    }
+    if (draftWhen.value) payload.happened_at = toLocalIso(draftWhen.value)
+    const fresh = await api.updateEntry(entry.value.id, payload)
+    entry.value = fresh
+    seedFromEntries([fresh])
+    editing.value = false
+  } catch (err) {
+    saveError.value = err instanceof Error ? err.message : '保存失败'
+  } finally {
+    saving.value = false
   }
 }
 
@@ -171,11 +233,12 @@ onMounted(() => window.addEventListener('keydown', onKey))
   <div class="detail">
     <header class="bar">
       <button class="back" @click="goBack">← 返回</button>
-      <span v-if="entry" class="when">{{ localTime(entry.happened_at, entry.happened_tz_offset) }}</span>
-      <button v-if="entry" class="act" :disabled="hiding" @click="hideEntry">
+      <span v-if="entry" class="when">{{ dateTimeText(entry.happened_at, entry.happened_tz_offset) }}</span>
+      <button v-if="entry && !editing" class="act" @click="startEdit">编辑</button>
+      <button v-if="entry && !editing" class="act" :disabled="hiding" @click="hideEntry">
         {{ hiding ? '隐藏中…' : '隐藏' }}
       </button>
-      <button v-if="entry" class="del" :disabled="deleting" @click="openDelete">删除</button>
+      <button v-if="entry && !editing" class="del" :disabled="deleting" @click="openDelete">删除</button>
     </header>
 
     <p v-if="error" class="error">{{ error }}</p>
@@ -194,22 +257,68 @@ onMounted(() => window.addEventListener('keydown', onKey))
         />
       </div>
 
-      <p v-if="entry.content" class="content">{{ entry.content }}</p>
+      <template v-if="editing">
+        <textarea ref="textarea" v-model="draftContent" class="edit-content" rows="6" />
+        <div class="edit-fields">
+          <label>
+            <span>时间</span>
+            <input v-model="draftWhen" type="datetime-local" />
+          </label>
+          <label>
+            <span>地点</span>
+            <input v-model="draftPlace" type="text" placeholder="比如：家楼下" />
+          </label>
+          <div class="edit-mood">
+            <span>心情</span>
+            <div class="moods">
+              <button
+                v-for="item in MOODS"
+                :key="item.key"
+                type="button"
+                class="mood-chip"
+                :class="{ on: draftMood === item.key }"
+                @click="draftMood = draftMood === item.key ? '' : item.key"
+              >
+                <i aria-hidden="true">{{ item.emoji }}</i>
+                {{ item.label }}
+              </button>
+            </div>
+          </div>
+        </div>
+        <p v-if="saveError" class="edit-err">{{ saveError }}</p>
+        <div class="edit-actions">
+          <button class="edit-btn ghost" :disabled="saving" @click="cancelEdit">取消</button>
+          <button class="edit-btn primary" :disabled="saving" @click="saveEdit">
+            {{ saving ? '保存中…' : '保存' }}
+          </button>
+        </div>
+      </template>
 
-      <dl class="facts">
-        <div>
-          <dt>时间</dt>
-          <dd>{{ localTime(entry.happened_at, entry.happened_tz_offset) }}</dd>
-        </div>
-        <div v-if="entry.place_name">
-          <dt>地点</dt>
-          <dd>{{ entry.place_name }}</dd>
-        </div>
-        <div v-if="entry.mood">
-          <dt>心情</dt>
-          <dd>{{ entry.mood }}</dd>
-        </div>
-      </dl>
+      <template v-else>
+        <p v-if="entry.content" class="content">{{ entry.content }}</p>
+
+        <dl class="facts">
+          <div>
+            <dt>时间</dt>
+            <dd>{{ dateTimeText(entry.happened_at, entry.happened_tz_offset) }}</dd>
+          </div>
+          <div v-if="entry.place_name">
+            <dt>地点</dt>
+            <dd>{{ entry.place_name }}</dd>
+          </div>
+          <div v-if="moodInfo" class="mood-line">
+            <dt>心情</dt>
+            <dd><span class="mood">{{ moodInfo.emoji }} {{ moodInfo.label }}</span></dd>
+          </div>
+        </dl>
+
+        <p v-if="entry.edit_count > 0" class="edit-meta">
+          第 {{ entry.edit_count }} 次编辑
+          <template v-if="entry.last_edited_at">
+            · 最后编辑于 {{ dateTimeText(entry.last_edited_at, entry.happened_tz_offset) }}
+          </template>
+        </p>
+      </template>
 
       <div v-if="entry.lat !== null && entry.lng !== null" class="map-wrap">
         <div ref="mapEl" class="map"></div>
@@ -263,7 +372,93 @@ onMounted(() => window.addEventListener('keydown', onKey))
 <style scoped>
 .detail {
   min-height: 100dvh;
-  background: #fdfbf8;
+  background: var(--paper);
+}
+
+/* 编辑态 */
+.edit-content {
+  display: block;
+  width: 100%;
+  margin: 6px 0 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.75;
+  resize: vertical;
+  outline: none;
+}
+.edit-content:focus {
+  border-color: var(--accent, var(--ink));
+}
+.edit-fields {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  margin: 12px 0 0;
+}
+.edit-fields label {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.edit-fields span {
+  font-size: 13px;
+  color: var(--faint);
+}
+.edit-fields input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.edit-fields input:focus {
+  border-color: var(--accent, var(--ink));
+}
+.edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+  margin: 14px 0 0;
+}
+.edit-btn {
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.edit-btn.primary {
+  border-color: transparent;
+  background: var(--accent, var(--ink));
+  color: var(--on-accent);
+}
+.edit-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.edit-err {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: #b3452f;
+}
+.edit-meta {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--faint);
 }
 .bar {
   position: sticky;
@@ -276,26 +471,27 @@ onMounted(() => window.addEventListener('keydown', onKey))
   max-width: 720px;
   margin: 0 auto;
   padding: 14px 14px 10px;
-  background: rgba(253, 251, 248, 0.92);
+  background: var(--paper);
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
   backdrop-filter: blur(6px);
 }
 .back {
   padding: 7px 14px;
   border-radius: 999px;
-  border: 1px solid #e6ded4;
-  background: #fff;
-  color: #7a6a5c;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
   font-size: 13px;
   cursor: pointer;
 }
 .back:hover {
-  color: #3d2c1e;
+  color: var(--ink);
   border-color: #d8cbbc;
 }
 .when {
   margin-right: auto;
   font-size: 12px;
-  color: #a89a8c;
+  color: var(--faint);
 }
 .body {
   max-width: 720px;
@@ -322,7 +518,7 @@ onMounted(() => window.addEventListener('keydown', onKey))
   line-height: 1.8;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #3d2c1e;
+  color: var(--ink);
 }
 .facts {
   margin: 0;
@@ -330,7 +526,7 @@ onMounted(() => window.addEventListener('keydown', onKey))
   gap: 8px;
   padding: 14px 16px;
   border-radius: 14px;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid #f2eae0;
 }
 .facts div {
@@ -340,21 +536,79 @@ onMounted(() => window.addEventListener('keydown', onKey))
 }
 .facts dt {
   flex: 0 0 44px;
-  color: #a89a8c;
+  color: var(--faint);
 }
 .facts dd {
   margin: 0;
-  color: #3d2c1e;
+  color: var(--ink);
+}
+.mood-line dd {
+  display: flex;
+  align-items: center;
+}
+.mood {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  font-size: 12.5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+}
+.edit-mood {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--faint);
+}
+.edit-mood > span {
+  flex: 0 0 44px;
+  padding-top: 5px;
+}
+.moods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.mood-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: var(--muted);
+  background: var(--soft);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.mood-chip i {
+  font-style: normal;
+  font-size: 14px;
+  line-height: 1;
+}
+.mood-chip:hover {
+  border-color: var(--line);
+}
+.mood-chip.on {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 .map-wrap {
   position: relative;
   border-radius: 16px;
   overflow: hidden;
-  border: 1px solid #efe6db;
+  border: 1px solid var(--soft);
 }
 .map {
   height: 220px;
-  background: #f6f1ea;
+  background: var(--soft);
 }
 .map-tip {
   position: absolute;
@@ -363,14 +617,14 @@ onMounted(() => window.addEventListener('keydown', onKey))
   padding: 4px 10px;
   border-radius: 999px;
   background: rgba(61, 44, 30, 0.78);
-  color: #fff7ee;
+  color: var(--on-accent);
   font-size: 11px;
   z-index: 400;
 }
 .error,
 .loading {
   text-align: center;
-  color: #a89a8c;
+  color: var(--faint);
   font-size: 14px;
   padding: 40px 0;
 }
@@ -379,9 +633,9 @@ onMounted(() => window.addEventListener('keydown', onKey))
 }
 .act {
   padding: 6px 12px;
-  border: 1px solid #e6ded4;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: #fff;
+  background: var(--surface);
   color: #6b5442;
   font-size: 13px;
   cursor: pointer;
@@ -404,13 +658,13 @@ onMounted(() => window.addEventListener('keydown', onKey))
   width: min(380px, 100%);
   padding: 20px 20px 16px;
   border-radius: 18px;
-  background: #fffdfa;
+  background: var(--surface);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
 }
 .sheet h3 {
   margin: 0 0 8px;
   font-size: 16px;
-  color: #3d2c1e;
+  color: var(--ink);
 }
 .sheet-tip {
   margin: 0 0 12px;
@@ -421,11 +675,11 @@ onMounted(() => window.addEventListener('keydown', onKey))
 .sheet-input {
   width: 100%;
   padding: 10px 12px;
-  border: 1px solid #e6ded4;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
   font-size: 14px;
-  color: #3d2c1e;
+  color: var(--ink);
 }
 .sheet-err {
   margin: 8px 0 0;
@@ -463,7 +717,7 @@ onMounted(() => window.addEventListener('keydown', onKey))
   padding: 6px 12px;
   border: 1px solid #e8d5cf;
   border-radius: 999px;
-  background: #fff;
+  background: var(--surface);
   color: #b4553f;
   font-size: 13px;
   cursor: pointer;
@@ -497,8 +751,8 @@ onMounted(() => window.addEventListener('keydown', onKey))
   padding: 7px 14px;
   border: none;
   border-radius: 999px;
-  background: #fff7ee;
-  color: #3d2c1e;
+  background: var(--on-accent);
+  color: var(--ink);
   font-size: 13px;
   cursor: pointer;
 }

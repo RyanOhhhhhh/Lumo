@@ -1,3 +1,144 @@
+/* 全局：底色、字色，以及「设置 → 外观」控制的主题 / 缩放 / 动效。
+   外观偏好由 settings.ts::applyAppearance() 写到 <body> 的 data 属性与 class 上。
+   组件里只用下面这几个变量，不写死颜色，换主题才是整页一起换。 */
+
+:root {
+  --paper: #fdfbf8;
+  --surface: #ffffff;
+  --soft: #f7f1e7;
+  --ink: #3d2c1e;
+  --muted: #6f6053;
+  --faint: #a2948a;
+  --line: #eadfd2;
+  --accent: #3d2c1e;
+  --accent-soft: #f3ece3;
+  --on-accent: #fff7ee;
+}
+
+/* 八套主题：四套暖白系、两套冷色、一套复古胶片、一套暗夜。
+   共同点——底色都压低亮度、强调色不过饱和，照片放在上面不打架。 */
+body[data-accent='clay'] {
+  --paper: #fdfbf8;
+  --surface: #ffffff;
+  --soft: #f7f1e7;
+  --ink: #3d2c1e;
+  --muted: #6f6053;
+  --faint: #a2948a;
+  --line: #eadfd2;
+  --accent: #3d2c1e;
+  --accent-soft: #f3ece3;
+  --on-accent: #fff7ee;
+}
+body[data-accent='cream'] {
+  --paper: #fdf7ef;
+  --surface: #fffdf9;
+  --soft: #f8ecdd;
+  --ink: #46372a;
+  --muted: #7d6857;
+  --faint: #b3a091;
+  --line: #efe0cf;
+  --accent: #b3743f;
+  --accent-soft: #f6e6d5;
+  --on-accent: #fff8f0;
+}
+body[data-accent='matcha'] {
+  --paper: #f7faf2;
+  --surface: #ffffff;
+  --soft: #eef3e4;
+  --ink: #33402c;
+  --muted: #6b7a5f;
+  --faint: #a3b09a;
+  --line: #dfe7d4;
+  --accent: #5b7c4e;
+  --accent-soft: #e9f0df;
+  --on-accent: #f7fbf1;
+}
+body[data-accent='mist'] {
+  --paper: #f5f8fb;
+  --surface: #ffffff;
+  --soft: #eaf0f6;
+  --ink: #2c3a48;
+  --muted: #61707f;
+  --faint: #9aabb9;
+  --line: #dbe5ee;
+  --accent: #4c6f8f;
+  --accent-soft: #e6eef6;
+  --on-accent: #f6fbff;
+}
+body[data-accent='sakura'] {
+  --paper: #fdf6f7;
+  --surface: #fffdfd;
+  --soft: #fbe9ee;
+  --ink: #46303a;
+  --muted: #7f6873;
+  --faint: #b8a2ab;
+  --line: #f0dbdf;
+  --accent: #b4627b;
+  --accent-soft: #f9e6ec;
+  --on-accent: #fff8fa;
+}
+body[data-accent='klein'] {
+  --paper: #f4f7fe;
+  --surface: #ffffff;
+  --soft: #e7edfb;
+  --ink: #1f2a44;
+  --muted: #5a6884;
+  --faint: #9aa6bd;
+  --line: #d8e1f2;
+  --accent: #2f4bd0;
+  --accent-soft: #e4eafb;
+  --on-accent: #f8faff;
+}
+body[data-accent='film'] {
+  --paper: #f6f1e4;
+  --surface: #fdfaf0;
+  --soft: #ebe2cd;
+  --ink: #3a3226;
+  --muted: #6f6552;
+  --faint: #a29884;
+  --line: #ded2b8;
+  --accent: #7a5b3c;
+  --accent-soft: #eee3cd;
+  --on-accent: #fbf6ea;
+}
+body[data-accent='midnight'] {
+  --paper: #17130f;
+  --surface: #221b15;
+  --soft: #2b221a;
+  --ink: #f1e6d6;
+  --muted: #c9b7a3;
+  --faint: #94826e;
+  --line: #3b2f24;
+  --accent: #d99a52;
+  --accent-soft: #33281d;
+  --on-accent: #1b1410;
+  color-scheme: dark;
+}
+
+/* 暗夜主题下的地图瓦片：高德/OSM 的瓦片都是浅色的，直接反相 + 回转色相
+   能压暗底色又基本保住水系与道路的色相区别（照片针在 marker pane，不受影响） */
+body[data-accent='midnight'] .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.9) saturate(0.75);
+}
+
+/* 界面缩放：整页等比，字与间距一起变（不改布局算法，地图也跟着缩放） */
+body[data-scale='compact'] #app {
+  zoom: 0.94;
+}
+body[data-scale='roomy'] #app {
+  zoom: 1.08;
+}
+
+/* 减少动效：晕动敏感或老设备上关掉过渡与动画 */
+body.reduce-motion *,
+body.reduce-motion *::before,
+body.reduce-motion *::after {
+  transition-duration: 0.001ms !important;
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -12,8 +153,8 @@ body,
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei',
     'Segoe UI', Roboto, sans-serif;
-  color: #3d2c1e;
-  background: #fdfbf8;
+  color: var(--ink);
+  background: var(--paper);
   -webkit-font-smoothing: antialiased;
 }
 

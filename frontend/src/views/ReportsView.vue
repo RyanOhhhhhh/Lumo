@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ApiError, api, type Report } from '../api'
 import { renderMarkdown } from '../md'
+import { loadPrefs, dateTimeText, prefsSync } from '../settings'
 
 type Kind = 'daily' | 'weekly' | 'monthly' | 'yearly'
 
@@ -21,7 +22,9 @@ const error = ref('')
 // 「高级」是隐藏入口：平时只有一个小小的「高级」按钮，点开才看见照片开关。
 // 状态存在 localStorage，刷新后保持；默认关闭（照片默认不发给模型）。
 const advOpen = ref(false)
-const includePhotos = ref(localStorage.getItem('liuguang.report.photos') === '1')
+// 勾选状态优先读本机上次的选择；一次都没选过时跟随设置里「把照片一起给 AI」。
+const storedPhotos = localStorage.getItem('liuguang.report.photos')
+const includePhotos = ref(storedPhotos === '1')
 watch(includePhotos, (value) => {
   localStorage.setItem('liuguang.report.photos', value ? '1' : '0')
 })
@@ -46,9 +49,7 @@ async function generate() {
   error.value = ''
   try {
     const report = await api.generateReport(kind.value, false, includePhotos.value)
-    const index = reports.value.findIndex((item) => item.id === report.id)
-    if (index >= 0) reports.value.splice(index, 1, report)
-    else reports.value.unshift(report)
+    replaceReport(report)
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '生成失败，稍后再试'
   } finally {
@@ -60,14 +61,55 @@ async function update(report: Report) {
   busy.value = true
   error.value = ''
   try {
-    const fresh = await api.generateReport(report.kind, false, includePhotos.value)
-    const index = reports.value.findIndex((item) => item.id === fresh.id)
-    if (index >= 0) reports.value.splice(index, 1, fresh)
+    const fresh = await api.generateReport(
+      report.kind,
+      true,
+      includePhotos.value,
+      periodAnchor(report)
+    )
+    replaceReport(fresh)
   } catch (err) {
     error.value = err instanceof ApiError ? err.message : '更新失败，稍后再试'
   } finally {
     busy.value = false
   }
+}
+
+/** 重新生成某一份：同周期覆盖同一行记录（后端按 period_start 找已有报告）。 */
+async function regenerate(report: Report) {
+  const cost = report.kind === 'daily' ? '约 0.002 元' : '约 0.02 元'
+  const ok = window.confirm(
+    `重新生成${kindMeta.value.label}（${periodText(report)}）？\n` +
+      `会用当前设置的语气与篇幅重写，覆盖现在这一份，费用${cost}。`
+  )
+  if (!ok) return
+  busy.value = true
+  error.value = ''
+  try {
+    const fresh = await api.generateReport(
+      report.kind,
+      true,
+      includePhotos.value,
+      periodAnchor(report)
+    )
+    replaceReport(fresh)
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '重新生成失败，稍后再试'
+  } finally {
+    busy.value = false
+  }
+}
+
+function replaceReport(fresh: Report) {
+  const index = reports.value.findIndex((item) => item.id === fresh.id)
+  if (index >= 0) reports.value.splice(index, 1, fresh)
+  else reports.value.unshift(fresh)
+}
+
+/** 报告周期的第一天（本地日期），交给后端当 anchor 用。 */
+function periodAnchor(report: Report): string {
+  const start = localDate(report.period_start)
+  return `${start.getUTCFullYear()}-${pad(start.getUTCMonth() + 1)}-${pad(start.getUTCDate())}`
 }
 
 async function remove(report: Report) {
@@ -109,9 +151,21 @@ function statusText(status: Report['status']): string {
   return '生成中'
 }
 
+/** 这份报告的生成时间（重新生成过就是最近一次的时间）。 */
+function generatedText(report: Report): string {
+  return dateTimeText(report.updated_at || report.created_at, 480)
+}
+
 const emptyHint = computed(() => `还没有${kindMeta.value.label}。点右上角「生成${kindMeta.value.label}」试一份。`)
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  if (storedPhotos === null) {
+    // 没在本机选过，就跟随设置里的「把照片一起给 AI」
+    await loadPrefs()
+    includePhotos.value = prefsSync().report_include_photos
+  }
+})
 watch(kind, load)
 </script>
 
@@ -166,6 +220,7 @@ watch(kind, load)
       <header class="card-head">
         <b class="period">{{ periodText(report) }}</b>
         <span class="badge" :class="report.status">{{ statusText(report.status) }}</span>
+        <span class="gen">生成于 {{ generatedText(report) }}</span>
         <span v-if="report.stale" class="badge stale">{{ report.source_entry_count }} 条时生成 · 有新记录</span>
         <span class="grow"></span>
         <span v-if="report.status === 'done'" class="meta">
@@ -173,6 +228,22 @@ watch(kind, load)
         </span>
         <button v-if="report.stale" class="link strong" :disabled="busy" @click="update(report)">
           更新
+        </button>
+        <button
+          v-else-if="report.status === 'done'"
+          class="link"
+          :disabled="busy"
+          @click="regenerate(report)"
+        >
+          重新生成
+        </button>
+        <button
+          v-else-if="report.status === 'failed'"
+          class="link strong"
+          :disabled="busy"
+          @click="regenerate(report)"
+        >
+          重试
         </button>
         <button class="link" @click="remove(report)">删除</button>
       </header>
@@ -185,7 +256,8 @@ watch(kind, load)
       模型 {{ 'deepseek-flash' }}，日报约 0.002 元、月报年报约 0.02 元。报告可以重复生成，同一周期只保留一份。
     </p>
     <p class="foot">
-      日报每天 00:01 自动生成「前一天」的（只生成一次，记录改过会在下次生成时更新）；周报、月报、年报不会自动生成，要自己点。
+      自动生成：日报次日、周报下周一、月报次月 1 号、年报次年 1 月 1 号；时间与开关在
+      <router-link to="/settings">设置 → 报告</router-link> 里改（默认 00:01）。那天没有记录就跳过。
     </p>
   </section>
 </template>
@@ -209,13 +281,13 @@ watch(kind, load)
 h1 {
   margin: 0;
   font-size: 22px;
-  color: #3d2c1e;
+  color: var(--ink);
 }
 
 .sub {
   margin: 4px 0 0;
   font-size: 12.5px;
-  color: #9a8878;
+  color: var(--faint);
   line-height: 1.5;
 }
 
@@ -227,8 +299,8 @@ h1 {
   padding: 8px 14px;
   border: none;
   border-radius: 999px;
-  background: #3d2c1e;
-  color: #fff7ee;
+  background: var(--accent, var(--ink));
+  color: var(--on-accent);
   font-size: 14px;
   cursor: pointer;
   white-space: nowrap;
@@ -249,16 +321,16 @@ h1 {
   padding: 6px 14px;
   border: 1px solid #ece2d6;
   border-radius: 999px;
-  background: #fff;
-  color: #7a6a5c;
+  background: var(--surface);
+  color: var(--muted);
   font-size: 13px;
   cursor: pointer;
 }
 
 .tab.active {
-  background: #3d2c1e;
-  border-color: #3d2c1e;
-  color: #fff7ee;
+  background: var(--accent, var(--ink));
+  border-color: var(--accent, var(--ink));
+  color: var(--on-accent);
 }
 
 /* 隐藏入口：平时只是个几乎不显眼的小按钮 */
@@ -293,7 +365,7 @@ h1 {
 }
 .adv-hint {
   margin: 8px 0 0;
-  color: #9a8878;
+  color: var(--faint);
   font-size: 12px;
   line-height: 1.7;
 }
@@ -302,7 +374,7 @@ h1 {
   margin: 0 0 12px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: #fdf0ec;
+  background: var(--soft);
   color: #b4452f;
   font-size: 13px;
   line-height: 1.6;
@@ -315,7 +387,7 @@ h1 {
 }
 
 .hint {
-  color: #9a8878;
+  color: var(--faint);
   font-size: 13px;
   line-height: 1.7;
 }
@@ -323,9 +395,9 @@ h1 {
 .card {
   margin-bottom: 14px;
   padding: 14px 16px;
-  border: 1px solid #f0e8de;
+  border: 1px solid var(--soft);
   border-radius: 14px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .card-head {
@@ -336,7 +408,7 @@ h1 {
 }
 
 .period {
-  color: #3d2c1e;
+  color: var(--ink);
   font-size: 14px;
 }
 
@@ -348,13 +420,19 @@ h1 {
   color: #8a7663;
 }
 
+.gen {
+  font-size: 11.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
 .badge.done {
   background: #eaf3ea;
   color: #4b7a4b;
 }
 
 .badge.failed {
-  background: #fdf0ec;
+  background: var(--soft);
   color: #b4452f;
 }
 
@@ -379,14 +457,14 @@ h1 {
 
 .meta {
   font-size: 11.5px;
-  color: #b3a294;
+  color: var(--faint);
 }
 
 
 .link {
   border: none;
   background: none;
-  color: #b3a294;
+  color: var(--faint);
   font-size: 12px;
   cursor: pointer;
 }
@@ -404,7 +482,7 @@ h1 {
 .md :deep(h2) {
   margin: 4px 0 10px;
   font-size: 17px;
-  color: #3d2c1e;
+  color: var(--ink);
 }
 
 .md :deep(h3),
@@ -412,7 +490,7 @@ h1 {
 .md :deep(h5) {
   margin: 12px 0 6px;
   font-size: 15px;
-  color: #3d2c1e;
+  color: var(--ink);
 }
 
 .md :deep(p) {
@@ -432,20 +510,20 @@ h1 {
   margin: 0 0 10px;
   padding-left: 12px;
   border-left: 3px solid #ece2d6;
-  color: #7a6a5c;
+  color: var(--muted);
 }
 
 .md :deep(code) {
   padding: 1px 5px;
   border-radius: 5px;
-  background: #f6f1ea;
+  background: var(--soft);
   font-size: 13px;
 }
 
 .foot {
   margin-top: 18px;
   font-size: 12px;
-  color: #b3a294;
+  color: var(--faint);
   line-height: 1.7;
 }
 </style>

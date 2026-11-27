@@ -133,7 +133,7 @@ watch(
   height: min(72dvh, 640px);
   border-radius: 18px;
   overflow: hidden;
-  background: #fffdfb;
+  background: var(--surface);
   box-shadow: 0 24px 60px rgba(40, 25, 12, 0.35);
 }
 .picker-head {
@@ -141,16 +141,16 @@ watch(
   align-items: center;
   justify-content: space-between;
   padding: 12px 14px;
-  border-bottom: 1px solid #f0e8de;
+  border-bottom: 1px solid var(--soft);
   font-size: 15px;
-  color: #3d2c1e;
+  color: var(--ink);
 }
 .x {
   border: none;
   background: transparent;
   font-size: 20px;
   line-height: 1;
-  color: #a89a8c;
+  color: var(--faint);
   cursor: pointer;
 }
 .picker-map {
@@ -163,11 +163,11 @@ watch(
   justify-content: space-between;
   gap: 12px;
   padding: 10px 14px 12px;
-  border-top: 1px solid #f0e8de;
+  border-top: 1px solid var(--soft);
 }
 .hint {
   font-size: 13px;
-  color: #a89a8c;
+  color: var(--faint);
 }
 .actions {
   display: flex;
@@ -182,13 +182,13 @@ watch(
   padding: 8px 14px;
 }
 .ghost {
-  border: 1px solid #e6ded4;
-  background: #fff;
-  color: #7a6a5c;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
 }
 .primary {
   border: none;
-  background: #3d2c1e;
-  color: #fff7ee;
+  background: var(--accent, var(--ink));
+  color: var(--on-accent);
 }
 </style>

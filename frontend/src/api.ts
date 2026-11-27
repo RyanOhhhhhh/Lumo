@@ -1,4 +1,4 @@
-﻿const TOKEN_KEY = 'liuguang.token'
+const TOKEN_KEY = 'liuguang.token'
 
 export interface AppliedLocation {
   lat: number
@@ -31,12 +31,31 @@ export interface Entry {
   place_name: string | null
   mood: string | null
   created_at: string
+  /** 手动编辑过几次；0 表示一次都没改过 */
+  edit_count: number
+  /** 最后一次编辑时间（UTC），没改过是 null */
+  last_edited_at: string | null
   status: 'normal' | 'hidden' | 'deleted'
   media: Media[]
 }
 
 export interface EntryPage {
   items: Entry[]
+  next_cursor: string | null
+  total: number
+}
+
+/** 图库里的一张图：图片本身 + 它属于哪条记录（点「查看这一条」跳回去）。 */
+export interface GalleryItem extends Media {
+  entry_id: number
+  entry_happened_at: string
+  entry_tz_offset: number
+  place_name: string | null
+  entry_excerpt: string
+}
+
+export interface GalleryPage {
+  items: GalleryItem[]
   next_cursor: string | null
   total: number
 }
@@ -92,7 +111,92 @@ export interface User {
   avatar_url: string | null
 }
 
-/** 一段时间（日/周/月/年）的 AI 回顾。 */
+export interface UserPrefs {
+  /** 发布成功后回时间轴，还是留在记录页继续写 */
+  compose_after_save: 'timeline' | 'stay'
+  /** 进记录页时自动要一次定位 */
+  compose_auto_location: boolean
+  /** 选图后自动填照片的拍摄时间/地点 */
+  compose_use_photo_exif: boolean
+  /** 进时间轴默认展开：最新一月 / 全折叠 / 全展开 */
+  timeline_default_open: 'latest' | 'none'
+  /** 地图视野记多久：永久 / 本次会话 / 不记 */
+  map_remember_view: 'persistent' | 'session' | 'off'
+  /** 时间怎么显示：24 小时制 / 12 小时制 */
+  time_format: '24h' | '12h'
+  /** 时间轴日期下面标不标周几 */
+  show_weekday: boolean
+  /** 登录后先进哪个模块 */
+  home_view: 'timeline' | 'map' | 'compose'
+  /** 记录页自动存草稿 */
+  compose_draft: boolean
+  /** 报告语气：像朋友聊天 / 平实记录 */
+  report_tone: 'warm' | 'plain'
+  /** 报告篇幅：简短 / 详细 */
+  report_length: 'short' | 'long'
+  /** 生成报告时带上照片一起给模型看 */
+  report_include_photos: boolean
+  /** 报告结尾给一句轻建议 */
+  report_advice: boolean
+  /** 到点自动生成报告 */
+  report_auto: boolean
+  /** 自动生成在几点（本地时间，0-23） */
+  report_auto_hour: number
+  /** 自动生成在几分（0-59） */
+  report_auto_minute: number
+  /** 主题（整套配色：纸色、卡片、字色、强调色一起换；键名沿用 theme_accent 以兼容旧偏好） */
+  theme_accent: 'clay' | 'cream' | 'matcha' | 'mist' | 'sakura' | 'klein' | 'film' | 'midnight'
+  /** 界面缩放：紧凑 / 标准 / 宽松 */
+  ui_scale: 'compact' | 'normal' | 'roomy'
+  /** 减少动效（关掉页面过渡与地图动画） */
+  reduce_motion: boolean
+  /** 记录页的常用短语，点一下插进正文 */
+  compose_templates: string[]
+}
+
+export interface SettingsStats {
+  entry_count: number
+  hidden_count: number
+  media_count: number
+  storage_bytes: number
+  first_entry_at: string | null
+  latest_entry_at: string | null
+  first_entry_tz_offset: number
+  latest_entry_tz_offset: number
+  account_created_at: string
+  report_count: number
+}
+
+/** 某一类报告的历史统计（日/周/月/年）。 */
+export interface ReportKindStat {
+  kind: 'daily' | 'weekly' | 'monthly' | 'yearly'
+  runs: number
+  done: number
+  failed: number
+  tokens_in: number
+  tokens_out: number
+  last_at: string | null
+}
+
+/** 报告生成流水统计：次数、被替换次数、token 用量。 */
+export interface ReportStats {
+  total_runs: number
+  replaced_runs: number
+  tokens_in: number
+  tokens_out: number
+  first_at: string | null
+  last_at: string | null
+  by_kind: ReportKindStat[]
+}
+
+/** 后端健康检查：顺带拿到线上跑的版本，用来跟前端对一下是不是同一版。 */
+export interface HealthInfo {
+  status: string
+  app?: string
+  version?: string
+}
+
+/** 一段时间的 AI 回顾。 */
 export interface Report {
   id: number
   kind: 'daily' | 'weekly' | 'monthly' | 'yearly'
@@ -202,6 +306,12 @@ export const api = {
     return cached(key, () => request<EntryPage>(`/api/entries?${params.toString()}`))
   },
   summary: () => cached('summary', () => request<MonthSummary[]>('/api/entries/summary')),
+  /** 图库：按图片 id 倒序分页，一页一页往后翻 */
+  gallery: (cursor?: string | null, limit = 90) => {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (cursor) params.set('cursor', cursor)
+    return request<GalleryPage>(`/api/media?${params.toString()}`)
+  },
   mapPoints: () => cached('map', () => request<MapPoints>('/api/entries/map')),
   entry: (id: number) => request<Entry>(`/api/entries/${id}`),
   createEntry: (payload: Record<string, unknown>) =>
@@ -251,13 +361,54 @@ export const api = {
   /** 报告列表，按周期倒序。 */
   reports: (kind?: string) =>
     request<Report[]>(`/api/reports${kind ? `?kind=${kind}` : ''}`),
-  /** 生成一份报告。没配 Key 时后端返回 503，detail 就是要显示的那句话。 */
-  generateReport: (kind: string, force = false, includePhotos: boolean | null = null) =>
+  /** 生成一份报告。没配 Key 时后端返回 503，detail 就是要显示的那句话。
+   *  anchor 传 YYYY-MM-DD 表示生成那一天的所在周期；不传就是现在所在的周期。 */
+  generateReport: (
+    kind: string,
+    force = false,
+    includePhotos: boolean | null = null,
+    anchor?: string
+  ) =>
     request<Report>('/api/reports/generate', {
       method: 'POST',
-      body: JSON.stringify({ kind, force, include_photos: includePhotos })
+      body: JSON.stringify({
+        kind,
+        force,
+        include_photos: includePhotos,
+        anchor: anchor ?? null
+      })
     }),
-  deleteReport: (id: number) => request<void>(`/api/reports/${id}`, { method: 'DELETE' })
+  deleteReport: (id: number) => request<void>(`/api/reports/${id}`, { method: 'DELETE' }),
+
+  /** 设置：读全部偏好 */
+  prefs: () => request<UserPrefs>('/api/settings'),
+  /** 设置：只改传进来的项，返回改完后的全量 */
+  updatePrefs: (patch: Partial<UserPrefs>) =>
+    request<UserPrefs>('/api/settings', { method: 'PATCH', body: JSON.stringify(patch) }),
+  /** 设置页的「我的数据」 */
+  settingsStats: () => request<SettingsStats>('/api/settings/stats'),
+  /** 设置页的报告统计：次数、被替换次数、token 用量（含已被覆盖的旧报告） */
+  reportStats: () => request<ReportStats>('/api/settings/report-stats'),
+  /** 后端健康检查，顺带拿到线上版本号（设置 → 系统 里显示） */
+  health: () => request<HealthInfo>('/api/health'),
+  /** 导出全部记录（json = 给程序用，md = 给自己看） */
+  exportAll: async (format: 'json' | 'md' = 'json') => {
+    const headers = new Headers()
+    const current = token.get()
+    if (current) headers.set('Authorization', `Bearer ${current}`)
+    const resp = await fetch(`/api/settings/export?format=${format}`, { headers })
+    if (!resp.ok) throw new ApiError(resp.status, '导出失败，稍后再试')
+    return resp.text()
+  },
+  /** 改昵称（账号名不可改） */
+  updateMe: (nickname: string) =>
+    request<User>('/api/auth/me', { method: 'PATCH', body: JSON.stringify({ nickname }) }),
+  /** 改密码：旧密码校验不过会 400 */
+  changePassword: (oldPassword: string, newPassword: string) =>
+    request<void>('/api/auth/me/password', {
+      method: 'POST',
+      body: JSON.stringify({ old_password: oldPassword, new_password: newPassword })
+    })
 }
 
 /** 后端时间是无时区的 UTC，配合 offset 还原成当地钟面时间。 */

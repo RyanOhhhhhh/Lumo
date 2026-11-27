@@ -2,6 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, localParts, type Entry, type MonthSummary } from '../api'
+import { clockText, loadPrefs, prefsSync } from '../settings'
+import { moodView } from '../mood'
+import { seedFromEntries } from '../galleryStore'
 
 const router = useRouter()
 
@@ -12,6 +15,32 @@ const error = ref('')
 /** 已展开的月份（"2026-11"），记在 localStorage 里，下次进来还是开着的 */
 const OPEN_STORE = 'liuguang.timeline.open'
 const expanded = ref<Set<string>>(new Set())
+
+/** 已展开的年份，没展开的年份连月份卡片都不渲染（省流量） */
+const YEAR_STORE = 'liuguang.timeline.years'
+const openedYears = ref<Set<number>>(new Set())
+
+function yearOpen(year: number): boolean {
+  return openedYears.value.has(year)
+}
+
+function saveYears() {
+  try {
+    localStorage.setItem(YEAR_STORE, JSON.stringify([...openedYears.value]))
+  } catch {
+    /* 隐身模式下会抛，忽略 */
+  }
+}
+
+function toggleYear(year: number) {
+  const next = new Set(openedYears.value)
+  if (next.has(year)) next.delete(year)
+  else next.add(year)
+  openedYears.value = next
+  saveYears()
+  requestAnimationFrame(() => measure())
+  window.setTimeout(measure, 260)
+}
 
 /** 每个月份已加载的记录与游标 */
 const monthEntries = ref<Record<string, Entry[]>>({})
@@ -110,12 +139,18 @@ function dayTone(group: DayGroup): string {
   if (group.year === today.year && group.month === today.month && group.day === today.day) {
     return '今天'
   }
+  // 关掉「显示周几」后只留日号，圆点下面不再挤一行小字
+  if (!prefsSync().show_weekday) return ''
   return WEEKDAYS[group.weekday]
 }
 
 function timeOf(entry: Entry): string {
-  const at = localParts(entry.happened_at, entry.happened_tz_offset)
-  return `${String(at.hour).padStart(2, '0')}:${String(at.minute).padStart(2, '0')}`
+  return clockText(entry.happened_at, entry.happened_tz_offset)
+}
+
+/** 卡片上的心情小标签；早期自由文字的心情也照原样显示 */
+function moodOf(entry: Entry) {
+  return moodView(entry.mood)
 }
 
 async function loadSummary() {
@@ -123,21 +158,52 @@ async function loadSummary() {
   try {
     summary.value = await api.summary()
     restoreOpen()
-    await Promise.all([...expanded.value].map((key) => loadMonth(key)))
+    // 只加载「年份展开 + 月份展开」的那些，收起来的年份不碰正文
+    await Promise.all(
+      [...expanded.value]
+        .filter((key) => yearOpen(Number(key.slice(0, 4))))
+        .map((key) => loadMonth(key))
+    )
   } catch (err) {
     error.value = err instanceof Error ? err.message : '加载失败'
   }
 }
 
-/** 首屏只开一个月：上次开着的优先，否则开最新的那个月 */
+/** 首屏开哪几个月、哪几年：设置里只留「最新一月 / 全折叠」，默认沿用上次手动展开的 */
 function restoreOpen() {
   const available = new Set(summary.value.map(monthKey))
+  const mode = prefsSync().timeline_default_open
+  const allYears = years.value.map((block) => block.year)
+
+  if (mode === 'none') {
+    expanded.value = new Set()
+    openedYears.value = new Set()
+    saveOpen()
+    saveYears()
+    return
+  }
+
+  let keepYears: number[] = []
+  try {
+    const raw = localStorage.getItem(YEAR_STORE)
+    const saved = raw ? (JSON.parse(raw) as number[]) : []
+    keepYears = saved.filter((year) => allYears.includes(year))
+  } catch {
+    /* 坏数据就当没有 */
+  }
+  // 一个年份都没留下来，就只开最新那一年——避免一进来就把几年的封面都拉下来
+  if (!keepYears.length) keepYears = allYears.slice(0, 1)
+  openedYears.value = new Set(keepYears)
+
   try {
     const raw = localStorage.getItem(OPEN_STORE)
     const saved = raw ? (JSON.parse(raw) as string[]) : []
-    const keep = saved.filter((key) => available.has(key))
+    const keep = saved.filter(
+      (key) => available.has(key) && yearOpen(Number(key.slice(0, 4)))
+    )
     if (keep.length) {
       expanded.value = new Set(keep)
+      saveYears()
       return
     }
   } catch {
@@ -146,6 +212,7 @@ function restoreOpen() {
   const newest = summary.value[0]
   expanded.value = new Set(newest ? [monthKey(newest)] : [])
   saveOpen()
+  saveYears()
 }
 
 async function loadMonth(key: string, more = false) {
@@ -165,6 +232,8 @@ async function loadMonth(key: string, more = false) {
     const prev = more ? monthEntries.value[key] ?? [] : []
     monthEntries.value = { ...monthEntries.value, [key]: [...prev, ...page.items] }
     monthCursor.value = { ...monthCursor.value, [key]: page.next_cursor }
+    // 顺手把这些图塞进图库仓库：等一下进图库，这些照片不用再问服务器
+    seedFromEntries(page.items)
   } catch (err) {
     error.value = err instanceof Error ? err.message : '加载失败'
   } finally {
@@ -196,25 +265,27 @@ function open(id: number) {
   router.push({ name: 'entry', params: { id } })
 }
 
-/* ---------- 右侧日期导轨：月份固定刻度 + 展开月份里的每天 ---------- */
+/* ---------- 右侧日期导轨：年份 + 月份 + 展开月份里的每天 ---------- */
 
 interface Anchor {
   key: string
-  kind: 'month' | 'day'
-  ts: number
+  kind: 'year' | 'month' | 'day'
   year: number
   month: number
   day: number
   label: string
   count: number
-  top: number
+  /** 相对 .feed 顶部的位置（像素），导轨刻度按它摆，和实际内容严格对应 */
+  topRel: number
   height: number
 }
 
 const feedRef = ref<HTMLElement | null>(null)
 const anchors = ref<Anchor[]>([])
+const feedHeight = ref(1)
+const feedTopAbs = ref(0)
 const viewTop = ref(0)
-const viewHeight = ref(12)
+const viewHeight = ref(10)
 const activeKey = ref('')
 const railReady = ref(false)
 
@@ -253,81 +324,73 @@ function offsetInScroller(el: HTMLElement): number {
   return rect.top - host.getBoundingClientRect().top + host.scrollTop
 }
 
-const timeSpan = computed(() => {
-  const list = anchors.value
-  if (list.length < 2) return 1
-  return Math.max(list[0].ts - list[list.length - 1].ts, 1)
-})
-
-function percentOf(ts: number): number {
-  const list = anchors.value
-  if (!list.length) return 0
-  return ((list[0].ts - ts) / timeSpan.value) * 100
+/** 内容里的像素位置 → 导轨上的百分比（按内容总高度算，不再按时间算） */
+function pctOf(topRel: number): number {
+  return Math.min(Math.max((topRel / feedHeight.value) * 100, 0), 100)
 }
 
 function measure() {
   scroller = findScroller()
-  const list: Anchor[] = []
+  const feed = feedRef.value
+  if (!feed) return
+  feedTopAbs.value = offsetInScroller(feed)
+  feedHeight.value = Math.max(feed.offsetHeight, 1)
 
-  document.querySelectorAll<HTMLElement>('.month-card[data-key]').forEach((el) => {
+  const list: Anchor[] = []
+  const add = (el: HTMLElement, anchor: Omit<Anchor, 'topRel' | 'height'>) => {
+    list.push({
+      ...anchor,
+      topRel: offsetInScroller(el) - feedTopAbs.value,
+      height: el.offsetHeight,
+    })
+  }
+
+  feed.querySelectorAll<HTMLElement>('.year-block[data-year]').forEach((el) => {
+    const year = Number(el.dataset.year)
+    add(el, {
+      key: `y:${year}`,
+      kind: 'year',
+      year,
+      month: 1,
+      day: 1,
+      label: `${year} 年`,
+      count: Number(el.dataset.count ?? 0),
+    })
+  })
+
+  feed.querySelectorAll<HTMLElement>('.month-card[data-key]').forEach((el) => {
     const key = el.dataset.key ?? ''
     const [year, month] = key.split('-').map(Number)
-    list.push({
+    add(el, {
       key,
       kind: 'month',
-      ts: new Date(year, month - 1, 1).getTime(),
       year,
       month,
       day: 1,
       label: `${month} 月`,
-      count: 1,
-      top: offsetInScroller(el),
-      height: el.offsetHeight,
+      count: Number(el.dataset.count ?? 1),
     })
   })
 
-  document.querySelectorAll<HTMLElement>('.day[data-key]').forEach((el) => {
+  feed.querySelectorAll<HTMLElement>('.day[data-key]').forEach((el) => {
     const key = el.dataset.key ?? ''
     const ts = Number(el.dataset.ts ?? 0)
     const date = new Date(ts)
-    const items = Number(el.dataset.count ?? 1)
-    list.push({
+    add(el, {
       key,
       kind: 'day',
-      ts,
       year: date.getFullYear(),
       month: date.getMonth() + 1,
       day: date.getDate(),
       label: `${date.getMonth() + 1} 月 ${date.getDate()} 日`,
-      count: items,
-      top: offsetInScroller(el),
-      height: el.offsetHeight,
+      count: Number(el.dataset.count ?? 1),
     })
   })
 
-  list.sort((a, b) => b.ts - a.ts)
+  list.sort((a, b) => a.topRel - b.topRel)
   anchors.value = list
   railReady.value = list.length > 1
   updateView()
-}
-
-/** 像素 → 时间：在相邻两个锚点之间线性插值 */
-function tsAt(y: number): number {
-  const list = [...anchors.value].sort((a, b) => a.top - b.top)
-  if (!list.length) return Date.now()
-  if (y <= list[0].top) return list[0].ts
-  const last = list[list.length - 1]
-  if (y >= last.top + last.height) return last.ts
-  for (let i = 0; i < list.length - 1; i += 1) {
-    const from = list[i]
-    const to = list[i + 1]
-    if (y >= from.top && y <= to.top) {
-      const span = to.top - from.top
-      const t = span <= 0 ? 0 : (y - from.top) / span
-      return from.ts + (to.ts - from.ts) * t
-    }
-  }
-  return last.ts
 }
 
 let rafPending = false
@@ -336,16 +399,14 @@ function updateView() {
   rafPending = true
   requestAnimationFrame(() => {
     rafPending = false
-    const top = scrollPosition()
-    const height = viewportSize()
-    const topPct = percentOf(tsAt(top))
-    const bottomPct = percentOf(tsAt(top + height))
-    viewTop.value = Math.min(Math.max(topPct, 0), 98)
-    viewHeight.value = Math.min(Math.max(bottomPct - topPct, 3), 100 - viewTop.value)
+    const scrolled = scrollPosition() - feedTopAbs.value
+    viewTop.value = Math.min(Math.max((scrolled / feedHeight.value) * 100, 0), 100)
+    const hPct = (viewportSize() / feedHeight.value) * 100
+    viewHeight.value = Math.min(Math.max(hPct, 4), 100 - viewTop.value)
 
     let near = anchors.value[0]
     for (const item of anchors.value) {
-      if (item.top <= top + 160) near = item
+      if (item.topRel <= scrolled + 140) near = item
     }
     activeKey.value = near?.key ?? ''
   })
@@ -356,27 +417,53 @@ function elementOf(key: string): HTMLElement | null {
 }
 
 function jumpTo(key: string) {
-  const el = elementOf(key)
-  if (!el) return
-  scrollToY(Math.max(offsetInScroller(el) - 70, 0))
+  const item = anchors.value.find((entry) => entry.key === key)
+  if (!item) return
+  scrollToY(Math.max(feedTopAbs.value + item.topRel - 70, 0))
 }
 
+/** 在导轨上按下/拖动：按比例把视口挪过去（拖到哪就看到哪） */
 function onRailPointerDown(event: PointerEvent) {
   const el = event.currentTarget as HTMLElement
   const rect = el.getBoundingClientRect()
   const ratio = Math.min(Math.max((event.clientY - rect.top) / rect.height, 0), 1)
-  const target = tsAt(scrollPosition() + viewportSize() * ratio)
-  let best = anchors.value[0]
-  let gap = Number.POSITIVE_INFINITY
-  for (const item of anchors.value) {
-    const d = Math.abs(item.ts - target)
-    if (d < gap) {
-      gap = d
-      best = item
-    }
-  }
-  if (best) jumpTo(best.key)
+  scrollToY(feedTopAbs.value + ratio * feedHeight.value - viewportSize() / 3)
 }
+
+const yearMarks = computed(() =>
+  anchors.value
+    .filter((item) => item.kind === 'year')
+    .map((item) => ({
+      key: item.key,
+      year: item.year,
+      top: pctOf(item.topRel),
+      active: item.key === activeKey.value,
+    }))
+)
+
+const monthMarks = computed(() =>
+  anchors.value
+    .filter((item) => item.kind === 'month')
+    .map((item) => ({
+      key: item.key,
+      label: item.label,
+      top: pctOf(item.topRel),
+      active: item.key === activeKey.value,
+    }))
+)
+
+function anchorTitle(item: Anchor): string {
+  if (item.kind === 'year') return `${item.year} 年 · ${item.count} 条`
+  if (item.kind === 'month') return `${item.year} 年 ${item.month} 月 · ${item.count} 条`
+  return `${item.year} 年 ${item.month} 月 ${item.day} 日 · ${item.count} 条`
+}
+
+const viewLabel = computed(() => {
+  const item = anchors.value.find((entry) => entry.key === activeKey.value)
+  if (!item) return ''
+  if (item.kind === 'year') return `${item.year} 年`
+  return item.kind === 'month' ? `${item.month} 月` : `${item.month}/${item.day}`
+})
 
 const jumpDate = ref('')
 const dateInput = ref<HTMLInputElement | null>(null)
@@ -392,7 +479,8 @@ async function onDateJump() {
   if (!jumpDate.value) return
   const [y, m, d] = jumpDate.value.split('-').map(Number)
   const key = `${y}-${String(m).padStart(2, '0')}`
-  // 那天所在的月份没展开就先展开，再跳
+  // 那天所在的年份、月份没展开就先展开，再跳
+  if (!yearOpen(y)) toggleYear(y)
   if (!isOpen(key)) {
     const item = summary.value.find((entry) => monthKey(entry) === key)
     if (item) await toggleMonth(item)
@@ -411,25 +499,10 @@ function scrollTop() {
   scrollToY(0)
 }
 
-function pad(value: number): string {
-  return String(value).padStart(2, '0')
-}
-
-/** 导轨左侧的月份文字标签 */
-const monthMarks = computed(() => {
-  return anchors.value
-    .filter((item) => item.kind === 'month')
-    .map((item) => ({ key: item.key, label: item.label, top: percentOf(item.ts) }))
-})
-
-const viewLabel = computed(() => {
-  const item = anchors.value.find((entry) => entry.key === activeKey.value)
-  if (!item) return ''
-  return item.kind === 'month' ? `${item.month} 月` : `${item.month}/${item.day}`
-})
-
 let resizeObserver: ResizeObserver | undefined
 onMounted(async () => {
+  // 先拿偏好：首屏展开哪几个月由设置决定
+  await loadPrefs()
   await loadSummary()
   requestAnimationFrame(() => measure())
   window.addEventListener('scroll', updateView, { passive: true, capture: true })
@@ -464,40 +537,60 @@ onBeforeUnmount(() => {
     <main ref="feedRef" class="feed">
       <p v-if="error" class="error">{{ error }}</p>
 
-      <template v-for="block in years" :key="block.year">
-        <p v-if="years.length > 1" class="year">
-          {{ block.year }} 年<span v-if="block.count"> · {{ block.count }} 条</span>
-        </p>
-
-        <section
-          v-for="item in block.months"
-          :key="monthKey(item)"
-          class="month-card"
-          :class="{ open: isOpen(monthKey(item)) }"
-          :data-key="monthKey(item)"
+      <section
+        v-for="block in years"
+        :key="block.year"
+        class="year-block"
+        :class="{ open: yearOpen(block.year) }"
+        :data-year="block.year"
+        :data-count="block.count"
+      >
+        <header
+          class="year-head"
+          role="button"
+          tabindex="0"
+          :aria-expanded="yearOpen(block.year)"
+          @click="toggleYear(block.year)"
+          @keydown.enter.prevent="toggleYear(block.year)"
+          @keydown.space.prevent="toggleYear(block.year)"
         >
-          <header
-            class="month-head"
-            role="button"
-            tabindex="0"
-            :aria-expanded="isOpen(monthKey(item))"
-            @click="toggleMonth(item)"
-            @keydown.enter.prevent="toggleMonth(item)"
-            @keydown.space.prevent="toggleMonth(item)"
+          <span class="chev">{{ yearOpen(block.year) ? '▾' : '▸' }}</span>
+          <b class="year-num">{{ block.year }}</b>
+          <span class="year-unit">年</span>
+          <span class="year-count">共 {{ block.count }} 条 · {{ block.months.length }} 个月</span>
+        </header>
+
+        <div v-if="yearOpen(block.year)" class="year-body">
+          <section
+            v-for="item in block.months"
+            :key="monthKey(item)"
+            class="month-card"
+            :class="{ open: isOpen(monthKey(item)) }"
+            :data-key="monthKey(item)"
+            :data-count="item.count"
           >
-            <span class="chev">{{ isOpen(monthKey(item)) ? '▾' : '▸' }}</span>
-            <span class="month-title">{{ item.month }} 月</span>
-            <span class="month-count">{{ item.count }} 条</span>
-            <span class="month-latest">{{ latestLabel(item) }}</span>
-            <img
-              v-if="item.cover_thumb_url"
-              class="cover"
-              :src="item.cover_thumb_url"
-              alt=""
-              loading="lazy"
-              decoding="async"
-            />
-          </header>
+            <header
+              class="month-head"
+              role="button"
+              tabindex="0"
+              :aria-expanded="isOpen(monthKey(item))"
+              @click="toggleMonth(item)"
+              @keydown.enter.prevent="toggleMonth(item)"
+              @keydown.space.prevent="toggleMonth(item)"
+            >
+              <span class="chev">{{ isOpen(monthKey(item)) ? '▾' : '▸' }}</span>
+              <span class="month-title">{{ item.month }} 月</span>
+              <span class="month-count">{{ item.count }} 条</span>
+              <span class="month-latest">{{ latestLabel(item) }}</span>
+              <img
+                v-if="item.cover_thumb_url"
+                class="cover"
+                :src="item.cover_thumb_url"
+                alt=""
+                loading="lazy"
+                decoding="async"
+              />
+            </header>
 
           <div v-if="isOpen(monthKey(item))" class="month-body">
             <p v-if="isLoading(monthKey(item)) && !monthEntries[monthKey(item)]" class="hint">
@@ -552,7 +645,11 @@ onBeforeUnmount(() => {
 
                   <div class="meta">
                     <time>{{ timeOf(entry) }}</time>
+                    <span v-if="moodOf(entry)" class="mood">{{ moodOf(entry)!.emoji }} {{ moodOf(entry)!.label }}</span>
                     <span v-if="entry.place_name">{{ entry.place_name }}</span>
+                    <span v-if="entry.edit_count > 0" class="edited">
+                      已编辑 {{ entry.edit_count }} 次
+                    </span>
                   </div>
                 </article>
               </div>
@@ -568,7 +665,8 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </section>
-      </template>
+        </div>
+      </section>
 
       <p v-if="!error && !total" class="empty">还没有记录，点右上角「＋ 记一条」开始吧。</p>
     </main>
@@ -580,10 +678,22 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="rail-track">
+        <span class="rail-line" aria-hidden="true"></span>
+
+        <span
+          v-for="mark in yearMarks"
+          :key="mark.key"
+          class="rail-year"
+          :class="{ active: mark.active }"
+          :style="{ top: mark.top + '%' }"
+          >{{ mark.year }}</span
+        >
+
         <span
           v-for="mark in monthMarks"
           :key="mark.key"
           class="rail-month"
+          :class="{ active: mark.active }"
           :style="{ top: mark.top + '%' }"
           >{{ mark.label }}</span
         >
@@ -592,9 +702,15 @@ onBeforeUnmount(() => {
           v-for="item in anchors"
           :key="item.key"
           class="rail-tick"
-          :class="{ active: item.key === activeKey, many: item.count > 1, month: item.kind === 'month' }"
-          :style="{ top: percentOf(item.ts) + '%' }"
-          :title="`${item.year}-${pad(item.month)}-${pad(item.day)}`"
+          :class="{
+            active: item.key === activeKey,
+            many: item.count > 1,
+            month: item.kind === 'month',
+            year: item.kind === 'year',
+          }"
+          :style="{ top: pctOf(item.topRel) + '%' }"
+          :title="anchorTitle(item)"
+          :aria-label="anchorTitle(item)"
           @click="jumpTo(item.key)"
         >
           <i></i>
@@ -603,10 +719,9 @@ onBeforeUnmount(() => {
         <div
           class="rail-window"
           :style="{ top: viewTop + '%', height: viewHeight + '%' }"
+          :title="viewLabel"
           @pointerdown.prevent="onRailPointerDown($event as PointerEvent)"
-        >
-          <em>{{ viewLabel }}</em>
-        </div>
+        ></div>
       </div>
     </aside>
 
@@ -622,8 +737,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .timeline {
-  min-height: 100dvh;
-  background: #fdfbf8;
+  /* 不要再撑满一屏：外层 .main 才是唯一的滚动容器 */
+  min-height: 0;
+  background: var(--paper);
 }
 .page-head {
   display: flex;
@@ -644,14 +760,14 @@ onBeforeUnmount(() => {
 .page-head p {
   margin: 4px 0 0;
   font-size: 13px;
-  color: #a89a8c;
+  color: var(--faint);
 }
 .primary {
   padding: 8px 14px;
   border: none;
   border-radius: 999px;
-  background: #3d2c1e;
-  color: #fff7ee;
+  background: var(--accent, var(--ink));
+  color: var(--on-accent);
   font-size: 14px;
   cursor: pointer;
   white-space: nowrap;
@@ -665,16 +781,16 @@ onBeforeUnmount(() => {
 .ghost {
   padding: 8px 13px;
   border-radius: 999px;
-  border: 1px solid #e6ded4;
-  background: #fff;
-  color: #7a6a5c;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
   font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
 }
 .ghost:hover {
-  border-color: #d8c9b8;
-  color: #3d2c1e;
+  border-color: var(--line);
+  color: var(--ink);
 }
 .jump {
   display: none;
@@ -691,19 +807,50 @@ onBeforeUnmount(() => {
   margin: 0 auto;
   padding: 12px 14px 60px;
 }
-.year {
-  margin: 16px 0 8px;
+/* 年份分组：收起时只有一行年份，点开才渲染月份卡片 */
+.year-block {
+  margin-bottom: 6px;
+}
+.year-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 12px 6px 10px;
+  cursor: pointer;
+  user-select: none;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 10px;
+}
+.year-block.open .year-head {
+  border-bottom-color: transparent;
+}
+.year-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.year-num {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.year-unit {
   font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: #8d7358;
+  color: var(--muted);
+}
+.year-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--faint);
 }
 
 /* 月份卡片：收起时是一行，点开才长出正文 */
 .month-card {
   margin-bottom: 10px;
   border-radius: 16px;
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 4px 16px rgba(60, 40, 20, 0.05);
   overflow: hidden;
 }
@@ -719,27 +866,27 @@ onBeforeUnmount(() => {
   user-select: none;
 }
 .month-head:focus-visible {
-  outline: 2px solid #c9a98a;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .chev {
   width: 14px;
   font-size: 11px;
-  color: #b9a893;
+  color: var(--faint);
 }
 .month-title {
   font-size: 16px;
   font-weight: 600;
-  color: #3d2c1e;
+  color: var(--ink);
 }
 .month-count {
   font-size: 12px;
-  color: #a89a8c;
+  color: var(--faint);
 }
 .month-latest {
   margin-left: auto;
   font-size: 12px;
-  color: #b3a294;
+  color: var(--faint);
 }
 .cover {
   width: 46px;
@@ -747,7 +894,7 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   object-fit: cover;
   flex: 0 0 auto;
-  background: #f4ece2;
+  background: var(--soft);
 }
 
 .month-body {
@@ -756,7 +903,7 @@ onBeforeUnmount(() => {
 .hint {
   margin: 4px 4px 10px;
   font-size: 12px;
-  color: #b3a294;
+  color: var(--faint);
 }
 .day {
   display: grid;
@@ -779,26 +926,26 @@ onBeforeUnmount(() => {
   width: 58px;
   height: 32px;
   border-radius: 16px;
-  background: #fffaf3;
-  border: 1px solid #e7d9c7;
+  background: var(--surface);
+  border: 1px solid var(--line);
   font-size: 17px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: #5c4532;
+  color: var(--muted);
 }
 .mark b.today {
-  background: #3d2c1e;
-  border-color: #3d2c1e;
-  color: #fff7ee;
+  background: var(--accent, var(--ink));
+  border-color: var(--accent, var(--ink));
+  color: var(--on-accent);
 }
 .mark span {
   font-size: 11px;
-  color: #b3a294;
+  color: var(--faint);
 }
 .mark em {
   font-size: 10px;
   font-style: normal;
-  color: #c0b0a1;
+  color: var(--faint);
 }
 .day-body {
   display: grid;
@@ -807,7 +954,7 @@ onBeforeUnmount(() => {
 }
 .card {
   border-radius: 18px;
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 6px 20px rgba(60, 40, 20, 0.06);
   overflow: hidden;
   cursor: pointer;
@@ -818,7 +965,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 12px 28px rgba(60, 40, 20, 0.12);
 }
 .card:focus-visible {
-  outline: 2px solid #c9a98a;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .media-strip {
@@ -826,7 +973,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
-  background: #f4ece2;
+  background: var(--soft);
 }
 .media-strip img {
   height: 320px;
@@ -851,17 +998,31 @@ onBeforeUnmount(() => {
 .meta {
   padding: 10px 16px 14px;
   font-size: 12px;
-  color: #a89a8c;
+  color: var(--faint);
   display: flex;
   gap: 8px;
 }
 .meta time {
   font-variant-numeric: tabular-nums;
-  color: #8d7a68;
+  color: var(--faint);
+}
+.meta .mood {
+  padding: 1px 8px;
+  font-size: 11.5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.meta .edited {
+  margin-left: auto;
+  color: var(--faint);
+  opacity: 0.75;
+  white-space: nowrap;
 }
 .empty {
   text-align: center;
-  color: #a89a8c;
+  color: var(--faint);
   font-size: 14px;
   padding: 40px 0;
 }
@@ -870,9 +1031,9 @@ onBeforeUnmount(() => {
   margin: 2px auto 8px;
   padding: 10px 20px;
   border-radius: 999px;
-  border: 1px solid #e6ded4;
-  background: #fff;
-  color: #7a6a5c;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
   cursor: pointer;
 }
 .error {
@@ -903,9 +1064,9 @@ onBeforeUnmount(() => {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  border: 1px solid #e8ddcf;
-  background: #fffaf3;
-  color: #6b5540;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
   font-size: 13px;
   cursor: pointer;
   display: grid;
@@ -913,16 +1074,16 @@ onBeforeUnmount(() => {
   box-shadow: 0 2px 8px rgba(80, 55, 30, 0.08);
 }
 .rail-btn:hover {
-  background: #fff;
-  border-color: #d9c9b6;
+  background: var(--surface);
+  border-color: var(--line);
 }
 .rail-track {
   position: relative;
   flex: 1;
   width: 100%;
 }
-.rail-track::before {
-  content: '';
+/* 轨道本身画成一条有渐变的细线，底端淡出，看起来像「还在往下长」 */
+.rail-line {
   position: absolute;
   left: 50%;
   top: 0;
@@ -930,15 +1091,37 @@ onBeforeUnmount(() => {
   width: 2px;
   transform: translateX(-1px);
   border-radius: 2px;
-  background: linear-gradient(#ece0d1, #f3ece3);
+  background: linear-gradient(180deg, var(--line), var(--line) 60%, transparent);
+}
+.rail-year {
+  position: absolute;
+  left: 50%;
+  transform: translate(calc(-100% - 26px), -50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--soft);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .rail-month {
   position: absolute;
   left: 50%;
-  transform: translate(calc(-100% - 14px), -50%);
+  transform: translate(calc(-100% - 22px), -50%);
   font-size: 10px;
-  color: #b9a893;
+  color: var(--faint);
   white-space: nowrap;
+}
+.rail-year.active {
+  background: var(--accent, var(--ink));
+  color: var(--surface);
+}
+.rail-month.active {
+  color: var(--muted);
+  font-weight: 600;
 }
 .rail-tick {
   position: absolute;
@@ -958,26 +1141,32 @@ onBeforeUnmount(() => {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #d5c3ae;
-  transition: transform 0.15s ease, background 0.15s ease;
+  background: var(--faint);
+  transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 .rail-tick.month i {
-  width: 8px;
-  height: 8px;
-  background: #c0a486;
+  width: 7px;
+  height: 7px;
+  background: var(--faint);
 }
 .rail-tick.many i {
-  width: 10px;
-  height: 10px;
-  background: #b99a78;
+  width: 9px;
+  height: 9px;
+  background: var(--faint);
+}
+.rail-tick.year i {
+  width: 11px;
+  height: 11px;
+  background: var(--faint);
+  box-shadow: 0 0 0 3px rgba(163, 128, 90, 0.14);
 }
 .rail-tick:hover i {
   transform: scale(1.5);
-  background: #8d6f52;
+  background: var(--faint);
 }
 .rail-tick.active i {
-  background: #3d2c1e;
-  box-shadow: 0 0 0 3px rgba(61, 44, 30, 0.14);
+  background: var(--accent, var(--ink));
+  box-shadow: 0 0 0 3px rgba(120, 100, 80, 0.18);
 }
 .rail-window {
   position: absolute;
@@ -985,9 +1174,10 @@ onBeforeUnmount(() => {
   transform: translateX(-50%);
   width: 34px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.82);
-  border: 1.5px solid #d9c7b2;
+  background: var(--surface);
+  border: 1.5px solid var(--line);
   box-shadow: 0 4px 14px rgba(80, 55, 30, 0.14);
+  opacity: 0.92;
   cursor: grab;
   touch-action: none;
   z-index: 2;
@@ -995,23 +1185,13 @@ onBeforeUnmount(() => {
 .rail-window:active {
   cursor: grabbing;
 }
-.rail-window em {
-  position: absolute;
-  right: calc(100% + 12px);
-  top: 50%;
-  transform: translateY(-50%);
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: #fffaf3;
-  border: 1px solid #eadfce;
-  font-size: 10px;
-  font-style: normal;
-  color: #6b5540;
-  white-space: nowrap;
-  pointer-events: none;
-}
 .rail-date {
-  position: absolute;
+  /* 这个日期框只是给「跳到某天」按钮当弹板用，看不见。
+     必须用 fixed 而不是 absolute：absolute 会按未定位祖先算位置，
+     掉到视口下面几百像素，把整页撑高、多出一根全是空白的滚动条。 */
+  position: fixed;
+  top: 0;
+  left: -200px;
   width: 1px;
   height: 1px;
   opacity: 0;

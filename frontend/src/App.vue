@@ -1,7 +1,9 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, token, type User } from './api'
+import { resetPrefsCache } from './settings'
+import { resetGallery } from './galleryStore'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,6 +26,10 @@ async function loadMe() {
 
 function logout() {
   token.clear()
+  // 换账号后不能还沿用上一个人的偏好（发布后跳哪、地图记多久这些）
+  resetPrefsCache()
+  // 图库仓库里还留着上一个账号的照片，一并清掉
+  resetGallery()
   user.value = null
   router.push({ name: 'login' })
 }
@@ -102,6 +108,15 @@ watch(() => route.fullPath, loadMe)
           </svg>
           <span>时间轴</span>
         </router-link>
+        <router-link :to="{ name: 'gallery' }" class="nav-item" active-class="active">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2.5" />
+            <circle cx="8.6" cy="9.4" r="1.7" />
+            <path d="M4 17.5l4.6-4.3a1.6 1.6 0 0 1 2.2 0L15 17" />
+            <path d="M14.2 14.6l1.6-1.5a1.6 1.6 0 0 1 2.2 0L21 16" />
+          </svg>
+          <span>图库</span>
+        </router-link>
         <router-link :to="{ name: 'map' }" class="nav-item" active-class="active">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z" />
@@ -115,6 +130,13 @@ watch(() => route.fullPath, loadMe)
             <circle cx="12" cy="12" r="3.4" />
           </svg>
           <span>报告</span>
+        </router-link>
+        <router-link :to="{ name: 'settings' }" class="nav-item" active-class="active">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3.2" />
+            <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" />
+          </svg>
+          <span>设置</span>
         </router-link>
       </nav>
 
@@ -155,8 +177,12 @@ watch(() => route.fullPath, loadMe)
 <style scoped>
 .shell {
   display: flex;
+  /* 整页只让 .main 滚：先把外壳钉成视口高并裁掉溢出，
+     否则窗口那一层还会多出一根几乎全是空白的滚动条 */
+  height: 100dvh;
   min-height: 100dvh;
-  background: #fdfbf8;
+  overflow: hidden;
+  background: var(--paper);
 }
 
 .sidebar {
@@ -169,8 +195,8 @@ watch(() => route.fullPath, loadMe)
   flex: 0 0 216px;
   height: 100dvh;
   padding: 22px 14px 16px;
-  background: #fffdfb;
-  border-right: 1px solid #f0e8de;
+  background: var(--surface);
+  border-right: 1px solid var(--soft);
 }
 
 .brand {
@@ -181,11 +207,11 @@ watch(() => route.fullPath, loadMe)
 .brand-name {
   font-size: 24px;
   letter-spacing: 6px;
-  color: #3d2c1e;
+  color: var(--ink);
 }
 .brand-slogan {
   font-size: 11px;
-  color: #b0a294;
+  color: var(--faint);
   letter-spacing: 1px;
 }
 
@@ -200,7 +226,7 @@ watch(() => route.fullPath, loadMe)
   padding: 10px 12px;
   border-radius: 12px;
   font-size: 15px;
-  color: #6f6053;
+  color: var(--muted);
   transition: background 0.15s, color 0.15s;
 }
 .nav-item svg {
@@ -214,11 +240,11 @@ watch(() => route.fullPath, loadMe)
 }
 .nav-item:hover {
   background: #f7f1e9;
-  color: #3d2c1e;
+  color: var(--ink);
 }
 .nav-item.active {
-  background: #3d2c1e;
-  color: #fff7ee;
+  background: var(--accent, var(--ink));
+  color: var(--on-accent);
 }
 
 .me {
@@ -227,7 +253,7 @@ watch(() => route.fullPath, loadMe)
   align-items: center;
   gap: 10px;
   padding: 10px 8px 0;
-  border-top: 1px solid #f3ece4;
+  border-top: 1px solid var(--soft);
 }
 .avatar {
   width: 34px;
@@ -278,12 +304,12 @@ watch(() => route.fullPath, loadMe)
 }
 .who span {
   font-size: 11px;
-  color: #b0a294;
+  color: var(--faint);
 }
 .exit {
   border: none;
   background: transparent;
-  color: #b0a294;
+  color: var(--faint);
   font-size: 12px;
   cursor: pointer;
   padding: 4px;
@@ -314,7 +340,7 @@ watch(() => route.fullPath, loadMe)
     gap: 12px;
     padding: 10px 12px;
     border-right: none;
-    border-bottom: 1px solid #f0e8de;
+    border-bottom: 1px solid var(--soft);
     overflow-x: auto;
   }
   .brand {

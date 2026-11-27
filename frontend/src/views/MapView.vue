@@ -6,6 +6,7 @@ import 'leaflet/dist/leaflet.css'
 import { api, type MapPin } from '../api'
 import { TILE_OPTIONS, TILE_URL, toDisplay } from '../mapTiles'
 import { readMapView, writeMapView } from '../mapState'
+import { loadPrefs } from '../settings'
 
 const router = useRouter()
 const container = ref<HTMLDivElement | null>(null)
@@ -168,8 +169,10 @@ async function load() {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   if (!container.value) return
+  // 先拿到偏好：地图视野记多久由设置项决定（永久 / 本次会话 / 不记）
+  await loadPrefs()
   const saved = readMapView()
   if (saved) {
     restoredView = true
@@ -271,7 +274,7 @@ onBeforeUnmount(() => {
 .page-head p {
   margin: 4px 0 0;
   font-size: 13px;
-  color: #a89a8c;
+  color: var(--faint);
 }
 .head-actions {
   display: flex;
@@ -280,14 +283,14 @@ onBeforeUnmount(() => {
 }
 .count {
   font-size: 13px;
-  color: #a89a8c;
+  color: var(--faint);
 }
 .ghost {
   padding: 7px 14px;
   border-radius: 999px;
-  border: 1px solid #e6ded4;
-  background: #fff;
-  color: #7a6a5c;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
   font-size: 13px;
   cursor: pointer;
 }
@@ -302,8 +305,8 @@ onBeforeUnmount(() => {
   margin: 0 24px 24px;
   border-radius: 18px;
   overflow: hidden;
-  border: 1px solid #efe6db;
-  background: #f6f1ea;
+  border: 1px solid var(--soft);
+  background: var(--soft);
 }
 .map {
   width: 100%;
@@ -330,7 +333,7 @@ onBeforeUnmount(() => {
   padding: 10px 18px;
   border-radius: 999px;
   background: rgba(61, 44, 30, 0.86);
-  color: #fff7ee;
+  color: var(--on-accent);
   font-size: 13px;
   white-space: nowrap;
 }
@@ -373,7 +376,7 @@ onBeforeUnmount(() => {
   height: 16px;
   margin: 2px;
   border-radius: 50%;
-  background: #3d2c1e;
+  background: var(--accent, var(--ink));
   border: 3px solid #fff;
   box-shadow: 0 2px 8px rgba(60, 40, 20, 0.4);
   cursor: pointer;
@@ -412,8 +415,8 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   border-radius: 999px;
-  background: #3d2c1e;
-  color: #fff7ee;
+  background: var(--accent, var(--ink));
+  color: var(--on-accent);
   font-size: 11px;
   font-style: normal;
   border: 2px solid #fff;
@@ -422,6 +425,6 @@ onBeforeUnmount(() => {
 }
 .leaflet-container {
   font-family: inherit;
-  background: #f6f1ea;
+  background: var(--soft);
 }
 </style>
