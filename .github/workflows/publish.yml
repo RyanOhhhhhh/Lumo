@@ -1,0 +1,117 @@
+name: publish
+
+# 打一个 v* 的 tag 就出镜像：
+#   git tag v0.12.0 && git push origin v0.12.0
+# 也可以手动触发（Actions → publish → Run workflow，填版本号），适合先验证流程。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '要发布的版本号（不带 v，例如 0.12.0）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # GHCR 的仓库名必须全小写，而 GitHub 的 owner 可能带大写字母
+  IMAGE_OWNER: ${{ github.repository_owner }}
+
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    outputs:
+      owner: ${{ steps.m.outputs.owner }}
+      version: ${{ steps.m.outputs.version }}
+    steps:
+      - name: 计算镜像前缀与版本号
+        id: m
+        run: |
+          OWNER="$(echo "${IMAGE_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          [ -n "$VERSION" ] || { echo "拿不到版本号"; exit 1; }
+          echo "owner=$OWNER"   >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "镜像前缀 ghcr.io/$OWNER，版本 $VERSION"
+
+  api:
+    needs: meta
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: 构建 api（后端）
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+          tags: |
+            ghcr.io/${{ needs.meta.outputs.owner }}/lumo-api:${{ needs.meta.outputs.version }}
+            ghcr.io/${{ needs.meta.outputs.owner }}/lumo-api:latest
+
+  web:
+    needs: meta
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: 构建 web（前端 + Caddy）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./deploy/web.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+          build-args: |
+            NPM_REGISTRY=https://registry.npmmirror.com
+          tags: |
+            ghcr.io/${{ needs.meta.outputs.owner }}/lumo-web:${{ needs.meta.outputs.version }}
+            ghcr.io/${{ needs.meta.outputs.owner }}/lumo-web:latest
+
+  summary:
+    needs: [meta, api, web]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 汇总
+        run: |
+          OWNER="${{ needs.meta.outputs.owner }}"
+          V="${{ needs.meta.outputs.version }}"
+          {
+            echo "### 已发布 $V"
+            echo
+            echo "- \`ghcr.io/$OWNER/lumo-api:$V\`"
+            echo "- \`ghcr.io/$OWNER/lumo-web:$V\`"
+            echo
+            echo "**首次发布后要去 Packages 页面把这两个包设为 Public**，否则新机器匿名拉不下来。"
+            echo "设置路径：仓库首页 → 右侧 Packages → 点 lumo-api → Package settings → Change visibility。"
+          } >> "$GITHUB_STEP_SUMMARY"

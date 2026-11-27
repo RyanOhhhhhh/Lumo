@@ -1,0 +1,683 @@
+#!/usr/bin/env bash
+# 留光 · 单文件部署脚本
+#
+# 一个文件干四件事：安装 / 升级 / 备份 / 恢复。
+# 不需要先把仓库 clone 到机器上——它自带 compose 与 Caddyfile，镜像从 GHCR 拉。
+#
+# 用法（下载后直接跑）：
+#   curl -fsSL https://raw.githubusercontent.com/RyanOhhhhhh/Lumo/main/deploy/lumo.sh -o lumo.sh
+#   sudo bash lumo.sh                 # 交互式，选 1/2/3/4
+#   sudo bash lumo.sh --mode install  # 直接装
+#   sudo bash lumo.sh --dry-run       # 只看它打算干什么
+#
+# 常用参数：
+#   --mode install|update|backup|restore   跳过菜单
+#   --version 0.12.0                       用哪个版本（默认 latest）
+#   --data-dir /home/lumo-data             数据与配置都放这里
+#   --port 80                              Caddy 对外端口
+#   --domain lumo.example.com              给了域名就开 HTTPS（需要 443 可用）
+#   --restore-file /path/backup.tar.gz     恢复用
+#   --with-secrets                         备份里包含 .env（默认不含）
+#   --build                                不拉镜像，在当前目录构建（需要源码）
+#   --yes                                  不问确认
+#   --dry-run                              只打印计划
+#
+# 设计取舍（写在前面，免得以后忘了为什么这样）：
+#   1. 数据与配置全部落在 --data-dir 一个目录里，换机器只搬它；
+#   2. 默认从 GHCR 拉镜像，目标机不构建——4 GB 内存的小盒子也能部署；
+#      --build 是应急出口，需要源码在当前目录或 --src-dir 指向的目录；
+#   3. 备份默认不含 .env（里面有 JWT_SECRET / AMAP_KEY / DEEPSEEK_API_KEY），
+#      要整机迁移时显式加 --with-secrets，并把那份备份当密码保管；
+#   4. 升级前先自动备份，升级后健康检查不过就自动回滚到上一个版本；
+#   5. 容器里后端跑在 uid 10001，state 目录必须归它，否则数据库建不出来。
+
+set -euo pipefail
+
+# ---------------------------------------------------------------- 默认值
+
+MODE=""
+DATA_DIR="/home/lumo-data"
+PORT="80"
+DOMAIN=""
+VERSION="latest"
+IMAGE_OWNER="ryanohhhhhh"
+PROJECT=""          # 空 = 按数据目录自动取名（见 resolve_project）
+RESTORE_FILE=""
+WITH_SECRETS=0
+BUILD_LOCAL=0
+NO_PULL=0
+SRC_DIR="$(pwd)"
+ASSUME_YES=0
+DRY_RUN=0
+KEEP_BACKUPS=14
+HEALTH_TIMEOUT=90
+
+APP_UID=10001          # backend/Dockerfile 里 useradd --uid 10001 app
+GITHUB_REPO="RyanOhhhhhh/Lumo"
+
+# ---------------------------------------------------------------- 输出
+
+if [ -t 1 ]; then
+  C_INFO=$'\033[1;36m'; C_WARN=$'\033[1;33m'; C_ERR=$'\033[1;31m'; C_OK=$'\033[1;32m'; C_OFF=$'\033[0m'
+else
+  C_INFO=""; C_WARN=""; C_ERR=""; C_OK=""; C_OFF=""
+fi
+
+say()  { printf '\n%s==> %s%s\n' "$C_INFO" "$*" "$C_OFF"; }
+ok()   { printf '%s  ok%s %s\n' "$C_OK" "$C_OFF" "$*"; }
+warn() { printf '%s  ! %s%s\n' "$C_WARN" "$*" "$C_OFF"; }
+die()  { printf '%s  x %s%s\n' "$C_ERR" "$*" "$C_OFF" >&2; exit 1; }
+run()  {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '  [dry-run] %s\n' "$*"
+  else
+    "$@"
+  fi
+}
+
+confirm() {
+  [ "$ASSUME_YES" -eq 1 ] && return 0
+  local ans
+  printf '  %s [y/N] ' "$1"
+  read -r ans </dev/tty || ans="n"
+  case "$ans" in y|Y|yes|YES) return 0;; *) return 1;; esac
+}
+
+# ---------------------------------------------------------------- 参数
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --mode)       MODE="${2:?}"; shift 2;;
+    --data-dir)   DATA_DIR="${2:?}"; shift 2;;
+    --port)       PORT="${2:?}"; shift 2;;
+    --domain)     DOMAIN="${2:?}"; shift 2;;
+    --version)    VERSION="${2:?}"; shift 2;;
+    --owner)      IMAGE_OWNER="${2:?}"; shift 2;;
+    --project)    PROJECT="${2:?}"; shift 2;;
+    --restore-file) RESTORE_FILE="${2:?}"; shift 2;;
+    --src-dir)    SRC_DIR="${2:?}"; shift 2;;
+    --with-secrets) WITH_SECRETS=1; shift;;
+    --build)      BUILD_LOCAL=1; shift;;
+    --no-pull)    NO_PULL=1; shift;;
+    --yes|-y)     ASSUME_YES=1; shift;;
+    --dry-run)    DRY_RUN=1; shift;;
+    -h|--help)    sed -n '2,40p' "$0"; exit 0;;
+    *)            die "不认识的参数：$1（--help 看用法）";;
+  esac
+done
+
+DATA_DIR="${DATA_DIR%/}"
+
+# compose 项目名决定容器名（lumo-api-1 ...）。默认按数据目录取名：
+# 默认目录用 lumo，其它目录用 lumo-<目录名>，这样在同一台机器上试装不会顶掉正式站。
+resolve_project() {
+  if [ -n "$PROJECT" ]; then return 0; fi
+  if [ "$DATA_DIR" = "/home/lumo-data" ]; then
+    PROJECT="lumo"
+  else
+    local base
+    base="$(printf '%s' "${DATA_DIR##*/}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-')"
+    PROJECT="lumo-${base:-custom}"
+  fi
+  PROJECT="$(printf '%s' "$PROJECT" | cut -c1-40)"
+}
+resolve_project
+STATE_DIR="$DATA_DIR/state"
+BACKUP_DIR="$DATA_DIR/backups"
+ENV_FILE="$DATA_DIR/.env"
+COMPOSE_FILE="$DATA_DIR/compose.yml"
+CADDY_FILE="$DATA_DIR/Caddyfile"
+VERSION_FILE="$DATA_DIR/.version"
+
+# ---------------------------------------------------------------- 提权
+
+if [ "$(id -u)" -ne 0 ]; then
+  if [ "${LUMO_NO_SUDO:-0}" = "1" ]; then
+    warn "不是 root，且设置了 LUMO_NO_SUDO=1，可能装不成功"
+  else
+    command -v sudo >/dev/null 2>&1 || die "需要 root：请用 sudo 运行"
+    say "需要 root，改用 sudo 重新执行（会再问一次密码）"
+    exec sudo -E bash "$0" "$@"
+  fi
+fi
+
+# ---------------------------------------------------------------- 交互菜单
+
+if [ -z "$MODE" ]; then
+  if [ -t 0 ] || [ -r /dev/tty ]; then
+    echo
+    echo "  留光 · 要做什么？"
+    echo "    1) 安装        （新机器，或者已装过就当作升级）"
+    echo "    2) 升级        （先备份，再换镜像，失败自动回滚）"
+    echo "    3) 备份        （数据库一致性快照 + 照片）"
+    echo "    4) 恢复        （从备份包还原到这台机器）"
+    printf '  选择 [1-4]：'
+    read -r choice </dev/tty || choice="1"
+    case "$choice" in
+      1) MODE="install";;
+      2) MODE="update";;
+      3) MODE="backup";;
+      4) MODE="restore";;
+      *) die "没有这个选项：$choice";;
+    esac
+  else
+    die "非交互环境下必须指定 --mode install|update|backup|restore"
+  fi
+fi
+
+case "$MODE" in install|update|backup|restore) ;; *) die "非法模式：$MODE";; esac
+
+# ---------------------------------------------------------------- 预检
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+port_busy() {
+  # 端口被占且不是我们自己的容器 → 真冲突
+  local p="$1"
+  if have ss; then
+    ss -lnt 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${p}$" && return 0
+  else
+    (echo >"/dev/tcp/127.0.0.1/${p}") >/dev/null 2>&1 && return 0
+  fi
+  return 1
+}
+
+preflight() {
+  say "预检"
+  local mem_mb disk_mb
+  mem_mb=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)
+  disk_mb=$(df -Pm "$(dirname "$DATA_DIR")" 2>/dev/null | awk 'NR==2{print $4}' || echo 0)
+  printf '  内存 %s MB，%s 可用 %s MB\n' "${mem_mb:-?}" "$(dirname "$DATA_DIR")" "${disk_mb:-?}"
+
+  [ "${disk_mb:-0}" -ge 2048 ] || die "磁盘不足 2 GB，先清点空间再来"
+  if [ "$BUILD_LOCAL" -eq 1 ] && [ "${mem_mb:-0}" -lt 2048 ]; then
+    warn "内存不到 2 GB，本地构建可能被 OOM 杀掉（建议去掉 --build 用 GHCR 镜像）"
+  fi
+
+  if ! have docker; then
+    warn "没装 Docker，准备安装（get.docker.com，约 1 分钟）"
+    if confirm "现在安装 Docker？"; then
+      if [ "$DRY_RUN" -eq 0 ]; then
+        curl -fsSL https://get.docker.com | sh
+      else
+        run echo "curl -fsSL https://get.docker.com | sh"
+      fi
+    else
+      die "没有 Docker 装不了，先手动装好再跑"
+    fi
+  fi
+
+  docker compose version >/dev/null 2>&1 || die "缺 docker compose 插件（apt install docker-compose-plugin）"
+
+  if [ "$MODE" = "install" ] || [ "$MODE" = "update" ]; then
+    if port_busy "$PORT"; then
+      # 已经是我们自己的容器占着就不算冲突
+      if docker ps --format '{{.Names}}' | grep -qx "${PROJECT}-web-1"; then
+        ok "端口 $PORT 已被留光占用（正常，升级会原地替换）"
+      else
+        die "端口 $PORT 被别的程序占着，换一个：--port 8080"
+      fi
+    else
+      ok "端口 $PORT 空闲"
+    fi
+  fi
+
+  if [ "$BUILD_LOCAL" -eq 0 ] && [ "$MODE" != "backup" ] && [ "$MODE" != "restore" ]; then
+    local code
+    code=$(curl -s -o /dev/null -m 8 -w '%{http_code}' "https://ghcr.io/v2/" || echo 000)
+    case "$code" in
+      200|401) ok "能连上 GHCR";;
+      000) die "连不上 ghcr.io（网络或代理问题）。要么修好网络，要么加 --build 在本地构建";;
+      *)   warn "GHCR 返回 $code，继续试";;
+    esac
+  fi
+}
+
+# ---------------------------------------------------------------- 配置文件
+
+write_compose() {
+  local api_img web_img ports_extra
+  api_img="ghcr.io/${IMAGE_OWNER}/lumo-api:${VERSION}"
+  web_img="ghcr.io/${IMAGE_OWNER}/lumo-web:${VERSION}"
+
+  if [ -n "$DOMAIN" ]; then
+    ports_extra=$'      - "443:443"\n      - "443:443/udp"'
+  else
+    ports_extra=""
+  fi
+
+  cat >"$COMPOSE_FILE" <<EOF
+# 由 lumo.sh 生成，改配置请改脚本或直接用 \`lumo.sh --mode ...\` 重跑。
+name: ${PROJECT}
+
+services:
+  api:
+    image: ${api_img}
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      DATABASE_URL: sqlite:////data/liuguang.db
+      MEDIA_ROOT: /data/media
+      TZ: Asia/Shanghai
+      CORS_ORIGINS: ""
+    volumes:
+      - ./state:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import sys, urllib.request
+          try:
+              ok = urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=4).status == 200
+          except Exception:
+              ok = False
+          sys.exit(0 if ok else 1)
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
+    expose:
+      - "8000"
+
+  web:
+    image: ${web_img}
+    restart: unless-stopped
+    ports:
+      - "${PORT}:80"
+${ports_extra}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:
+EOF
+  chmod 644 "$COMPOSE_FILE"
+}
+
+write_caddyfile() {
+  if [ -n "$DOMAIN" ]; then
+    cat >"$CADDY_FILE" <<EOF
+# 由 lumo.sh 生成：域名 + 自动 HTTPS（Caddy 自动申请证书）
+${DOMAIN} {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+}
+EOF
+  else
+    cat >"$CADDY_FILE" <<'EOF'
+# 由 lumo.sh 生成：只监听 80（局域网 / ZeroTier 直接访问）
+:80 {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+}
+EOF
+  fi
+  chmod 644 "$CADDY_FILE"
+}
+
+write_env() {
+  if [ -f "$ENV_FILE" ]; then
+    ok "已有 .env，保留不动（$ENV_FILE）"
+    return 0
+  fi
+  local secret admin_pw
+  secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  admin_pw=$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 12)
+  cat >"$ENV_FILE" <<EOF
+# 由 lumo.sh 首次安装生成；密钥只在这里出现，不要提交进仓库。
+# 换了这台机器要接着用老数据的话，把这一份拷过去即可。
+
+JWT_SECRET=${secret}
+JWT_EXPIRE_MINUTES=10080
+MEDIA_URL_TTL_SECONDS=3600
+
+ADMIN_USERNAME=ryan
+ADMIN_EMAIL=ryan@liuguang.local
+ADMIN_PASSWORD=${admin_pw}
+ADMIN_NICKNAME=Ryan
+
+# 地点解析（高德 Web 服务 Key）：不填只是地点显示不出来
+AMAP_KEY=
+# AI 回顾：不填只是报告页报「没配 Key」
+DEEPSEEK_API_KEY=
+DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
+DEEPSEEK_MODEL=deepseek-flash
+
+DAILY_REPORT_ENABLED=true
+DAILY_REPORT_HOUR=0
+DAILY_REPORT_MINUTE=1
+
+MAX_UPLOAD_MB=30
+THUMB_SIZE=480
+DISPLAY_MAX_SIZE=2560
+CORS_ORIGINS=
+EOF
+  chmod 600 "$ENV_FILE"
+  printf '\n  管理员账号：ryan / %s\n  已写入 %s（权限 600）\n' "$admin_pw" "$ENV_FILE"
+  printf '  高德与 DeepSeek 的 Key 请编辑这个文件补上，然后 --mode update 生效\n'
+}
+
+prepare_dirs() {
+  mkdir -p "$DATA_DIR" "$STATE_DIR" "$STATE_DIR/media" "$BACKUP_DIR"
+  chmod 755 "$DATA_DIR"
+  # 后端容器里是 uid 10001，绑定挂载的目录必须归它，否则数据库建不出来
+  maybe_chown_state
+  if [ "$(id -u)" -eq 0 ]; then
+    chmod 750 "$STATE_DIR"
+  fi
+}
+
+# 容器里是 uid 10001，state 目录必须归它。
+# root 就直接 chown；非 root（但在 docker 组）借一个一次性容器来改，免得非得 sudo。
+maybe_chown_state() {
+  if [ "$(id -u)" -eq 0 ]; then
+    chown -R "${APP_UID}:${APP_UID}" "$STATE_DIR"
+    return 0
+  fi
+  if docker image inspect python:3.12-slim >/dev/null 2>&1 || docker pull python:3.12-slim >/dev/null 2>&1; then
+    docker run --rm -v "$STATE_DIR:/s" python:3.12-slim \
+      chown -R "${APP_UID}:${APP_UID}" /s >/dev/null 2>&1 \
+      && { ok "已用容器把 $STATE_DIR 归到 uid ${APP_UID}"; return 0; }
+  fi
+  warn "改不了属主：请手动 chown -R ${APP_UID}:${APP_UID} $STATE_DIR（容器要写这个目录）"
+}
+
+# ---------------------------------------------------------------- 构建（--build 模式）
+
+build_local() {
+  say "在本地构建镜像（--build）"
+  [ -f "$SRC_DIR/backend/Dockerfile" ] || die "$SRC_DIR 下找不到 backend/Dockerfile，--src-dir 指向仓库根目录"
+  run docker build -t "ghcr.io/${IMAGE_OWNER}/lumo-api:${VERSION}" "$SRC_DIR/backend"
+  run docker build -t "ghcr.io/${IMAGE_OWNER}/lumo-web:${VERSION}" -f "$SRC_DIR/deploy/web.Dockerfile" "$SRC_DIR"
+}
+
+# ---------------------------------------------------------------- 健康检查
+
+health_version() {
+  curl -fsS -m 5 "http://127.0.0.1:${PORT}/api/health" 2>/dev/null \
+    | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'
+}
+
+wait_healthy() {
+  say "等待服务就绪（最多 ${HEALTH_TIMEOUT} 秒）"
+  local i v
+  for i in $(seq 1 $((HEALTH_TIMEOUT / 2))); do
+    v=$(health_version || true)
+    if [ -n "$v" ]; then
+      ok "健康检查通过，后端版本 $v"
+      echo "$v" >"$VERSION_FILE"
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+compose() { ( cd "$DATA_DIR" && docker compose -f "$COMPOSE_FILE" "$@" ); }
+
+pull_images() {
+  [ "$BUILD_LOCAL" -eq 1 ] && return 0
+  if [ "$NO_PULL" -eq 1 ]; then
+    warn "跳过拉取镜像（--no-pull），使用本机已有镜像"
+  else
+    say "拉取镜像"
+    compose pull api web
+  fi
+  local img
+  for img in "ghcr.io/${IMAGE_OWNER}/lumo-api:${VERSION}" "ghcr.io/${IMAGE_OWNER}/lumo-web:${VERSION}"; do
+    docker image inspect "$img" >/dev/null 2>&1 \
+      || die "本机没有镜像 $img。要么去掉 --no-pull 让它拉，要么先 docker tag 一个本地构建的镜像成这个名字"
+  done
+}
+
+# ---------------------------------------------------------------- 四种模式
+
+do_install() {
+  say "安装留光 → $DATA_DIR（版本 ${VERSION}，端口 ${PORT}${DOMAIN:+，域名 $DOMAIN}）"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '  [dry-run] 会创建：%s\n' "$DATA_DIR"
+    printf '  [dry-run] 会写：.env / compose.yml / Caddyfile\n'
+    printf '  [dry-run] 会拉镜像并启动：ghcr.io/%s/lumo-{api,web}:%s\n' "$IMAGE_OWNER" "$VERSION"
+    return 0
+  fi
+
+  prepare_dirs
+  write_env
+  write_compose
+  write_caddyfile
+
+  if [ "$BUILD_LOCAL" -eq 1 ]; then
+    build_local
+  else
+    pull_images
+  fi
+
+  say "启动"
+  compose up -d
+
+  if wait_healthy; then
+    ok "装好了"
+  else
+    warn "没起来，下面是最后 40 行日志："
+    compose logs --tail=40 api || true
+    die "启动失败：先看日志，常见原因是 .env 里填了错的 Key、或 state 目录权限不对"
+  fi
+}
+
+do_update() {
+  local prev
+  prev="$(cat "$VERSION_FILE" 2>/dev/null || echo "")"
+  say "升级留光（当前 ${prev:-未知} → 目标 ${VERSION}）"
+
+  [ -f "$COMPOSE_FILE" ] || die "这台机器还没装过（找不到 $COMPOSE_FILE），先 --mode install"
+  if [ "$DRY_RUN" -eq 0 ]; then
+    do_backup
+  fi
+
+  write_compose
+  write_caddyfile
+
+  if [ "$BUILD_LOCAL" -eq 1 ]; then
+    build_local
+  else
+    pull_images
+  fi
+
+  say "切换版本"
+  compose up -d
+
+  if wait_healthy; then
+    ok "升级完成，后端版本 $(cat "$VERSION_FILE")"
+    return 0
+  fi
+
+  warn "新版本没起来，准备回滚"
+  compose logs --tail=40 api || true
+  if [ -n "$prev" ]; then
+    VERSION="$prev"
+    write_compose
+    compose pull api web || true
+    compose up -d || true
+    if wait_healthy; then
+      warn "已回滚到 $prev"
+    else
+      die "回滚也没起来，需要人工介入（docker logs lumo-api-1）"
+    fi
+  else
+    die "没有记录上一个版本，无法自动回滚"
+  fi
+}
+
+do_backup() {
+  say "备份 → $BACKUP_DIR"
+  [ -d "$STATE_DIR" ] || die "没有数据目录：$STATE_DIR"
+  local stamp archive snap_dir
+  stamp="$(date '+%Y%m%d-%H%M%S')"
+  archive="$BACKUP_DIR/lumo-backup-$stamp.tar.gz"
+  snap_dir="$BACKUP_DIR/.snap-$stamp"
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '  [dry-run] 会生成：%s（数据库快照 + 照片%s）\n' \
+      "$archive" "$([ "$WITH_SECRETS" -eq 1 ] && echo " + .env")"
+    return 0
+  fi
+
+  mkdir -p "$snap_dir/db"
+
+  # 数据库用 python 的 sqlite3 做一致性快照：直接拷 .db 会拿到写了一半的库，
+  # 而且 WAL 里未 checkpoint 的数据会丢。
+  if docker run --rm -i -v "$STATE_DIR:/data:ro" -v "$snap_dir/db:/out" python:3.12-slim \
+    python - <<'PY'
+import os, sqlite3
+src_path = "/data/liuguang.db"
+if not os.path.exists(src_path):
+    raise SystemExit("找不到 /data/liuguang.db")
+src = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True)
+dst = sqlite3.connect("/out/liuguang.db")
+src.backup(dst)
+dst.close(); src.close()
+print("  数据库快照完成")
+PY
+  then
+    [ -s "$snap_dir/db/liuguang.db" ] || die "快照文件是空的：$snap_dir/db/liuguang.db"
+    ok "数据库快照完成（$(du -h "$snap_dir/db/liuguang.db" | cut -f1)）"
+  else
+    rm -rf "$snap_dir"
+    die "数据库快照失败（服务没起过？先确认 $STATE_DIR/liuguang.db 存在）"
+  fi
+
+  # 照片等文件照搬，但排除数据库本体（用上面的快照代替，避免不一致）
+  (
+    cd "$STATE_DIR"
+    tar -czf "$archive" \
+      --exclude='./liuguang.db' \
+      --exclude='./liuguang.db-wal' \
+      --exclude='./liuguang.db-shm' \
+      -C "$STATE_DIR" . \
+      -C "$snap_dir" db
+  )
+  if [ "$WITH_SECRETS" -eq 1 ]; then
+    tar -rf "$archive" -C "$DATA_DIR" ".env" 2>/dev/null || warn "加 .env 失败，这份备份里没有密钥"
+  fi
+  rm -rf "$snap_dir"
+
+  ok "备份完成：$archive（$(du -h "$archive" | cut -f1)）"
+  [ "$WITH_SECRETS" -eq 1 ] && warn "这份备份包含 .env（密钥），请当密码一样保管"
+
+  # 只留最近 N 份
+  ls -1t "$BACKUP_DIR"/lumo-backup-*.tar.gz 2>/dev/null | tail -n "+$((KEEP_BACKUPS + 1))" | xargs -r rm -f
+  echo "  当前备份：$(ls -1 "$BACKUP_DIR"/lumo-backup-*.tar.gz 2>/dev/null | wc -l) 份"
+}
+
+do_restore() {
+  say "恢复"
+  [ -n "$RESTORE_FILE" ] || die "要指定 --restore-file /path/to/lumo-backup-xxx.tar.gz"
+  [ -f "$RESTORE_FILE" ] || die "找不到备份文件：$RESTORE_FILE"
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '  [dry-run] 会把 %s 解包到 %s\n' "$RESTORE_FILE" "$STATE_DIR"
+    return 0
+  fi
+
+  if [ -d "$STATE_DIR" ] && [ -n "$(ls -A "$STATE_DIR" 2>/dev/null)" ]; then
+    warn "目标目录已有数据：$STATE_DIR"
+    confirm "会覆盖现有数据，继续？" || die "已取消"
+    do_backup
+  fi
+
+  # 这里不能调 prepare_dirs：它会先把 state 归给 10001，随后以非 root 身份解包会写不进去
+  mkdir -p "$DATA_DIR" "$STATE_DIR" "$STATE_DIR/media" "$BACKUP_DIR"
+  chmod 755 "$DATA_DIR"
+  compose down 2>/dev/null || true
+
+  # 解到临时目录再拼装：备份里 db/liuguang.db 是快照，其余是 state 里的文件
+  local tmp
+  tmp="$(mktemp -d)"
+  tar --no-same-owner -xzf "$RESTORE_FILE" -C "$tmp"
+  if [ -f "$tmp/db/liuguang.db" ]; then
+    rm -f "$STATE_DIR"/liuguang.db "$STATE_DIR"/liuguang.db-wal "$STATE_DIR"/liuguang.db-shm
+    mv -f "$tmp/db/liuguang.db" "$STATE_DIR/liuguang.db"
+    ok "数据库已还原"
+  else
+    warn "备份里没有 db/liuguang.db，只还原文件"
+  fi
+  # state 里的照片与目录（含 ./ 前缀）
+  ( cd "$tmp" && tar -cf - --exclude='./db' . ) | ( cd "$STATE_DIR" && tar --no-same-owner -xf - )
+  if [ -f "$tmp/.env" ]; then
+    if [ -f "$ENV_FILE" ]; then
+      warn "备份里带 .env，但本机已有配置，保留本机的（要覆盖就手动比对：$ENV_FILE）"
+    else
+      cp -f "$tmp/.env" "$ENV_FILE"
+      chmod 600 "$ENV_FILE"
+      ok "已恢复 .env"
+    fi
+  elif [ ! -f "$ENV_FILE" ]; then
+    warn "备份里没有 .env，会新生成一份：JWT_SECRET 变了（所有人要重新登录），"
+    warn "ADMIN_PASSWORD 只在「库里还没有这个账号」时生效——已有账号的密码以数据库为准"
+  fi
+  rm -rf "$tmp"
+  maybe_chown_state
+
+  do_install
+}
+
+# ---------------------------------------------------------------- 主流程
+
+preflight
+
+case "$MODE" in
+  install) do_install;;
+  update)  do_update;;
+  backup)  do_backup;;
+  restore) do_restore;;
+esac
+
+if [ "$MODE" != "backup" ] && [ "$DRY_RUN" -eq 0 ]; then
+  IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  say "完成"
+  compose ps || true
+  cat <<EOF
+
+  访问：http://${IP:-<本机 IP>}${PORT:+:${PORT}}/
+  配置：$ENV_FILE（权限 600，里面是 JWT 与各服务 Key）
+  数据：$STATE_DIR
+  备份：$BACKUP_DIR（也可以 lumo.sh --mode backup 随时再做一份）
+  日志：cd $DATA_DIR && docker compose -f compose.yml logs -f api
+
+  升级：sudo bash lumo.sh --mode update --version <新版本>
+  回滚：sudo bash lumo.sh --mode update --version <旧版本>
+EOF
+fi

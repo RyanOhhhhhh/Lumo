@@ -125,26 +125,46 @@ cd backend
 .venv\Scripts\python.exe scripts\smoke_api.py   # 端到端冒烟（会真的写一条记录）
 ```
 
-## 部署（N100 / Docker）
+## 部署（一台新机器，一条命令）
 
-服务和数据都装在 N100 上，两个容器：`api`（FastAPI + SQLite + 照片）和 `web`（Caddy 托管前端并反代 `/api`）。
-数据库和照片落在仓库根目录的 `data/`（宿主机真实目录，容器删了也不丢）。
-
-```bash
-# 一键（装 Docker、拉代码、生成 .env、建目录、起服务）
-curl -fsSL https://raw.githubusercontent.com/RyanOhhhhhh/Lumo/main/deploy/install.sh | bash
-```
-
-手动三步（macOS / Windows / 其他系统也适用，只是 `chown` 那步不同）：
+只需要一个文件：`deploy/lumo.sh`。它自己带 compose 与 Caddyfile，镜像从 GHCR 拉，**目标机不用 git clone、不用构建**。
 
 ```bash
-git clone git@github.com:RyanOhhhhhh/Lumo.git /srv/lumo && cd /srv/lumo
-cp deploy/.env.example .env && nano .env       # JWT_SECRET / ADMIN_PASSWORD / AMAP_KEY / DEEPSEEK_API_KEY
-mkdir -p data && sudo chown -R 10001:10001 data
-docker compose -f deploy/compose.yml up -d --build
+# 下载
+curl -fsSL https://raw.githubusercontent.com/RyanOhhhhhh/Lumo/main/deploy/lumo.sh -o lumo.sh
+
+# 跑（会问你要装/升级/备份/恢复哪一个）
+sudo bash lumo.sh
+
+# 或者直接指定
+sudo bash lumo.sh --mode install                 # 装到 /home/lumo-data，80 端口
+sudo bash lumo.sh --mode install --port 8080     # 换个端口
+sudo bash lumo.sh --mode install --domain lumo.example.com   # 开 HTTPS（需要 443 可用）
+sudo bash lumo.sh --mode update --version 0.12.0 # 升级（先自动备份，失败自动回滚）
+sudo bash lumo.sh --mode backup                  # 备份（默认不含 .env）
+sudo bash lumo.sh --mode restore --restore-file /path/backup.tar.gz
+sudo bash lumo.sh --dry-run                      # 只看它打算干什么
 ```
 
-各系统的差异、数据迁移、每日备份、域名 + HTTPS、升级回滚、排错表都在 **`deploy/README.md`**。
+装到哪里、放什么：
+
+| 路径 | 内容 |
+|---|---|
+| `/home/lumo-data/.env` | 密钥与账号（600，首次安装自动生成随机 `JWT_SECRET` 与管理员密码） |
+| `/home/lumo-data/state/` | `liuguang.db` + `media/`（照片），容器挂到 `/data` |
+| `/home/lumo-data/backups/` | 备份包，默认保留最近 14 份 |
+| `/home/lumo-data/compose.yml`、`Caddyfile` | 脚本生成，改配置就重跑脚本 |
+
+`--data-dir` 换到别的目录也行（compose 项目名会自动带目录名，同一台机器上试装不会顶掉正式站）。
+
+**用 GHCR 镜像前要先做两件事**（只需一次）：
+
+1. 打一个 tag 触发 CI：`git tag v0.12.0 && git push origin v0.12.0`（或 GitHub 页面上手动跑 workflow）；
+2. 发布完成后去 GitHub → Packages，把 `lumo-api` 与 `lumo-web` 两个包设为 **Public**（否则目标机拉不动）。
+
+还想从源码构建（改了自己的代码、或离线环境）：`sudo bash lumo.sh --mode install --build --src-dir /path/to/Lumo`。
+
+旧的手动部署方式（`deploy/install.sh` + 仓库内 compose，数据放在仓库的 `data/`）仍然可用，差异、数据迁移、排错表在 **`deploy/README.md`**。
 
 ## 注意
 

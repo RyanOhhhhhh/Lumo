@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.11.2'
+export const APP_VERSION = '0.12.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.12.0',
+    date: '2026-11-28',
+    items: [
+      '一条命令把留光装到新机器：部署脚本自己带 compose 与 Caddyfile，镜像从 GHCR 拉，目标机不用 clone、不用构建',
+      '脚本四种模式（安装 / 升级 / 备份 / 恢复），升级前自动备份、起不来自动回滚',
+      '备份用 SQLite 在线快照（WAL 也能兜住），默认不含 .env，密钥要自己保管'
+    ]
+  },
   {
     version: '0.11.2',
     date: '2026-11-28',

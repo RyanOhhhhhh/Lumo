@@ -15,6 +15,19 @@
 
 ---
 
+## 0.12.0 — 2026-11-28
+
+一条命令把留光装到任何一台新机器上（`deploy/lumo.sh`，单文件四模式）：
+
+- `--mode install`：装 Docker（缺则装）→ 生成 `.env`（随机 `JWT_SECRET` + 管理员密码）→ 写 compose 与 Caddyfile → 拉 GHCR 镜像 → 起服务 → 健康检查；数据集中在 `/home/lumo-data`（`state/` 挂给容器，`backups/` 存备份）
+- `--mode update`：先自动备份 → 换镜像 → 健康检查不过就用旧版本回滚
+- `--mode backup`：用容器里的 `sqlite3.Connection.backup()` 做一致性快照（不是直接拷 `.db`，WAL 也能兜住）+ 打照片，默认**不含 `.env`**，`--with-secrets` 才带
+- `--mode restore`：解包到临时目录再拼装，数据库放回 `state/liuguang.db`，文件放回 `state/`，然后重新起服务
+- 其它：`--port`、`--domain`（自动 HTTPS）、`--data-dir`、`--version`、`--no-pull`、`--build`、`--dry-run`、`--yes`；非 root 会自己 `sudo`；`curl|bash` 下交互走 `/dev/tty`；compose 项目名按数据目录取名，同机试装不会顶掉正式站
+- 新增 `.github/workflows/publish.yml`：打 `v*` tag（或手动触发）→ 构建 `ghcr.io/<owner>/lumo-api` 与 `lumo-web`（amd64 + arm64，带 gha 缓存）
+- 顺手修掉两处会让生产镜像起不来的问题：`httpx` 从 dev 依赖挪进正式依赖（`services/reporting.py` 顶层 import 它）、`backend/Dockerfile` 删掉 `# syntax=docker/dockerfile:1`（BuildKit 会因此去 Docker Hub 拉 frontend 镜像而超时）
+- 实测（N100，隔离目录 + 8080/8081 端口）：安装 → 造记录 → 备份 → 恢复到另一个目录 → 健康检查通过且记录还在
+
 ## 0.11.2 — 2026-11-28
 
 首次真实部署（N100 + Docker）暴露并修掉的两个问题：
