@@ -15,6 +15,13 @@
 
 ---
 
+## 0.11.2 — 2026-11-28
+
+首次真实部署（N100 + Docker）暴露并修掉的两个问题：
+
+- **`httpx` 只写在开发依赖里**，生产镜像装不到，后端容器一启动就 `ModuleNotFoundError: No module named 'httpx'`（`services/reporting.py` 顶层 import 它）。已挪进 `[project.dependencies]`——AI 报告调 DeepSeek、地名反解调高德都靠它，本来就是运行期依赖
+- **`backend/Dockerfile` 首行的 `# syntax=docker/dockerfile:1`** 会让构建先去 Docker Hub 拉 `docker/dockerfile` 前端镜像，在受限网络下 `dial tcp ... i/o timeout` 直接失败。本项目没用到它提供的新特性，去掉即可（BuildKit 默认前端够用）
+
 ## 0.11.1 — 2026-11-27
 
 - 心情补上「生气 😠」「无语 😑」，一共 14 个（`angry` / `speechless`；只改前端 `src/mood.ts`，库里旧数据不受影响）

@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.11.1'
+export const APP_VERSION = '0.11.2'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.11.2',
+    date: '2026-11-28',
+    items: [
+      '修：后端镜像启动时报 ModuleNotFoundError: httpx —— httpx 之前只在开发依赖里，生产镜像装不到，现已挪进运行依赖',
+      '修：Dockerfile 首行的 # syntax=docker/dockerfile:1 会让构建去 Docker Hub 拉 frontend 镜像，在受限网络下超时失败，已去掉（本项目没用到它提供的特性）'
+    ]
+  },
   {
     version: '0.11.1',
     date: '2026-11-27',

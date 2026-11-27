@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # 留光后端镜像
 #
 # 两阶段：builder 里只装依赖（需要编译工具链时也只脏在这一层），
