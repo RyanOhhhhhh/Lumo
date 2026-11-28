@@ -149,6 +149,17 @@ sudo bash lumo.sh --mode uninstall --purge       # 连数据与备份一起删
 sudo bash lumo.sh --dry-run                      # 只看它打算干什么
 ```
 
+**如果 `raw.githubusercontent.com` 连不上**（国内常见：`Connection reset` / `000`），用仓库里的下载小工具，它会按 GitHub API → raw → gh-proxy → jsDelivr 依次试：
+
+```bash
+curl -fsSL https://api.github.com/repos/RyanOhhhhhh/Lumo/contents/deploy/download.sh?ref=main \
+  -H 'Accept: application/vnd.github.raw' -o 下载lumo安装脚本 && chmod 755 下载lumo安装脚本
+./下载lumo安装脚本            # 把最新的 lumo.sh 下到 ~/lumo.sh
+./下载lumo安装脚本 --check     # 只比较本地与远端是否一致
+```
+
+
+
 安装时会问你两个 Key（都可以直接回车留空，之后改 `.env` 再 `--mode update` 补上）：
 
 | 变量 | 干什么用 | 不填的后果 |
