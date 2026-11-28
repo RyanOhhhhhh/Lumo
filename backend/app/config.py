@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     app_name: str = "留光"
     # 与 frontend/package.json、backend/pyproject.toml、CHANGELOG.md 同步：
     # 功能里程碑进次位（0.4 → 0.5），小改动/修 bug 进第三位（0.4.1）
-    app_version: str = "0.13.9"
+    app_version: str = "0.13.10"
     database_url: str = f"sqlite:///{(DATA_DIR / 'liuguang.db').as_posix()}"
     media_root: Path = DATA_DIR / "media"
 

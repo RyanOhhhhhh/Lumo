@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.9'
+export const APP_VERSION = '0.13.10'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.10',
+    date: '2026-11-28',
+    items: [
+      '部署脚本：开了域名又用 IP 打开时不再被 308 跳 https（Caddyfile 改成「域名 443 + 80 明文」并存），证书没签下来也能照常用局域网',
+      '修备份因 state 里那个过期 .env（属主 10001、600）而中途失败的问题：备份时排除它',
+      '修「升级明明成功却判失败并回滚」：健康检查在域名模式下改走 https（--resolve 到本机），不再被 308 误导'
+    ]
+  },
   {
     version: '0.13.9',
     date: '2026-11-28',

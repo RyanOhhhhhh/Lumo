@@ -343,8 +343,14 @@ EOF
 write_caddyfile() {
   if [ -n "$DOMAIN" ]; then
     cat >"$CADDY_FILE" <<EOF
-# 由 lumo.sh 生成：域名 + 自动 HTTPS（Caddy 自动申请证书）
-${DOMAIN} {
+# 由 lumo.sh 生成：域名 + 自动 HTTPS，同时保留 80 明文的局域网访问
+# （不对 80 做 https 跳转：家里用 http://192.168.x.x 打开时不该被证书警告挡住，
+#   外网访问域名走 443 的证书；auto_https 仍会自动申请证书）
+{
+	auto_https disable_redirects
+}
+
+(liuguang) {
 	encode zstd gzip
 
 	handle /api/* {
@@ -359,6 +365,14 @@ ${DOMAIN} {
 
 	@assets path /assets/*
 	header @assets Cache-Control "public, max-age=31536000, immutable"
+}
+
+http://:80 {
+	import liuguang
+}
+
+${DOMAIN} {
+	import liuguang
 }
 EOF
   else
@@ -484,8 +498,17 @@ build_local() {
 # ---------------------------------------------------------------- 健康检查
 
 health_version() {
-  curl -fsS -m 5 "http://127.0.0.1:${PORT}/api/health" 2>/dev/null \
-    | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'
+  # 开了域名时 80 会 308 跳 https，直接打 http 探不到 200；
+  # 用 --resolve 把域名钉到本机 443，证书是自签也照样 -k 通过。
+  local body=""
+  if [ -n "$DOMAIN" ]; then
+    body=$(curl -fsS -k -m 5 --resolve "${DOMAIN}:443:127.0.0.1" \
+      "https://${DOMAIN}/api/health" 2>/dev/null || true)
+  fi
+  if [ -z "$body" ]; then
+    body=$(curl -fsS -m 5 "http://127.0.0.1:${PORT}/api/health" 2>/dev/null || true)
+  fi
+  printf '%s' "$body" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'
 }
 
 wait_healthy() {
@@ -662,10 +685,14 @@ PY
   if [ "$WITH_SECRETS" -eq 1 ] && [ -f "$ENV_FILE" ]; then
     extra=(-C "$DATA_DIR" ".env")
   fi
+  # state 里可能躺着早期搬库时带进来的 .env（属主是容器用户 10001、600，当前账号读不了），
+  # 那是过期的秘密副本，不是要备份的东西——排除掉，否则整次备份会因它失败。
   tar -czf "$archive" \
     --exclude='./liuguang.db' \
     --exclude='./liuguang.db-wal' \
     --exclude='./liuguang.db-shm' \
+    --exclude='./.env' \
+    --exclude='./.env.bak-*' \
     -C "$STATE_DIR" . \
     -C "$snap_dir" db \
     ${extra[@]+"${extra[@]}"}
