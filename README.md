@@ -133,20 +133,22 @@ cd backend
 # 下载
 curl -fsSL https://raw.githubusercontent.com/RyanOhhhhhh/Lumo/main/deploy/lumo.sh -o lumo.sh
 
-# 跑（会问你要装/升级/备份/恢复哪一个）
+# 跑（会问你要装/升级/备份/恢复/卸载哪一个）
 sudo bash lumo.sh
 
 # 或者直接指定
 sudo bash lumo.sh --mode install                 # 装到 /home/lumo/lumo-data，80 端口
 sudo bash lumo.sh --mode install --port 8080     # 换个端口
 sudo bash lumo.sh --mode install --domain lumo.example.com   # 开 HTTPS（需要 443 可用）
-sudo bash lumo.sh --mode update --version 0.12.0 # 升级（先自动备份，失败自动回滚）
+sudo bash lumo.sh --mode update --version 0.13.0 # 升级（先自动备份，失败自动回滚）
 sudo bash lumo.sh --mode backup                  # 备份（默认不含 .env）
 sudo bash lumo.sh --mode restore --restore-file /path/backup.tar.gz
+sudo bash lumo.sh --mode uninstall               # 停服务、删容器与镜像，数据保留
+sudo bash lumo.sh --mode uninstall --purge       # 连数据与备份一起删
 sudo bash lumo.sh --dry-run                      # 只看它打算干什么
 ```
 
-**用项目账号跑（不需要 sudo）**：只要这个账号在 `docker` 组里，装服务本身不需要 root（建容器、绑 80 端口都是 docker 干的）。数据目录放在自己的家目录下就能全程零 sudo：
+**用项目账号跑（不需要 sudo）**：只要这个账号在 `docker` 组里、数据目录归它，脚本会自动不提权（建容器、绑 80 端口都是 docker 干的）。也可以显式关掉提权：
 
 ```bash
 LUMO_NO_SUDO=1 bash lumo.sh --mode install --data-dir "$HOME/lumo-data"

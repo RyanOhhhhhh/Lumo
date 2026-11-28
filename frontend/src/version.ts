@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.12.0'
+export const APP_VERSION = '0.13.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.0',
+    date: '2026-11-28',
+    items: [
+      '部署脚本多了第 5 个动作「卸载」：停服务、删容器与镜像，数据默认保留；加 --purge 才连数据库与照片一起删',
+      '用项目账号（docker 组）安装时脚本自动不提权，不用再记 LUMO_NO_SUDO=1',
+      '部署脚本的小修：访问地址不再显示 :80，升级命令按实际身份给出 sudo 或 LUMO_NO_SUDO=1'
+    ]
+  },
   {
     version: '0.12.0',
     date: '2026-11-28',

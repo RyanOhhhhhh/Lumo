@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
 # 留光 · 单文件部署脚本
 #
-# 一个文件干四件事：安装 / 升级 / 备份 / 恢复。
+# 一个文件干五件事：安装 / 升级 / 备份 / 恢复 / 卸载。
 # 不需要先把仓库 clone 到机器上——它自带 compose 与 Caddyfile，镜像从 GHCR 拉。
 #
 # 用法（下载后直接跑）：
 #   curl -fsSL https://raw.githubusercontent.com/RyanOhhhhhh/Lumo/main/deploy/lumo.sh -o lumo.sh
-#   sudo bash lumo.sh                 # 交互式，选 1/2/3/4
+#   sudo bash lumo.sh                 # 交互式，选 1/2/3/4/5
 #   sudo bash lumo.sh --mode install  # 直接装
 #   sudo bash lumo.sh --dry-run       # 只看它打算干什么
 #
 # 常用参数：
-#   --mode install|update|backup|restore   跳过菜单
+#   --mode install|update|backup|restore|uninstall   跳过菜单
 #   --version 0.12.0                       用哪个版本（默认 latest）
 #   --data-dir /home/lumo/lumo-data         数据与配置都放这里（默认，也是容器外唯一要备份的目录）
 #   --port 80                              Caddy 对外端口
 #   --domain lumo.example.com              给了域名就开 HTTPS（需要 443 可用）
 #   --restore-file /path/backup.tar.gz     恢复用
 #   --with-secrets                         备份里包含 .env（默认不含）
+#   --purge                                 卸载时连数据与备份一起删（默认只删服务，留数据）
 #   --build                                不拉镜像，在当前目录构建（需要源码）
 #   --yes                                  不问确认
 #   --dry-run                              只打印计划
@@ -48,6 +49,7 @@ BUILD_LOCAL=0
 NO_PULL=0
 SRC_DIR="$(pwd)"
 ASSUME_YES=0
+PURGE=0
 DRY_RUN=0
 KEEP_BACKUPS=14
 HEALTH_TIMEOUT=90
@@ -97,6 +99,7 @@ while [ $# -gt 0 ]; do
     --restore-file) RESTORE_FILE="${2:?}"; shift 2;;
     --src-dir)    SRC_DIR="${2:?}"; shift 2;;
     --with-secrets) WITH_SECRETS=1; shift;;
+    --purge)      PURGE=1; shift;;
     --build)      BUILD_LOCAL=1; shift;;
     --no-pull)    NO_PULL=1; shift;;
     --yes|-y)     ASSUME_YES=1; shift;;
@@ -135,17 +138,26 @@ in_docker_group() {
   id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker
 }
 
+# 不用 sudo 的前提：数据目录已经存在且归我们，或它的上级允许我们创建
+can_own_datadir() {
+  if [ -d "$DATA_DIR" ]; then
+    [ -w "$DATA_DIR" ]
+    return
+  fi
+  local p="$DATA_DIR"
+  while [ ! -d "$p" ] && [ "$p" != "/" ] && [ "$p" != "." ]; do
+    p="$(dirname "$p")"
+  done
+  [ -w "$p" ]
+}
+
 if [ "$(id -u)" -ne 0 ]; then
   if [ "${LUMO_NO_SUDO:-0}" = "1" ]; then
-    if ! in_docker_group; then
-      die "不是 root，也不在 docker 组：请用 sudo 运行，或把当前账号加进 docker 组"
-    fi
-    ok "不是 root，但在 docker 组——直接用 docker 装，不需要 sudo"
-  elif in_docker_group; then
-    # 在 docker 组就等于能起容器，装服务本身不需要 root；
-    # 只有「建数据目录」这一步可能要有权限，所以默认还是自动提权，除非显式 LUMO_NO_SUDO=1
-    say "你在 docker 组，可以不提权安装。现在仍按默认用 sudo（要全程不提权：LUMO_NO_SUDO=1 再跑一次）"
-    command -v sudo >/dev/null 2>&1 && exec sudo -E bash "$0" "$@"
+    in_docker_group || die "不是 root，也不在 docker 组：请用 sudo 运行，或把当前账号加进 docker 组"
+    ok "不提权模式：docker 组 + 数据目录 $DATA_DIR"
+  elif in_docker_group && can_own_datadir; then
+    # docker 组能起容器、能绑 80，数据目录又归自己 —— 装服务其实不需要 root
+    ok "在 docker 组、数据目录可写——直接执行，不用 sudo"
   else
     command -v sudo >/dev/null 2>&1 || die "需要 root：请用 sudo 运行"
     say "需要 root，改用 sudo 重新执行（会再问一次密码）"
@@ -163,21 +175,23 @@ if [ -z "$MODE" ]; then
     echo "    2) 升级        （先备份，再换镜像，失败自动回滚）"
     echo "    3) 备份        （数据库一致性快照 + 照片）"
     echo "    4) 恢复        （从备份包还原到这台机器）"
-    printf '  选择 [1-4]：'
+    echo "    5) 卸载        （停服务、删容器与镜像；数据默认保留）"
+    printf '  选择 [1-5]：'
     read -r choice </dev/tty || choice="1"
     case "$choice" in
       1) MODE="install";;
       2) MODE="update";;
       3) MODE="backup";;
       4) MODE="restore";;
+      5) MODE="uninstall";;
       *) die "没有这个选项：$choice";;
     esac
   else
-    die "非交互环境下必须指定 --mode install|update|backup|restore"
+    die "非交互环境下必须指定 --mode install|update|backup|restore|uninstall"
   fi
 fi
 
-case "$MODE" in install|update|backup|restore) ;; *) die "非法模式：$MODE";; esac
+case "$MODE" in install|update|backup|restore|uninstall) ;; *) die "非法模式：$MODE";; esac
 
 # ---------------------------------------------------------------- 预检
 
@@ -196,6 +210,12 @@ port_busy() {
 
 preflight() {
   say "预检"
+  if [ "$MODE" = "uninstall" ]; then
+    have docker || die "这台机器上没有 Docker，也就没有装过留光"
+    docker compose version >/dev/null 2>&1 || die "缺 docker compose 插件"
+    ok "卸载模式：跳过内存/磁盘/端口/网络检查"
+    return 0
+  fi
   local mem_mb disk_mb
   mem_mb=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)
   disk_mb=$(df -Pm "$(dirname "$DATA_DIR")" 2>/dev/null | awk 'NR==2{print $4}' || echo 0)
@@ -666,6 +686,77 @@ do_restore() {
   do_install
 }
 
+# ---------------------------------------------------------------- 卸载
+
+# 数据目录里 state/ 归 uid 10001，普通 rm 删不掉内容 → 借一次性容器删
+purge_data() {
+  if docker image inspect python:3.12-slim >/dev/null 2>&1; then
+    docker run --rm -v "$DATA_DIR:/d" python:3.12-slim \
+      sh -c 'rm -rf /d/* /d/.[!.]* /d/..?*' >/dev/null 2>&1 || true
+  fi
+  rm -rf "$DATA_DIR" 2>/dev/null || true
+  if [ -d "$DATA_DIR" ]; then
+    warn "目录没删干净：$DATA_DIR（手动删：sudo rm -rf $DATA_DIR）"
+  else
+    ok "已删除 $DATA_DIR"
+  fi
+}
+
+do_uninstall() {
+  say "卸载留光（compose 项目：$PROJECT）"
+  printf '  将要停止并删除：容器 %s-api-1 / %s-web-1、网络 %s_default、Caddy 卷、镜像 ghcr.io/%s/lumo-{api,web}:%s\n' \
+    "$PROJECT" "$PROJECT" "$PROJECT" "$IMAGE_OWNER" "$VERSION"
+  if [ "$PURGE" -eq 1 ]; then
+    printf '  **以及整个数据目录**：%s（数据库、照片、备份、.env 全部删除）\n' "$DATA_DIR"
+  else
+    printf '  数据目录保留：%s（以后想彻底删：再跑一次加 --purge）\n' "$DATA_DIR"
+  fi
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    ok "（--dry-run）到此为止，什么都没删"
+    return 0
+  fi
+
+  confirm "确认卸载吗？" || { say "已取消，什么都没动"; return 0; }
+
+  if [ -f "$COMPOSE_FILE" ]; then
+    if [ "$PURGE" -eq 1 ]; then
+      compose down -v --remove-orphans 2>/dev/null || true
+    else
+      compose down --remove-orphans 2>/dev/null || true
+    fi
+  fi
+
+  # compose.yml 不在时兜底：按名字删
+  local c
+  for c in "${PROJECT}-api-1" "${PROJECT}-web-1"; do
+    docker rm -f "$c" >/dev/null 2>&1 || true
+  done
+  docker network rm "${PROJECT}_default" >/dev/null 2>&1 || true
+  if [ "$PURGE" -eq 1 ]; then
+    docker volume rm "${PROJECT}_caddy_data" "${PROJECT}_caddy_config" >/dev/null 2>&1 || true
+  fi
+
+  local img
+  for img in "ghcr.io/${IMAGE_OWNER}/lumo-api:${VERSION}" "ghcr.io/${IMAGE_OWNER}/lumo-web:${VERSION}"; do
+    docker rmi "$img" >/dev/null 2>&1 && ok "已删镜像 $img" || true
+  done
+
+  if [ "$PURGE" -eq 1 ]; then
+    purge_data
+  fi
+
+  ok "卸载完成"
+  if [ "$PURGE" -eq 0 ]; then
+    cat <<EOF
+
+  服务已停、容器与镜像已删，但数据还在：$DATA_DIR
+    想重新装回来：bash lumo.sh --mode install
+    想彻底清掉：  bash lumo.sh --mode uninstall --purge
+EOF
+  fi
+}
+
 # ---------------------------------------------------------------- 主流程
 
 preflight
@@ -675,21 +766,25 @@ case "$MODE" in
   update)  do_update;;
   backup)  do_backup;;
   restore) do_restore;;
+  uninstall) do_uninstall;;
 esac
 
-if [ "$MODE" != "backup" ] && [ "$DRY_RUN" -eq 0 ]; then
+if [ "$MODE" != "backup" ] && [ "$MODE" != "uninstall" ] && [ "$DRY_RUN" -eq 0 ]; then
   IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  # 80 端口就不用写出来了
+  if [ "$PORT" = "80" ]; then URL_PORT=""; else URL_PORT=":$PORT"; fi
+  if [ "$(id -u)" -eq 0 ]; then RUN_PREFIX="sudo "; else RUN_PREFIX="LUMO_NO_SUDO=1 "; fi
   say "完成"
   compose ps || true
   cat <<EOF
 
-  访问：http://${IP:-<本机 IP>}${PORT:+:${PORT}}/
+  访问：http://${IP:-<本机 IP>}${URL_PORT}/
   配置：$ENV_FILE（权限 600，里面是 JWT 与各服务 Key）
   数据：$STATE_DIR
   备份：$BACKUP_DIR（也可以 lumo.sh --mode backup 随时再做一份）
   日志：cd $DATA_DIR && docker compose -f compose.yml logs -f api
 
-  升级：sudo bash lumo.sh --mode update --version <新版本>
-  回滚：sudo bash lumo.sh --mode update --version <旧版本>
+  升级：${RUN_PREFIX}bash lumo.sh --mode update --version <新版本>
+  回滚：${RUN_PREFIX}bash lumo.sh --mode update --version <旧版本>
 EOF
 fi
