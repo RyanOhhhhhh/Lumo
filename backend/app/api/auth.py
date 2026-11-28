@@ -23,32 +23,18 @@ from ..schemas import (
 from ..security import create_access_token, hash_password, verify_password
 from ..serializers import user_to_out
 from ..services import avatars
+from ..services import usernames
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-# 账号只允许字母和数字：不许中文、空格、下划线、符号
-_USERNAME_RE = re.compile(r"^[A-Za-z0-9]+$")
-_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
-
-USERNAME_MIN, USERNAME_MAX = 8, 30
 PASSWORD_MIN, PASSWORD_MAX = 6, 20
 
 
 def _check_registration(username: str, password: str) -> None:
-    """注册规则集中在一处，前端那份只是提前提示，最终以后端为准。"""
-    if not username:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "请填账号")
-    if _CJK_RE.search(username):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "账号不能包含中文")
-    if any(ch.isspace() for ch in username):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "账号不能包含空格")
-    if not _USERNAME_RE.match(username):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "账号只能用字母和数字")
-    if not USERNAME_MIN <= len(username) <= USERNAME_MAX:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            f"账号长度要在 {USERNAME_MIN} 到 {USERNAME_MAX} 个字符之间",
-        )
+    """注册规则集中在一处（`services/usernames.py`），前端那份只是提前提示。"""
+    problem = usernames.check(username)
+    if problem:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, problem)
     if len(password) < PASSWORD_MIN:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"密码至少 {PASSWORD_MIN} 位")
     if len(password) > PASSWORD_MAX:
@@ -83,20 +69,20 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenOu
 
     _check_registration(payload.username, payload.password)
 
-    taken = db.scalar(
-        select(User.id).where(func.lower(User.username) == payload.username.lower())
-    )
+    # 统一小写存（登录用 func.lower 比较，大小写不敏感），展示时也用这个
+    username = usernames.normalize(payload.username) or payload.username
+    taken = db.scalar(select(User.id).where(func.lower(User.username) == username))
     if taken is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "这个账号已经有人用了")
 
     # 老表结构里 email 非空且唯一，这里用「账号@liuguang.local」占位；
     # 用户之后想绑真实邮箱再单独加接口。
-    email = f"{payload.username.lower()}@liuguang.local"
+    email = f"{username}@liuguang.local"
     if db.scalar(select(User.id).where(func.lower(User.email) == email.lower())) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "这个账号已经有人用了")
 
     user = User(
-        username=payload.username,
+        username=username,
         email=email,
         nickname=payload.username,
         password_hash=hash_password(payload.password),

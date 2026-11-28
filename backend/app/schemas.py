@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .services import usernames
+
 
 class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -34,8 +36,8 @@ class UserOut(ORMModel):
 class RegisterRequest(BaseModel):
     """自助注册：只要账号 + 密码。
 
-    账号规则（8-30 位，只允许字母数字，不许中文/空格/符号）在接口里校验，
-    这样报错文案是中文句子，而不是 pydantic 那一串 422。
+    账号规则（4–18 位，字母/数字/`.`/`_`/`-`，不许空格与换行）在
+    `services/usernames.py` 里统一校验，接口据此返回中文句子，而不是 pydantic 那一串 422。
     """
 
     username: str
@@ -91,14 +93,9 @@ class UserCreate(BaseModel):
     @field_validator("username")
     @classmethod
     def _clean_username(cls, v: str | None) -> str | None:
-        if v is None:
-            return None
-        v = v.strip().lower()
-        if not v:
-            return None
-        if len(v) < 2:
-            raise ValueError("账号名至少 2 个字符")
-        return v
+        # 只做规范化（去空白、转小写）；长度与字符集由 services/usernames.py 统一校验，
+        # 那里注册与后台建号共用一套规则，免得两处漂移。
+        return usernames.normalize(v)
 
 
 class UserPatch(BaseModel):

@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.8'
+export const APP_VERSION = '0.13.9'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.9',
+    date: '2026-11-28',
+    items: [
+      '注册账号规则放宽：4-18 位，字母、数字，以及 . _ - 三种符号；不许空格、换行、中文与其它符号，且不能以符号开头结尾、至少含一个字母或数字',
+      '规则只在后端一处（backend/app/services/usernames.py），注册与后台建号共用；登录页的提示只是提前告知'
+    ]
+  },
   {
     version: '0.13.8',
     date: '2026-11-28',

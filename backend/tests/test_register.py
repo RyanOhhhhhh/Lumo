@@ -59,12 +59,17 @@ def test_register_username_is_case_insensitive_unique(client: TestClient) -> Non
 @pytest.mark.parametrize(
     ("username", "password", "hint"),
     [
-        ("abc", "secret123", "长度要在 8 到 30"),
-        ("a" * 31, "secret123", "长度要在 8 到 30"),
+        ("abc", "secret123", "长度要在 4 到 18"),
+        ("a" * 19, "secret123", "长度要在 4 到 18"),
         ("我的账号abcdef", "secret123", "不能包含中文"),
-        ("abc def1234", "secret123", "不能包含空格"),
-        ("abc_def1234", "secret123", "只能用字母和数字"),
-        ("abc-def1234", "secret123", "只能用字母和数字"),
+        ("abc def123", "secret123", "不能包含空格或换行"),
+        ("abc\tdef123", "secret123", "不能包含空格或换行"),
+        ("abc\ndef123", "secret123", "不能包含空格或换行"),
+        ("abc!def123", "secret123", "只能用字母、数字"),
+        ("ab@cd12", "secret123", "只能用字母、数字"),
+        (".abcdef12", "secret123", "不能以 . _ - 开头或结尾"),
+        ("abcdef12_", "secret123", "不能以 . _ - 开头或结尾"),
+        ("....", "secret123", "至少要有一个字母或数字"),
         ("abcdefgh12", "12345", "密码至少 6 位"),
         ("abcdefgh12", "1" * 21, "密码最多 20 位"),
         ("   ", "secret123", "请填账号"),
@@ -74,6 +79,19 @@ def test_register_validation(client: TestClient, username: str, password: str, h
     resp = _register(client, username, password)
     assert resp.status_code == 400, resp.text
     assert hint in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "username",
+    ["abcd", "Ab.Cd", "ab_cd", "ab-cd", "abc123", "a.b_c-d9", "x" * 18],
+)
+def test_register_accepts_letters_digits_and_dot_underscore_dash(
+    client: TestClient, username: str
+) -> None:
+    """4-18 位、字母数字、`. _ -` 都收；大小写与符号都按小写存。"""
+    resp = _register(client, username)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["user"]["username"] == username.strip().lower()
 
 
 def test_register_respects_switch(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

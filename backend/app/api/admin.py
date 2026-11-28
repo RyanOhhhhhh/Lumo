@@ -43,7 +43,7 @@ from ..schemas import (
 )
 from ..serializers import entry_status, media_to_out, user_to_out
 from ..security import hash_password
-from ..services import storage
+from ..services import storage, usernames
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -252,7 +252,10 @@ def create_user(
         raise HTTPException(status.HTTP_409_CONFLICT, "这个邮箱已经有人用了")
     if payload.role not in {"user", "admin"}:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "role 只能是 user 或 admin")
-    username = (payload.username or payload.email.split("@")[0]).strip().lower()
+    username = usernames.normalize(payload.username or payload.email.split("@")[0])
+    problem = usernames.check(username)
+    if problem:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, problem)
     if db.scalar(select(User).where(func.lower(User.username) == username)) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "这个账号名已经有人用了")
     user = User(

@@ -13,20 +13,22 @@ const password = ref('')
 const loading = ref(false)
 const error = ref('')
 
-const USERNAME_MIN = 8
-const USERNAME_MAX = 30
+const USERNAME_MIN = 4
+const USERNAME_MAX = 18
 const PASSWORD_MIN = 6
 const PASSWORD_MAX = 20
 
-/** 和 backend/app/api/auth.py 的 _check_registration 保持同一套规则 */
+/** 和 backend/app/services/usernames.py 的 check() 保持同一套规则 */
 const usernameIssue = computed(() => {
   const v = username.value.trim()
   if (!v) return ''
-  if (/[\u3400-\u4dbf\u4e00-\u9fff]/.test(v)) return '账号不能包含中文'
-  if (/\s/.test(v)) return '账号不能包含空格'
-  if (!/^[A-Za-z0-9]+$/.test(v)) return '账号只能用字母和数字'
   if (v.length < USERNAME_MIN || v.length > USERNAME_MAX)
     return `账号长度要在 ${USERNAME_MIN} 到 ${USERNAME_MAX} 个字符之间`
+  if (/\s/.test(v)) return '账号不能包含空格或换行'
+  if (/[\u3400-\u4dbf\u4e00-\u9fff]/.test(v)) return '账号不能包含中文'
+  if (!/^[A-Za-z0-9._-]+$/.test(v)) return '账号只能用字母、数字，以及 . _ - 三种符号'
+  if (!/[A-Za-z0-9]/.test(v)) return '账号里至少要有一个字母或数字'
+  if (/^[._-]|[._-]$/.test(v)) return '账号不能以 . _ - 开头或结尾'
   return ''
 })
 
@@ -137,12 +139,12 @@ async function submit() {
               v-model="username"
               type="text"
               autocomplete="username"
-              placeholder="8-30 位字母或数字"
-              maxlength="30"
+              placeholder="4-18 位字母或数字"
+              maxlength="18"
               required
             />
             <small v-if="usernameIssue" class="rule bad">{{ usernameIssue }}</small>
-            <small v-else class="rule">8-30 位，只能用字母和数字</small>
+            <small v-else class="rule">4-18 位，字母或数字，可用 . _ -，不能空格</small>
           </label>
           <label class="field">
             <span>密码</span>
