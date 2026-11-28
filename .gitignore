@@ -37,3 +37,6 @@ deploy/.env
 Thumbs.db
 .DS_Store
 .migrate/
+
+# 调试截图（无头浏览器探针用）
+.probe.png
