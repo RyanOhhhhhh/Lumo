@@ -19,10 +19,9 @@ const PASSWORD_MIN = 6
 const PASSWORD_MAX = 20
 
 /**
- * 安卓 App 安装包：固定地址，发版时覆盖服务器上同名文件即可（部署里挂的是 data/apk/）。
- * 相对路径写死的用意——局域网用 http://192.168.31.26/ 打开时也能下到同一份。
+ * 安卓 App 下载入口现在指向独立下载页（版本、大小、安装步骤都在那儿）；
+ * 安装包地址只在 DownloadView 里出现一次，这里不再重复。
  */
-const ANDROID_APK_URL = '/download/liuguang-latest.apk'
 
 /** 已经在 App 里就不用再提示下载 App 了（Capacitor 注入的原生桥会带 isNativePlatform） */
 const inApp = computed(
@@ -187,11 +186,11 @@ async function submit() {
         注册后头像先是一张默认图，登录后在左下角可以换
       </p>
 
-      <!-- 安卓 App 下载：和网页同一个账号、同一份数据；在 App 里就不再显示这条 -->
+      <!-- 安卓 App 下载：入口跳独立下载页（版本/大小/安装步骤都在那），在 App 里就不再显示 -->
       <p v-if="!inApp" class="hint app-download">
-        <a :href="ANDROID_APK_URL" download>
+        <router-link :to="{ name: 'download' }">
           <span class="dl-icon" aria-hidden="true">↓</span>下载安卓 App
-        </a>
+        </router-link>
       </p>
 
       <!-- 管理后台入口：点进去还要单独输一次管理员账号密码，和这里的登录互不影响 -->

@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.13'
+export const APP_VERSION = '0.13.14'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.14',
+    date: '2026-11-28',
+    items: [
+      '新增独立下载页 /download：App 版本、安装包大小、更新日期都打开时现读，手机上点按钮直接下载，电脑上显示二维码可扫码到手机打开；登录页「下载安卓 App」入口改为跳转这一页',
+      '部署：Caddy 把 /download 留给前端下载页（/download/ 重定向到 /download），/download/liuguang-latest.apk 静态下载不变；新增前端依赖 qrcode-generator 画二维码'
+    ]
+  },
   {
     version: '0.13.13',
     date: '2026-11-28',

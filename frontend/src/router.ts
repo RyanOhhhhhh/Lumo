@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { token } from './api'
 import { adminToken } from './admin'
 import LoginView from './views/LoginView.vue'
+import DownloadView from './views/DownloadView.vue'
 import TimelineView from './views/TimelineView.vue'
 import ComposeView from './views/ComposeView.vue'
 import MapView from './views/MapView.vue'
@@ -30,6 +31,8 @@ export const router = createRouter({
     { path: '/reports', name: 'reports', component: ReportsView },
     { path: '/settings', name: 'settings', component: SettingsView },
     { path: '/login', name: 'login', component: LoginView, meta: { bare: true } },
+    // 下载页不套侧栏、不需要登录：没账号的人（家人朋友）也能自己装 App
+    { path: '/download', name: 'download', component: DownloadView, meta: { bare: true, public: true } },
 
     // 管理后台：自己的布局、自己的 token（localStorage 里的 liuguang.admin.token），
     // 所以和前台登录互不影响；`meta.bare` 让 App.vue 不套前台侧栏
@@ -67,6 +70,9 @@ router.beforeEach((to) => {
     if (!adminToken.get()) return { name: 'admin-login' }
     return true
   }
+
+  // 公开页（下载页）：登录与否都放行，且不能被下面的前台逻辑弹回登录页
+  if (to.meta.public) return true
 
   const loggedIn = Boolean(token.get())
   if (!loggedIn && to.name !== 'login') return { name: 'login' }

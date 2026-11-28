@@ -438,8 +438,10 @@ ${head_note}）
 		reverse_proxy api:8000
 	}
 
-	# 安卓 App 安装包：宿主机 $DATA_DIR/apk 挂进容器的 /srv/download，
+	# 安卓 App 安装包与版本记录：宿主机 $DATA_DIR/apk 挂进容器的 /srv/download，
 	# 下载地址固定为 /download/liuguang-latest.apk（发版时覆盖同名文件即可）
+	# 下载页 /download 是前端路由，带尾斜杠的 /download/ 回页面，别落进文件目录
+	redir /download/ /download 302
 	handle_path /download/* {
 		root * /srv/download
 		file_server
@@ -475,8 +477,10 @@ EOF
 		reverse_proxy api:8000
 	}
 
-	# 安卓 App 安装包：宿主机 data/apk 挂进容器的 /srv/download，
+	# 安卓 App 安装包与版本记录：宿主机 data/apk 挂进容器的 /srv/download，
 	# 下载地址固定为 /download/liuguang-latest.apk（发版时覆盖同名文件即可）
+	# 下载页 /download 是前端路由，带尾斜杠的 /download/ 回页面，别落进文件目录
+	redir /download/ /download 302
 	handle_path /download/* {
 		root * /srv/download
 		file_server
