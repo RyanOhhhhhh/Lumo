@@ -8,7 +8,9 @@
     "assets:inject": "node android/scripts/inject-assets.mjs",
     "cap:copy": "cap copy android && node android/scripts/inject-assets.mjs",
     "cap:sync": "cap sync android && node android/scripts/inject-assets.mjs",
-    "apk:debug": "npm run web:build && npm run cap:copy && cd android && gradlew.bat assembleDebug"
+    "apk:debug": "npm run web:build && npm run cap:copy && cd android && gradlew.bat assembleDebug",
+    "apk:publish": "node android/scripts/publish-apk.mjs",
+    "apk:release": "npm run web:build && npm run cap:copy && cd android && gradlew.bat assembleRelease && cd .. && node android/scripts/publish-apk.mjs --release"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

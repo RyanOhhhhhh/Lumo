@@ -340,6 +340,8 @@ write_compose() {
   local api_img web_img ports_extra certs_extra
   api_img="ghcr.io/${IMAGE_OWNER}/lumo-api:${VERSION}"
   web_img="ghcr.io/${IMAGE_OWNER}/lumo-web:${VERSION}"
+  # App 安装包目录：和 data 放在一起，容器里挂成 /srv/download 只读
+  mkdir -p "$DATA_DIR/apk"
 
   if [ -n "$DOMAIN" ]; then
     ports_extra=$'      - "443:443"\n      - "443:443/udp"'
@@ -398,6 +400,7 @@ ${ports_extra}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
 ${certs_extra}
+      - ./apk:/srv/download:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
@@ -435,6 +438,14 @@ ${head_note}）
 		reverse_proxy api:8000
 	}
 
+	# 安卓 App 安装包：宿主机 $DATA_DIR/apk 挂进容器的 /srv/download，
+	# 下载地址固定为 /download/liuguang-latest.apk（发版时覆盖同名文件即可）
+	handle_path /download/* {
+		root * /srv/download
+		file_server
+		header Content-Disposition "attachment"
+	}
+
 	handle {
 		root * /srv
 		try_files {path} /index.html
@@ -462,6 +473,14 @@ EOF
 
 	handle /api/* {
 		reverse_proxy api:8000
+	}
+
+	# 安卓 App 安装包：宿主机 data/apk 挂进容器的 /srv/download，
+	# 下载地址固定为 /download/liuguang-latest.apk（发版时覆盖同名文件即可）
+	handle_path /download/* {
+		root * /srv/download
+		file_server
+		header Content-Disposition "attachment"
 	}
 
 	handle {

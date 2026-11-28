@@ -18,6 +18,18 @@ const USERNAME_MAX = 18
 const PASSWORD_MIN = 6
 const PASSWORD_MAX = 20
 
+/**
+ * 安卓 App 安装包：固定地址，发版时覆盖服务器上同名文件即可（部署里挂的是 data/apk/）。
+ * 相对路径写死的用意——局域网用 http://192.168.31.26/ 打开时也能下到同一份。
+ */
+const ANDROID_APK_URL = '/download/liuguang-latest.apk'
+
+/** 已经在 App 里就不用再提示下载 App 了（Capacitor 注入的原生桥会带 isNativePlatform） */
+const inApp = computed(
+  () => (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() === true,
+)
+
+
 /** 和 backend/app/services/usernames.py 的 check() 保持同一套规则 */
 const usernameIssue = computed(() => {
   const v = username.value.trim()
@@ -175,6 +187,13 @@ async function submit() {
         注册后头像先是一张默认图，登录后在左下角可以换
       </p>
 
+      <!-- 安卓 App 下载：和网页同一个账号、同一份数据；在 App 里就不再显示这条 -->
+      <p v-if="!inApp" class="hint app-download">
+        <a :href="ANDROID_APK_URL" download>
+          <span class="dl-icon" aria-hidden="true">↓</span>下载安卓 App
+        </a>
+      </p>
+
       <!-- 管理后台入口：点进去还要单独输一次管理员账号密码，和这里的登录互不影响 -->
       <p class="hint admin-entry">
         <router-link to="/admin/login">管理后台 →</router-link>
@@ -312,6 +331,31 @@ async function submit() {
   cursor: pointer;
   text-decoration: underline;
 }
+/* 安卓 App 下载：做成一枚小药丸，手机上手指点得到 */
+.app-download {
+  margin-top: 12px;
+}
+.app-download a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: none;
+  transition: border-color 0.15s, color 0.15s;
+}
+.app-download a:hover {
+  border-color: #b07a49;
+  color: #b07a49;
+}
+.app-download .dl-icon {
+  color: #b07a49;
+  font-size: 13px;
+}
+
 .admin-entry {
   margin-top: 10px;
   padding-top: 10px;

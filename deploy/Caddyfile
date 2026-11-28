@@ -11,6 +11,14 @@
 		reverse_proxy api:8000
 	}
 
+	# 安卓 App 安装包：宿主机 data/apk 挂进容器的 /srv/download，
+	# 下载地址固定为 /download/liuguang-latest.apk（发版时覆盖同名文件即可）
+	handle_path /download/* {
+		root * /srv/download
+		file_server
+		header Content-Disposition "attachment"
+	}
+
 	# 前端：Vue 单页应用，找不到的路径一律回 index.html（刷新子路由不 404）
 	handle {
 		root * /srv

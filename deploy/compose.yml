@@ -66,6 +66,8 @@ services:
       # - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # App 安装包：宿主机 data/apk 挂进 /srv/download，供 /download/liuguang-latest.apk 下载
+      - ../data/apk:/srv/download:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
