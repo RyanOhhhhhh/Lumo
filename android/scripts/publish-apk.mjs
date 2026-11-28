@@ -90,7 +90,12 @@ for (const p of [versionedPath, latestPath]) {
 
 const stamp = new Date().toLocaleString('zh-CN', { hour12: false });
 const logLine = `${stamp}  App ${versionName}（versionCode ${versionCode}，${variant}，${sizeMB} MB，sha256 ${sha.slice(0, 16)}）→ ${versionedName} + liuguang-latest.apk\n`;
-fs.appendFileSync(path.join(destDir, '版本记录.txt'), logLine, 'utf8');
+// 同一个包重复同步（改完脚本再跑一次之类）不留重复行：内容一致就跳过
+const logPath = path.join(destDir, '版本记录.txt');
+const prevLog = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
+const lastLine = prevLog.trimEnd().split(/\r?\n/).pop() ?? '';
+const samePayload = lastLine.includes(`sha256 ${sha.slice(0, 16)}`);
+if (!samePayload) fs.appendFileSync(logPath, logLine, 'utf8');
 
 console.log(`已同步到 NAS：${destDir}`);
 console.log(`  ${versionedName}  ${sizeMB} MB`);
