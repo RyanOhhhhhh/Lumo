@@ -114,6 +114,17 @@ def test_avatar_upload_and_reset(client: TestClient) -> None:
     with Image.open(io.BytesIO(img.content)) as im:
         assert im.size == (512, 512), "服务端统一裁成 512 正方形"
 
+    # 再换一张：URL 里的 v 必须跟着变，否则浏览器会一直用缓存里那张
+    up2 = client.post(
+        "/api/auth/me/avatar",
+        files={"file": ("me2.png", _png(color=(20, 60, 120)), "image/png")},
+        headers=headers,
+    )
+    assert up2.status_code == 200, up2.text
+    second_url = up2.json()["avatar_url"]
+    assert _avatar_version(second_url) != _avatar_version(custom_url), "换头像后 URL 要变化，浏览器才会重新拉"
+    assert client.get(second_url).content != img.content
+
     # 删掉头像回到默认
     assert client.delete("/api/auth/me/avatar", headers=headers).status_code == 204
     after = client.get("/api/auth/me", headers=headers).json()

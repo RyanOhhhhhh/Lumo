@@ -69,8 +69,19 @@ def clear(user: User) -> None:
 
 
 def version(user: User) -> str:
-    """头像内容的短指纹：换头像后 URL 变化，避免浏览器用旧缓存。"""
+    """头像内容的短指纹：换头像后 URL 变化，避免浏览器用旧缓存。
+
+    注意不能只算 `avatar_key`——它永远是 `avatars/{id}.jpg` 这一个固定名字，
+    换个图 key 不变、URL 就不变，浏览器会继续用缓存里那张（`max-age=3600`），
+    表现就是「上传了头像但没反应」。所以把文件的修改时间与大小也算进去。
+    """
     raw = f"{user.id}:{user.avatar_key or 'default'}"
+    if user.avatar_key:
+        try:
+            st = storage.path_for(user.avatar_key).stat()
+            raw += f":{st.st_mtime_ns}:{st.st_size}"
+        except (OSError, ValueError):
+            pass  # 文件不在（被手删了），退回只按 key 算
     return hashlib.sha1(raw.encode()).hexdigest()[:8]
 
 

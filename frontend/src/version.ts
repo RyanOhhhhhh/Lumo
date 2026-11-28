@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.3'
+export const APP_VERSION = '0.13.4'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.4',
+    date: '2026-11-28',
+    items: [
+      '修掉「换了头像但没反应」：头像地址里的版本号只看文件名，文件名又固定是 avatars/{id}.jpg，所以换图后地址不变、浏览器一直用缓存那张；现在把文件的修改时间与大小也算进版本号',
+      '补一条测试：连换两次头像，断言地址里的 v 必须变化'
+    ]
+  },
   {
     version: '0.13.3',
     date: '2026-11-28',
