@@ -176,7 +176,7 @@ if [ -z "$MODE" ]; then
     echo "    2) 升级        （先备份，再换镜像，失败自动回滚）"
     echo "    3) 备份        （数据库一致性快照 + 照片）"
     echo "    4) 恢复        （从备份包还原到这台机器）"
-    echo "    5) 卸载        （停服务、删容器与镜像；数据默认保留）"
+    echo "    5) 卸载        （停服务、删容器与镜像；选完会再问你「保留数据」还是「连数据一起删」）"
     printf '  选择 [1-5]：'
     read -r choice </dev/tty || choice="1"
     case "$choice" in
@@ -755,13 +755,34 @@ purge_data() {
 }
 
 do_uninstall() {
+  # 先问清楚「怎么卸」：只停服务，还是连数据一起删。
+  # --purge 已经显式给了就不问；--yes / 没有终端 时按安全的一侧（保留数据）走。
+  if [ "$PURGE" -eq 0 ] && [ "$ASSUME_YES" -eq 0 ] && [ "$DRY_RUN" -eq 0 ] && [ -r /dev/tty ]; then
+    printf '\n  卸载分两种，先选一个：\n\n'
+    printf '    1) 只卸服务，保留数据\n'
+    printf '       容器、网络、镜像都删；数据库与照片留在 %s，以后重装能接着用\n\n' "$DATA_DIR"
+    printf '    2) 彻底卸载，连数据一起删\n'
+    printf '       %s 整个目录消失（数据库、照片、.env、备份全部删除，删了找不回来）\n\n' "$DATA_DIR"
+    local pick=""
+    while :; do
+      printf '  选哪个？[1/2，直接回车 = 1]: '
+      read -r pick </dev/tty || pick=""
+      case "$pick" in
+        ""|1) PURGE=0; break;;
+        2) PURGE=1; break;;
+        *) printf '  只能填 1 或 2\n';;
+      esac
+    done
+    echo
+  fi
+
   say "卸载留光（compose 项目：$PROJECT）"
   printf '  将要停止并删除：容器 %s-api-1 / %s-web-1、网络 %s_default、Caddy 卷、镜像 ghcr.io/%s/lumo-{api,web}:%s\n' \
     "$PROJECT" "$PROJECT" "$PROJECT" "$IMAGE_OWNER" "$VERSION"
   if [ "$PURGE" -eq 1 ]; then
     printf '  **以及整个数据目录**：%s（数据库、照片、备份、.env 全部删除）\n' "$DATA_DIR"
   else
-    printf '  数据目录保留：%s（以后想彻底删：再跑一次加 --purge）\n' "$DATA_DIR"
+    printf '  数据目录保留：%s（以后想彻底删：再跑一次 --mode uninstall 选 2）\n' "$DATA_DIR"
   fi
 
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -804,7 +825,7 @@ do_uninstall() {
 
   服务已停、容器与镜像已删，但数据还在：$DATA_DIR
     想重新装回来：bash lumo.sh --mode install
-    想彻底清掉：  bash lumo.sh --mode uninstall --purge
+    想彻底清掉：  bash lumo.sh --mode uninstall   （选 2，或加 --purge 直接问都不问）
 EOF
   fi
 }

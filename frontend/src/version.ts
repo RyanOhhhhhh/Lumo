@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.5'
+export const APP_VERSION = '0.13.6'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.6',
+    date: '2026-11-28',
+    items: [
+      '卸载时先问一次「怎么卸」：1 = 只卸服务、保留数据；2 = 连数据库与照片一起删。回车默认 1，非交互（--yes）也按 1 走，--purge 直接跳过这问',
+      '卸载保留数据时，提示里直接给出「想彻底清掉：再跑一次选 2」'
+    ]
+  },
   {
     version: '0.13.5',
     date: '2026-11-28',
