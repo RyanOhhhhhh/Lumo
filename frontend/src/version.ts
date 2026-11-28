@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.12'
+export const APP_VERSION = '0.13.13'
 
 export interface Release {
   version: string
@@ -26,6 +26,13 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.13',
+    date: '2026-11-28',
+    items: [
+      '新增 docs/多任务协作约定.md：总任务 / 安卓任务 / 小程序任务的目录所有权、五条铁律、版本号归属、三段可复制的开场白'
+    ]
+  },
   {
     version: '0.13.12',
     date: '2026-11-28',
