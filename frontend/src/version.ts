@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.1'
+export const APP_VERSION = '0.13.2'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.2',
+    date: '2026-11-28',
+    items: [
+      '恢复时也认早期手工打的备份包（数据库和 media 直接在根目录那种）',
+      '修掉恢复后自己的账号进不去数据目录：把目录交给容器用户时顺手放成可读'
+    ]
+  },
   {
     version: '0.13.1',
     date: '2026-11-28',

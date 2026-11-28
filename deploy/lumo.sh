@@ -453,11 +453,16 @@ prepare_dirs() {
 maybe_chown_state() {
   if [ "$(id -u)" -eq 0 ]; then
     chown -R "${APP_UID}:${APP_UID}" "$STATE_DIR"
+    chmod 755 "$STATE_DIR"
+    find "$STATE_DIR" -type d -exec chmod 755 {} + 2>/dev/null || true
     return 0
   fi
   if docker image inspect python:3.12-slim >/dev/null 2>&1 || docker pull python:3.12-slim >/dev/null 2>&1; then
+    # 归 uid 10001 之后，宿主账号（lumo）就既进不去也写不进去了；
+    # 顺手把目录放成 755：容器里 10001 是属主该写写，宿主这边备份/查看也要能读。
     docker run --rm -v "$STATE_DIR:/s" python:3.12-slim \
-      chown -R "${APP_UID}:${APP_UID}" /s >/dev/null 2>&1 \
+      sh -c "chown -R ${APP_UID}:${APP_UID} /s && chmod 755 /s && find /s -type d -exec chmod 755 {} +" \
+      >/dev/null 2>&1 \
       && { ok "已用容器把 $STATE_DIR 归到 uid ${APP_UID}"; return 0; }
   fi
   warn "改不了属主：请手动 chown -R ${APP_UID}:${APP_UID} $STATE_DIR（容器要写这个目录）"
@@ -677,19 +682,22 @@ do_restore() {
   chmod 755 "$DATA_DIR"
   compose down 2>/dev/null || true
 
-  # 解到临时目录再拼装：备份里 db/liuguang.db 是快照，其余是 state 里的文件
-  local tmp
+  # 解到临时目录再拼装：新版备份是 db/liuguang.db + state 里的文件；
+  # 早期手工打的包把 liuguang.db 直接放在根目录（旁边是 media/），两种都认。
+  local tmp db_in
   tmp="$(mktemp -d)"
   tar --no-same-owner -xzf "$RESTORE_FILE" -C "$tmp"
-  if [ -f "$tmp/db/liuguang.db" ]; then
+  db_in="$tmp/db/liuguang.db"
+  [ -f "$db_in" ] || db_in="$tmp/liuguang.db"
+  if [ -f "$db_in" ]; then
     rm -f "$STATE_DIR"/liuguang.db "$STATE_DIR"/liuguang.db-wal "$STATE_DIR"/liuguang.db-shm
-    mv -f "$tmp/db/liuguang.db" "$STATE_DIR/liuguang.db"
+    mv -f "$db_in" "$STATE_DIR/liuguang.db"
     ok "数据库已还原"
   else
-    warn "备份里没有 db/liuguang.db，只还原文件"
+    warn "备份里没有 liuguang.db，只还原文件"
   fi
-  # state 里的照片与目录（含 ./ 前缀）
-  ( cd "$tmp" && tar -cf - --exclude='./db' . ) | ( cd "$STATE_DIR" && tar --no-same-owner -xf - )
+  # state 里的照片与目录（含 ./ 前缀）；db 与根目录那份 liuguang.db 已经处理过
+  ( cd "$tmp" && tar -cf - --exclude='./db' --exclude='./liuguang.db' . ) | ( cd "$STATE_DIR" && tar --no-same-owner -xf - )
   if [ -f "$tmp/.env" ]; then
     # 备份里带配置就一起恢复（API Key、JWT、管理员初始密码都在里面），
     # 先把本机现有的留一份 .env.bak-<时间戳>，不静默覆盖。
