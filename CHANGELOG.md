@@ -15,6 +15,16 @@
 
 ---
 
+## 0.13.15 — 2026-11-28
+
+在安卓 App 里发现的三处界面问题，全是网页端（`frontend/`）的适配问题，这一版修掉：
+
+- **导航被状态栏压住**：Android 15+ 在 targetSdk ≥ 35 时强制 edge-to-edge，Capacitor 8 的 SystemBars 会把安全区以 `--safe-area-inset-*` 注入 `<html>`，由页面自己留白。现在 `style.css` 定义 `--safe-top` / `--safe-bottom`（网页端为 0，不影响桌面），`#app` 让出这块，导航不再和状态栏重叠
+- **时间轴等页面滑不动**：窄屏断点里 `.main` 被改成了 `height: auto; overflow: visible`，整页就没有滚动容器了（地图页是固定高度所以看着正常）。现在窄屏仍由 `.main` 滚动（`flex: 1 1 auto; min-height: 0; overflow-y: auto`）
+- **地图照片针全部破图**：`photoIcon()` 原来拼 HTML 字符串交给 `L.divIcon({ html })`，Leaflet 走 `innerHTML` 解析；而 App 壳只改写 `<img src>` 的 setter，`innerHTML` 不经过它，相对路径落到壳的 `https://localhost` 上就是 404。现在用 `document.createElement('img')` 赋 `src` 再交给 divIcon
+- 统一高度：页面根元素由 `100dvh` 换成 `--app-h`（`100dvh` 减安全区），App 里内容不会被裁掉
+
+
 ## 0.13.14 — 2026-11-28
 
 - 新增**独立下载页 `/download`**：展示 App 版本、安装包大小、更新日期与三步安装说明；手机上点按钮直接下载，电脑上（宽屏 + 精确指针）另给一枚指向本页的二维码，扫码到手机再点下载

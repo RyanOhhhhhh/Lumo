@@ -70,11 +70,27 @@ function photoIcon(pin: MapPin, size: number, count: number): L.DivIcon {
       iconAnchor: [9, 9]
     })
   }
+  // 用 DOM 节点而不是拼 HTML 字符串：App 壳（Capacitor）靠改写 <img src> 的 setter
+  // 把 '/api/...' 换成服务器绝对地址，而 innerHTML 解析不经过 setter，
+  // 拼字符串的话这里会一直去请求壳自己的 origin（https://localhost）→ 全部破图。
+  const body = document.createElement('div')
+  body.className = 'lg-photo-body'
+  const img = document.createElement('img')
+  img.src = pin.thumb_url
+  img.style.width = `${size}px`
+  img.style.height = `${size}px`
+  img.alt = ''
+  body.appendChild(img)
   // 合在一起时右下角挂个数字，告诉用户下面还压着几张
-  const badge = count > 1 ? `<i class="lg-badge">${count}</i>` : ''
+  if (count > 1) {
+    const badge = document.createElement('i')
+    badge.className = 'lg-badge'
+    badge.textContent = String(count)
+    body.appendChild(badge)
+  }
   return L.divIcon({
     className: 'lg-photo',
-    html: `<img src="${pin.thumb_url}" style="width:${size}px;height:${size}px" alt="" />${badge}`,
+    html: body,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2]
   })
@@ -257,7 +273,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  min-height: 100dvh;
+  /* 地图页要正好占满滚动容器剩下的高度，不能再按 100dvh 撑（会超出可视区） */
+  min-height: 100%;
 }
 .page-head {
   display: flex;
@@ -340,7 +357,8 @@ onBeforeUnmount(() => {
 
 @media (max-width: 760px) {
   .map-page {
-    height: 100dvh;
+    /* 手机 / App：高度交给外层滚动容器，地图正好铺满标题以下 */
+    height: 100%;
   }
   .map-wrap {
     flex: 1;
@@ -390,6 +408,11 @@ onBeforeUnmount(() => {
 .lg-photo {
   background: none;
   border: none;
+}
+/* 针内节点的壳：display: contents 让它不参与布局，
+   img 与角标仍像 .lg-photo 的直接子节点一样排（Leaflet 只接受 Element，不能传 Fragment） */
+.lg-photo-body {
+  display: contents;
 }
 .lg-photo img {
   display: block;

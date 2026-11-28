@@ -13,6 +13,17 @@
   --accent: #3d2c1e;
   --accent-soft: #f3ece3;
   --on-accent: #fff7ee;
+
+  /* 系统安全区：网页端两处都是 0，不影响桌面。
+     - App（Capacitor 8）：targetSdk ≥ 35 后 Android 强制 edge-to-edge，
+       Capacitor 的 SystemBars 在 WebView ≥140 且页面有 viewport-fit=cover 时
+       会把安全区以 --safe-area-inset-* 注入 <html>，由页面自己留白。
+     - iOS / 其它：走标准 env(safe-area-inset-*)。
+     --app-h 是「扣掉安全区后的可视高度」，页面根元素用它代替 100dvh，
+     否则内容会顶到状态栏或底部手势条下面。 */
+  --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --app-h: calc(100dvh - var(--safe-top) - var(--safe-bottom));
 }
 
 /* 八套主题：四套暖白系、两套冷色、一套复古胶片、一套暗夜。
@@ -148,6 +159,12 @@ body,
 #app {
   margin: 0;
   min-height: 100%;
+}
+
+/* App 里把状态栏 / 手势条那块让出来（网页端两个变量是 0，这里等于没写） */
+#app {
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
 }
 
 body {

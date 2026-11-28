@@ -4,7 +4,8 @@
 .adm {
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
-  min-height: 100dvh;
+  /* 扣掉 App 安全区的高度（网页端等于 100dvh） */
+  min-height: var(--app-h, 100dvh);
   background: var(--paper, #fdfbf8);
   color: var(--ink, #3d2c1e);
 }
@@ -18,7 +19,7 @@
   gap: 4px;
   position: sticky;
   top: 0;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
 }
 
 .adm-brand {
@@ -437,7 +438,8 @@
 }
 
 .adm-login {
-  min-height: 100dvh;
+  /* 扣掉 App 安全区的高度（网页端等于 100dvh） */
+  min-height: var(--app-h, 100dvh);
   display: grid;
   place-items: center;
   background: var(--paper, #fdfbf8);

@@ -178,9 +178,11 @@ watch(() => route.fullPath, loadMe)
 .shell {
   display: flex;
   /* 整页只让 .main 滚：先把外壳钉成视口高并裁掉溢出，
-     否则窗口那一层还会多出一根几乎全是空白的滚动条 */
-  height: 100dvh;
-  min-height: 100dvh;
+     否则窗口那一层还会多出一根几乎全是空白的滚动条。
+     高度用 --app-h（扣掉 App 的安全区），窄屏时滚动的仍然是 .main，
+     不能改成 overflow: visible——那样就没有滚动容器了，页面会卡在顶部。 */
+  height: var(--app-h, 100dvh);
+  min-height: var(--app-h, 100dvh);
   overflow: hidden;
   background: var(--paper);
 }
@@ -193,7 +195,7 @@ watch(() => route.fullPath, loadMe)
   gap: 26px;
   width: 216px;
   flex: 0 0 216px;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
   padding: 22px 14px 16px;
   background: var(--surface);
   border-right: 1px solid var(--soft);
@@ -321,8 +323,10 @@ watch(() => route.fullPath, loadMe)
 .main {
   flex: 1;
   min-width: 0;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
   overflow-y: auto;
+  /* 滚到底不要把整页（body）一起带着弹，App 里手感更稳 */
+  overscroll-behavior: contain;
 }
 
 @media (max-width: 760px) {
@@ -385,8 +389,12 @@ watch(() => route.fullPath, loadMe)
     display: none;
   }
   .main {
+    /* 窄屏（手机 / App）继续让 .main 当滚动容器：flex 撑满剩下高度，
+       min-height: 0 才能让它在 flex 列里被压到可视高度、进而内部滚动 */
+    flex: 1 1 auto;
+    min-height: 0;
     height: auto;
-    overflow: visible;
+    overflow-y: auto;
   }
 }
 </style>

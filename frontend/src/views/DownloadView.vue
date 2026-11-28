@@ -159,7 +159,8 @@ onMounted(loadReleaseInfo)
 
 <style scoped>
 .dl-page {
-  min-height: 100dvh;
+  /* 裸页（不套 App 外壳）：用扣掉安全区后的高度，App 里不会顶到状态栏 */
+  min-height: var(--app-h, 100dvh);
   display: flex;
   flex-direction: column;
   align-items: center;

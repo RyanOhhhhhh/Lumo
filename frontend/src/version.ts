@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.14'
+export const APP_VERSION = '0.13.15'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.15',
+    date: '2026-11-28',
+    items: [
+      'App 内适配三处：页面按系统安全区留白（状态栏 / 底部手势条不再压住导航和内容）；窄屏下恢复滚动容器，时间轴、设置等长页面能正常上下滑；地图上的照片针改用 DOM 赋值 src，App 壳里缩略图不再全部破图',
+      '顺带：页面根元素高度统一用 --app-h（= 100dvh 减安全区），App 里内容不会被状态栏或手势条裁掉'
+    ]
+  },
   {
     version: '0.13.14',
     date: '2026-11-28',

@@ -442,7 +442,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .compose {
-  min-height: 100dvh;
+  /* 百分比跟着外层滚动容器（App.main）的高度走，写成 100dvh 会多出一截可滚的空白 */
+  min-height: 100%;
   background: var(--paper);
 }
 .bar {
