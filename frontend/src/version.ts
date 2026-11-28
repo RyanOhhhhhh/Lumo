@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.7'
+export const APP_VERSION = '0.13.8'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.8',
+    date: '2026-11-28',
+    items: [
+      '恢复流程不再借用「安装」：以前恢复完会打一遍「安装留光」并重写 compose、重拉镜像，现在只做「启动服务」并以「已从备份恢复，服务已启动」收尾',
+      '部署脚本结尾打印的访问地址优先取 192.168.x，不再把 docker 网桥（172.21.0.1）当成机器地址'
+    ]
+  },
   {
     version: '0.13.7',
     date: '2026-11-28',

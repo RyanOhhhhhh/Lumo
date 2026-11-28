@@ -522,6 +522,28 @@ pull_images() {
 
 # ---------------------------------------------------------------- 四种模式
 
+# 起服务：安装、恢复、升级都会走到这里，避免「恢复」用「安装」的名义打印一屏字
+start_services() {  # $1 = 成功时的结语（可选）
+  if [ ! -f "$COMPOSE_FILE" ]; then
+    write_compose
+    write_caddyfile
+  fi
+  if [ ! -f "$ENV_FILE" ]; then
+    write_env
+  fi
+
+  say "启动服务"
+  compose up -d
+
+  if wait_healthy; then
+    ok "${1:-服务已就绪}"
+    return 0
+  fi
+  warn "没起来，下面是最后 40 行日志："
+  compose logs --tail=40 api || true
+  die "启动失败：先看日志，常见原因是 .env 里填了错的 Key、或 state 目录权限不对"
+}
+
 do_install() {
   say "安装留光 → $DATA_DIR（版本 ${VERSION}，端口 ${PORT}${DOMAIN:+，域名 $DOMAIN}）"
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -542,16 +564,7 @@ do_install() {
     pull_images
   fi
 
-  say "启动"
-  compose up -d
-
-  if wait_healthy; then
-    ok "装好了"
-  else
-    warn "没起来，下面是最后 40 行日志："
-    compose logs --tail=40 api || true
-    die "启动失败：先看日志，常见原因是 .env 里填了错的 Key、或 state 目录权限不对"
-  fi
+  start_services "装好了"
 }
 
 do_update() {
@@ -805,7 +818,8 @@ do_restore() {
   rm -rf "$tmp"
   maybe_chown_state
 
-  do_install
+  # 数据已经就位，这里只需要把服务拉起来（不是「安装」，也不重新生成 compose）
+  start_services "已从备份恢复，服务已启动"
 }
 
 # ---------------------------------------------------------------- 卸载
@@ -913,7 +927,12 @@ case "$MODE" in
 esac
 
 if [ "$MODE" != "backup" ] && [ "$MODE" != "uninstall" ] && [ "$DRY_RUN" -eq 0 ]; then
-  IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  # hostname -I 的第一个地址常常是 docker 网桥（172.21.0.1），打印出来没法用；
+  # 优先取 192.168.*，没有就跳过 docker/回环段再取第一个。
+  IP="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^192\.168\.' | head -n1)"
+  if [ -z "$IP" ]; then
+    IP="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -vE '^(172\.(1[6-9]|2[0-9]|3[01])\.|127\.|::)' | head -n1)"
+  fi
   # 80 端口就不用写出来了
   if [ "$PORT" = "80" ]; then URL_PORT=""; else URL_PORT=":$PORT"; fi
   if [ "$(id -u)" -eq 0 ]; then RUN_PREFIX="sudo "; else RUN_PREFIX="LUMO_NO_SUDO=1 "; fi
