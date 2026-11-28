@@ -1,0 +1,21 @@
+{
+  "name": "liuguang-android",
+  "private": true,
+  "version": "0.0.0",
+  "description": "留光 Android 壳（Capacitor）。界面复用 frontend/dist，版本号见 android/app/build.gradle 的 versionName/versionCode。",
+  "scripts": {
+    "web:build": "npm --prefix frontend run build",
+    "assets:inject": "node android/scripts/inject-assets.mjs",
+    "cap:copy": "cap copy android && node android/scripts/inject-assets.mjs",
+    "cap:sync": "cap sync android && node android/scripts/inject-assets.mjs",
+    "apk:debug": "npm run web:build && npm run cap:copy && cd android && gradlew.bat assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
+    "typescript": "^7.0.2"
+  }
+}
