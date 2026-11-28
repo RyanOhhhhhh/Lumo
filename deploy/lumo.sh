@@ -614,7 +614,9 @@ do_backup() {
 
   # 数据库用 python 的 sqlite3 做一致性快照：直接拷 .db 会拿到写了一半的库，
   # 而且 WAL 里未 checkpoint 的数据会丢。
-  if docker run --rm -i -v "$STATE_DIR:/data:ro" -v "$snap_dir/db:/out" python:3.12-slim \
+  # 注意：不能把 state 挂成 :ro —— WAL 模式下 sqlite 要在同目录建 -shm，
+  # 只读挂载会直接报 “unable to open database file”。
+  if docker run --rm -i -v "$STATE_DIR:/data" -v "$snap_dir/db:/out" python:3.12-slim \
     python - <<'PY'
 import os, sqlite3
 src_path = "/data/liuguang.db"
@@ -627,6 +629,9 @@ dst.close(); src.close()
 print("  数据库快照完成")
 PY
   then
+    # 上面那次以 root 跑，可能顺手改了 -shm/-wal 的属主，交回给容器用户
+    docker run --rm -v "$STATE_DIR:/data" python:3.12-slim \
+      sh -c "chown ${APP_UID}:${APP_UID} /data/liuguang.db* 2>/dev/null || true" >/dev/null 2>&1 || true
     [ -s "$snap_dir/db/liuguang.db" ] || die "快照文件是空的：$snap_dir/db/liuguang.db"
     ok "数据库快照完成（$(du -h "$snap_dir/db/liuguang.db" | cut -f1)）"
   else
@@ -669,6 +674,18 @@ do_restore() {
   if [ "$DRY_RUN" -eq 1 ]; then
     printf '  [dry-run] 会把 %s 解包到 %s\n' "$RESTORE_FILE" "$STATE_DIR"
     return 0
+  fi
+
+  # state 里原来的文件归容器用户（10001），当前账号删不动也写不进，
+  # 连备份（SQLite 要在同目录建 -shm）都会失败——先把它交还给自己，
+  # 恢复完最后再交回去（maybe_chown_state）。
+  if [ "$(id -u)" -ne 0 ] && [ -d "$STATE_DIR" ]; then
+    local me
+    me="$(id -u):$(id -g)"
+    if docker image inspect python:3.12-slim >/dev/null 2>&1 || docker pull python:3.12-slim >/dev/null 2>&1; then
+      docker run --rm -v "$STATE_DIR:/s" python:3.12-slim chown -R "$me" /s >/dev/null 2>&1 \
+        && ok "已把 $STATE_DIR 临时交还给 $(id -un)（恢复完再交回 uid ${APP_UID}）"
+    fi
   fi
 
   if [ -d "$STATE_DIR" ] && [ -n "$(ls -A "$STATE_DIR" 2>/dev/null)" ]; then

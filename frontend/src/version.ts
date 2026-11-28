@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.2'
+export const APP_VERSION = '0.13.3'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.3',
+    date: '2026-11-28',
+    items: [
+      '修掉恢复前自动备份失败（只读挂载让 SQLite 建不了 -shm，报 unable to open database file）',
+      '修掉恢复时删不掉旧数据库（文件归容器用户，当前账号没写权限）'
+    ]
+  },
   {
     version: '0.13.2',
     date: '2026-11-28',
