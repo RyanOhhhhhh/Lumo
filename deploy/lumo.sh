@@ -330,7 +330,7 @@ cert_expiry_hint() {
   command -v openssl >/dev/null 2>&1 || return 0
   local end
   end=$(openssl x509 -in "$TLS_CERT" -noout -enddate 2>/dev/null | sed 's/^notAfter=//')
-  [ -n "$end" ] && note "证书到期时间：${end}（手动证书不会自动续，到期前记得换新的放进 $DATA_DIR/certs/）"
+  [ -n "$end" ] && warn "证书到期时间：${end}（手动证书不会自动续，到期前记得换新的放进 $DATA_DIR/certs/）"
   return 0
 }
 
