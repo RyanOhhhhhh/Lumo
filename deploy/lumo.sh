@@ -549,7 +549,9 @@ do_update() {
   fi
 
   say "切换版本"
-  compose up -d
+  # --force-recreate：改过 .env（例如补 AMAP_KEY / DEEPSEEK_API_KEY）但版本号没变时，
+  # compose 不会认为需要重建容器，env 就一直是旧的 —— 这里强制重建一次。
+  compose up -d --force-recreate
 
   if wait_healthy; then
     ok "升级完成，后端版本 $(cat "$VERSION_FILE")"
@@ -562,7 +564,7 @@ do_update() {
     VERSION="$prev"
     write_compose
     compose pull api web || true
-    compose up -d || true
+    compose up -d --force-recreate || true
     if wait_healthy; then
       warn "已回滚到 $prev"
     else
