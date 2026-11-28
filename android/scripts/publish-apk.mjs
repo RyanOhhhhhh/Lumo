@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
- * 把打好的 App 包同步到 NAS（Ryan 的 Z: 盘 = \\192.168.31.5\团队文件-年糕）。
+ * 把打好的 App 包同步到 NAS（Ryan 的 NAS = \\192.168.31.5，归档在「团队文件-可乐」）。
+ *
+ * 注意：Z:（团队文件-年糕）对办公机是只读的，写不进去，所以默认目标改成可写的 Y:。
  *
  * 用法：
  *   node android/scripts/publish-apk.mjs                 # 同步 debug 包
  *   node android/scripts/publish-apk.mjs --release       # 同步 release 包（如有）
  *   node android/scripts/publish-apk.mjs --dir X:\某处    # 临时换个目标目录
  *
- * 目标目录优先级：--dir > 环境变量 LUMO_NAS_APK > 默认 Z:\留光\apk
+ * 目标目录优先级：--dir > 环境变量 LUMO_NAS_APK > 默认 Y:\留光\apk
  *
  * 做的事：
  *   1. 从 android/app/build.gradle 读 versionName / versionCode（App 版本独立于项目版本）；
@@ -58,7 +60,7 @@ if (!fs.existsSync(apkPath)) {
   process.exit(1);
 }
 
-const destDir = dirArg || process.env.LUMO_NAS_APK || 'Z:\\留光\\apk';
+const destDir = dirArg || process.env.LUMO_NAS_APK || 'Y:\\留光\\apk';
 const destDrive = path.parse(path.resolve(destDir)).root;
 if (!fs.existsSync(destDrive)) {
   console.error(
