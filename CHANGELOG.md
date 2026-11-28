@@ -15,6 +15,16 @@
 
 ---
 
+## 0.13.18 — 2026-11-28
+
+App 0.1.3 上又发现两处 + 一个手机端新功能：
+
+- **详情页地图针脚破图**：`EntryDetailView.vue` 里把 `<img src="${thumb}">` 拼成字符串交给 `L.divIcon`，壳只改写属性赋值 / fetch / XHR.open，`innerHTML` 里的相对地址落在 `https://localhost` → 破图。改成 `createElement('img')` + 赋 `src`（和地图页 `photoIcon()` 同一套办法），并补了 `.lg-photo` / `.lg-pin` 的样式
+- **图库分组改用颜色条**：同一条记录的照片原来只在第一张角上挂「N 张」，不够显眼。现在每组是一个圆角条：组色 5px 底线 + 12% 同色底纹 + 同色细描边，张数写在条尾（`--run` 变量本来就跟着 `entry_id` 走，同一条记录永远是同一个颜色）
+- **手机端拍照**：记录页照片横滑的最后加了一块「拍照」砖（`<input type="file" accept="image/*" capture="environment">`），触发系统相机，拍完走同一个 `onPick`，EXIF 时间地点照旧自动带出；`(hover: hover) and (pointer: fine)` 的设备上隐藏这块砖，桌面端仍是选图
+
+---
+
 ## 0.13.17 — 2026-11-28
 
 App 0.1.2 在手机上登录一直卡在「请稍候…」，这一版查清并换掉出问题的网络栈：

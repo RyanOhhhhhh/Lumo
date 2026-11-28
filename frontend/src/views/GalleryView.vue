@@ -246,7 +246,7 @@ onBeforeUnmount(() => {
             :title="`同一条记录的 ${run.items.length} 张`"
           >
             <button
-              v-for="(item, photoIndex) in run.items"
+              v-for="item in run.items"
               :key="item.id"
               type="button"
               class="cell"
@@ -262,12 +262,10 @@ onBeforeUnmount(() => {
                 @error="markFailed(item.id)"
               />
               <span v-else class="broken">照片读不出来</span>
-              <!-- 角标只挂在这一组的第一张上，表示「这条记录一共几张」；
-                   以前每张都挂同一个数字，看起来像每张都是 3 张 -->
-              <span v-if="photoIndex === 0 && run.items.length > 1" class="badge">
-                {{ run.items.length }} 张
-              </span>
             </button>
+            <!-- 同一条记录的几张照片靠这条同色底边 + 淡底纹成组；
+                 张数写在组的末尾（之前挂在照片角上的角标不够明显） -->
+            <span v-if="run.items.length > 1" class="run-count">{{ run.items.length }} 张</span>
           </div>
         </div>
       </section>
@@ -401,9 +399,24 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding-bottom: 7px;
-  border-bottom: 3px solid var(--run, var(--line));
-  border-radius: 2px;
+  padding: 6px 6px 9px;
+  border-radius: 10px;
+  /* 淡底纹先给一层不依赖 color-mix 的底色，支持的浏览器再叠上组色 */
+  background: rgba(61, 44, 30, 0.04);
+  background: color-mix(in srgb, var(--run, var(--line)) 12%, transparent);
+  border-bottom: 5px solid var(--run, var(--line));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--run, var(--line)) 22%, transparent);
+}
+/* 组的张数：贴在色条右边，颜色跟着这一组的线走 */
+.run-count {
+  margin-left: auto;
+  align-self: flex-end;
+  padding-left: 6px;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--run, var(--faint));
+  font-weight: 600;
+  white-space: nowrap;
 }
 .cell {
   position: relative;
@@ -433,17 +446,6 @@ onBeforeUnmount(() => {
   height: 100%;
   font-size: 12px;
   color: var(--faint);
-}
-.badge {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(61, 44, 30, 0.66);
-  color: var(--on-accent);
-  font-size: 11px;
-  line-height: 16px;
 }
 .more {
   display: flex;

@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.17'
+export const APP_VERSION = '0.13.18'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.18',
+    date: '2026-11-28',
+    items: [
+      '记录详情页的地图针脚修好了：原来把 `<img src>` 拼成字符串交给 Leaflet 的 divIcon，App 壳里 innerHTML 不会被改写、相对地址落到 https://localhost 就破图；改成 createElement + 赋 src，和地图页一致',
+      '图库里的「同一条记录」改用颜色条分组：每条记录的几张照片共用一条加粗的组色底线 + 淡色底纹，张数写在这条色条的末尾；原来挂在照片角上的「N 张」角标不够明显',
+      '记录页新增「拍照」砖（手机端才显示）：点开直接进系统相机，拍完自动进待发布照片，EXIF 时间地点照旧自动带出'
+    ]
+  },
   {
     version: '0.13.17',
     date: '2026-11-28',

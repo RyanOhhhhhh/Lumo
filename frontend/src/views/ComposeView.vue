@@ -383,6 +383,22 @@ onBeforeUnmount(() => {
           ＋
           <input type="file" accept="image/*" multiple hidden @change="onPick" />
         </label>
+        <!-- 手机端拍照：capture 让 WebView 直接开系统相机，拍完落进同一个 onPick（EXIF 时间地点照旧自动带出）。
+             桌面浏览器会忽略 capture，退化成普通的选图，所以细指针设备上把这个砖藏起来。 -->
+        <label class="add shoot" title="拍一张照片">
+          <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+            <path
+              d="M9 4.5 7.8 6H5.5A2.5 2.5 0 0 0 3 8.5v9A2.5 2.5 0 0 0 5.5 20h13a2.5 2.5 0 0 0 2.5-2.5v-9A2.5 2.5 0 0 0 18.5 6h-2.3L15 4.5Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+            />
+            <circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="1.6" />
+          </svg>
+          <em>拍照</em>
+          <input type="file" accept="image/*" capture="environment" hidden @change="onPick" />
+        </label>
       </div>
 
       <p v-if="draftHint" class="draft-hint">
@@ -564,6 +580,24 @@ onBeforeUnmount(() => {
   color: var(--faint);
   font-size: 24px;
   cursor: pointer;
+}
+/* 拍照砖：竖排「相机图标 + 拍照」，只在触屏/手机（粗指针）上出现 */
+.add.shoot {
+  gap: 2px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface, var(--soft));
+  border: 1px dashed var(--line);
+}
+.add.shoot em {
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .add.shoot {
+    display: none;
+  }
 }
 textarea {
   width: 100%;
