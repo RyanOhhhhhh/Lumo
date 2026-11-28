@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.6'
+export const APP_VERSION = '0.13.7'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.7',
+    date: '2026-11-28',
+    items: [
+      '恢复不再要求手打 --restore-file：自动列出「脚本同目录」与「数据目录的 backups」里的 lumo-backup-*.tar.gz（大小、时间、位置），按序号选；只有一个包也会问一次',
+      '加了个下载小工具 deploy/download.sh：raw.githubusercontent.com 连不上时按 GitHub API → raw → gh-proxy → jsDelivr 依次试'
+    ]
+  },
   {
     version: '0.13.6',
     date: '2026-11-28',

@@ -112,6 +112,10 @@ done
 
 DATA_DIR="${DATA_DIR%/}"
 
+# 脚本自己所在的目录：恢复时除了数据目录里的 backups/，也在这里找 lumo-backup-*.tar.gz
+# （用户会把备份包和脚本放在一起，比如 /home/lumo/lumo-backup-20261128-051823.tar.gz）
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" >/dev/null 2>&1 && pwd)"
+
 # compose 项目名决定容器名（lumo-api-1 ...）。默认按数据目录取名：
 # 默认目录用 lumo，其它目录用 lumo-<目录名>，这样在同一台机器上试装不会顶掉正式站。
 resolve_project() {
@@ -666,8 +670,74 @@ PY
   echo "  当前备份：$(ls -1 "$BACKUP_DIR"/lumo-backup-*.tar.gz 2>/dev/null | wc -l) 份"
 }
 
+pick_restore_file() {
+  # 显式给 --restore-file 就不问
+  [ -n "$RESTORE_FILE" ] && return 0
+
+  local -a cands=()
+  local -A seen=()
+  local d f
+
+  # 先看脚本所在目录（通常 /home/lumo），再看数据目录的 backups/
+  for d in "$SCRIPT_DIR" "$BACKUP_DIR"; do
+    [ -d "$d" ] || continue
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      [ -n "${seen[$f]:-}" ] && continue
+      seen[$f]=1
+      cands+=("$f")
+    done < <(ls -1t "$d"/lumo-backup-*.tar.gz 2>/dev/null)
+  done
+
+  if [ "${#cands[@]}" -eq 0 ]; then
+    printf '\n'
+    die "没找到备份包。找过这两处：
+    $SCRIPT_DIR/lumo-backup-*.tar.gz
+    $BACKUP_DIR/lumo-backup-*.tar.gz
+  把包放到脚本旁边，或者用 --mode restore --restore-file /path/to/包.tar.gz 指定"
+  fi
+
+  # 按修改时间从新到旧排
+  local sorted
+  sorted="$(printf '%s\n' "${cands[@]}" | while IFS= read -r p; do printf '%s\t%s\n' "$(stat -c %Y "$p" 2>/dev/null || echo 0)" "$p"; done | sort -rn | cut -f2-)"
+  cands=()
+  while IFS= read -r f; do [ -n "$f" ] && cands+=("$f"); done <<< "$sorted"
+
+  printf '\n  找到 %d 个备份包：\n\n' "${#cands[@]}"
+  local i=1 size when
+  for f in "${cands[@]}"; do
+    size="$(du -h "$f" 2>/dev/null | cut -f1)"
+    when="$(date -r "$f" '+%Y-%m-%d %H:%M' 2>/dev/null || echo '?')"
+    printf '    %d) %s\n       %s · %s · %s\n' "$i" "$(basename "$f")" "${size:-?}" "$when" "$(dirname "$f")"
+    i=$((i + 1))
+  done
+  printf '\n'
+
+  if [ -r /dev/tty ]; then
+    local pick=""
+    while :; do
+      printf '  恢复第几个？[1-%d，直接回车 = 1]: ' "${#cands[@]}"
+      read -r pick </dev/tty || pick=""
+      [ -z "$pick" ] && pick=1
+      if [[ "$pick" =~ ^[0-9]+$ ]] && [ "$pick" -ge 1 ] && [ "$pick" -le "${#cands[@]}" ]; then
+        RESTORE_FILE="${cands[$((pick - 1))]}"
+        break
+      fi
+      printf '  只能填 1 到 %d 之间的数字\n' "${#cands[@]}"
+    done
+  elif [ "${#cands[@]}" -eq 1 ]; then
+    RESTORE_FILE="${cands[0]}"
+    warn "当前没有终端可选，只有这一个候选，就用它"
+  else
+    die "有 ${#cands[@]} 个备份包，但当前没有终端可选，请用 --restore-file 指定"
+  fi
+
+  ok "选了：$RESTORE_FILE"
+}
+
 do_restore() {
   say "恢复"
+  pick_restore_file
   [ -n "$RESTORE_FILE" ] || die "要指定 --restore-file /path/to/lumo-backup-xxx.tar.gz"
   [ -f "$RESTORE_FILE" ] || die "找不到备份文件：$RESTORE_FILE"
 

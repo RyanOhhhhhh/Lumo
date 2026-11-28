@@ -15,6 +15,11 @@
 
 ---
 
+## 0.13.7 — 2026-11-28
+
+- `--mode restore` 不再逼你手打 `--restore-file`：自动扫描「脚本所在目录」与「数据目录的 `backups/`」里的 `lumo-backup-*.tar.gz`，按时间从新到旧列成带序号的清单（包名、大小、修改时间、在哪个目录），选第几个就恢复哪个；**只有一个包也会问一次**，回车默认第 1 个
+- 新增 `deploy/download.sh`：下载 `lumo.sh` 的小工具，按 GitHub API → raw → gh-proxy → jsDelivr 依次试，并在下载后校验它确实是脚本（`raw.githubusercontent.com` 在国内经常 `Connection reset`）
+
 ## 0.13.6 — 2026-11-28
 
 - 卸载先问一次「怎么卸」：**1 = 只卸服务、保留数据**，**2 = 连数据库与照片一起删**（回车默认 1，`--yes` 非交互也按 1，`--purge` 直接跳过这问）
