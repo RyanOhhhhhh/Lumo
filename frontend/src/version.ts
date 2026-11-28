@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.0'
+export const APP_VERSION = '0.13.1'
 
 export interface Release {
   version: string
@@ -26,6 +26,16 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.1',
+    date: '2026-11-28',
+    items: [
+      '安装时会问你要两个 Key（高德 / DeepSeek），回车可跳过，之后改 .env 再升级也能补',
+      '备份默认连 .env 一起打包，换机器搬一个压缩包就够；不想带密钥用 --no-secrets',
+      '恢复直接把压缩包吃进去，不用解压；备份里有 .env 就覆盖（旧的存成 .env.bak-时间）',
+      '修掉「备份其实没带上 .env」的静默失败（GNU tar 不能往压缩包追加）'
+    ]
+  },
   {
     version: '0.13.0',
     date: '2026-11-28',

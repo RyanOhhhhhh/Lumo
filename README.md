@@ -140,13 +140,25 @@ sudo bash lumo.sh
 sudo bash lumo.sh --mode install                 # 装到 /home/lumo/lumo-data，80 端口
 sudo bash lumo.sh --mode install --port 8080     # 换个端口
 sudo bash lumo.sh --mode install --domain lumo.example.com   # 开 HTTPS（需要 443 可用）
-sudo bash lumo.sh --mode update --version 0.13.0 # 升级（先自动备份，失败自动回滚）
-sudo bash lumo.sh --mode backup                  # 备份（默认不含 .env）
+sudo bash lumo.sh --mode update --version 0.13.1 # 升级（先自动备份，失败自动回滚）
+sudo bash lumo.sh --mode backup                  # 备份（默认连 .env 一起打进去）
+sudo bash lumo.sh --mode backup --no-secrets     # 备份但不含 .env（密钥要另存）
 sudo bash lumo.sh --mode restore --restore-file /path/backup.tar.gz
 sudo bash lumo.sh --mode uninstall               # 停服务、删容器与镜像，数据保留
 sudo bash lumo.sh --mode uninstall --purge       # 连数据与备份一起删
 sudo bash lumo.sh --dry-run                      # 只看它打算干什么
 ```
+
+安装时会问你两个 Key（都可以直接回车留空，之后改 `.env` 再 `--mode update` 补上）：
+
+| 变量 | 干什么用 | 不填的后果 |
+| --- | --- | --- |
+| `AMAP_KEY` | 高德 Web 服务 Key，把坐标反查成「三坊七巷 鼓楼区 福州市 福建省」 | 地点名不显示（其余正常） |
+| `DEEPSEEK_API_KEY` | DeepSeek Key，AI 日报/周报/月报/年报 | 报告页提示「还没有配置 Key」 |
+
+非交互（脚本/CI）可以把它们当环境变量传进去：`AMAP_KEY=xxx DEEPSEEK_API_KEY=yyy sudo -E bash lumo.sh --mode install --yes`。
+
+**备份是一个 `tar.gz` 包，默认含 `.env`**（JWT_SECRET、管理员初始密码、上面两个 Key 都在里面），所以换机器只需要搬这一个包：`--mode restore --restore-file 那个包` 一步到位，不用自己解压。代价是这个包等于密码，别丢别外传；不想让它带密钥就加 `--no-secrets`。恢复时若本机已有 `.env`，会先存成 `.env.bak-<时间戳>` 再覆盖。
 
 **用项目账号跑（不需要 sudo）**：只要这个账号在 `docker` 组里、数据目录归它，脚本会自动不提权（建容器、绑 80 端口都是 docker 干的）。也可以显式关掉提权：
 

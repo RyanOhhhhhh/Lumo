@@ -17,7 +17,7 @@
 #   --port 80                              Caddy 对外端口
 #   --domain lumo.example.com              给了域名就开 HTTPS（需要 443 可用）
 #   --restore-file /path/backup.tar.gz     恢复用
-#   --with-secrets                         备份里包含 .env（默认不含）
+#   --no-secrets                           备份里不含 .env（默认包含，密钥跟着备份走）
 #   --purge                                 卸载时连数据与备份一起删（默认只删服务，留数据）
 #   --build                                不拉镜像，在当前目录构建（需要源码）
 #   --yes                                  不问确认
@@ -27,8 +27,8 @@
 #   1. 数据与配置全部落在 --data-dir 一个目录里，换机器只搬它；
 #   2. 默认从 GHCR 拉镜像，目标机不构建——4 GB 内存的小盒子也能部署；
 #      --build 是应急出口，需要源码在当前目录或 --src-dir 指向的目录；
-#   3. 备份默认不含 .env（里面有 JWT_SECRET / AMAP_KEY / DEEPSEEK_API_KEY），
-#      要整机迁移时显式加 --with-secrets，并把那份备份当密码保管；
+#   3. 备份默认**包含** .env（JWT_SECRET / AMAP_KEY / DEEPSEEK_API_KEY），这样换机器只搬一个包就够；
+#      代价是备份包本身等于密码，别丢别外传；不想带就加 --no-secrets；
 #   4. 升级前先自动备份，升级后健康检查不过就自动回滚到上一个版本；
 #   5. 容器里后端跑在 uid 10001，state 目录必须归它，否则数据库建不出来。
 
@@ -44,7 +44,7 @@ VERSION="latest"
 IMAGE_OWNER="ryanohhhhhh"
 PROJECT=""          # 空 = 按数据目录自动取名（见 resolve_project）
 RESTORE_FILE=""
-WITH_SECRETS=0
+WITH_SECRETS=1
 BUILD_LOCAL=0
 NO_PULL=0
 SRC_DIR="$(pwd)"
@@ -99,6 +99,7 @@ while [ $# -gt 0 ]; do
     --restore-file) RESTORE_FILE="${2:?}"; shift 2;;
     --src-dir)    SRC_DIR="${2:?}"; shift 2;;
     --with-secrets) WITH_SECRETS=1; shift;;
+    --no-secrets) WITH_SECRETS=1; shift;;
     --purge)      PURGE=1; shift;;
     --build)      BUILD_LOCAL=1; shift;;
     --no-pull)    NO_PULL=1; shift;;
@@ -385,9 +386,23 @@ write_env() {
     ok "已有 .env，保留不动（$ENV_FILE）"
     return 0
   fi
-  local secret admin_pw
+  local secret admin_pw amap_key deepseek_key
   secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
   admin_pw=$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 12)
+
+  # 两个外部 API 的 Key：优先取环境变量（自动化），否则交互式问一次（可以留空）
+  amap_key="${AMAP_KEY:-}"
+  deepseek_key="${DEEPSEEK_API_KEY:-}"
+  if [ -z "$amap_key" ] && [ -z "$deepseek_key" ] && [ "$ASSUME_YES" -eq 0 ] && [ -r /dev/tty ]; then
+    echo
+    echo "  两个外部 API（都可以先留空，之后编辑 $ENV_FILE 再 --mode update 补上）"
+    printf '  高德 Web 服务 Key（地点反查要它，留空则地点名不显示）：'
+    read -r amap_key </dev/tty || amap_key=""
+    printf '  DeepSeek API Key（AI 日报/周报要它，留空则报告页提示没配）：'
+    read -r deepseek_key </dev/tty || deepseek_key=""
+    echo
+  fi
+
   cat >"$ENV_FILE" <<EOF
 # 由 lumo.sh 首次安装生成；密钥只在这里出现，不要提交进仓库。
 # 换了这台机器要接着用老数据的话，把这一份拷过去即可。
@@ -402,9 +417,9 @@ ADMIN_PASSWORD=${admin_pw}
 ADMIN_NICKNAME=Ryan
 
 # 地点解析（高德 Web 服务 Key）：不填只是地点显示不出来
-AMAP_KEY=
+AMAP_KEY=${amap_key}
 # AI 回顾：不填只是报告页报「没配 Key」
-DEEPSEEK_API_KEY=
+DEEPSEEK_API_KEY=${deepseek_key}
 DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
 DEEPSEEK_MODEL=deepseek-flash
 
@@ -419,7 +434,8 @@ CORS_ORIGINS=
 EOF
   chmod 600 "$ENV_FILE"
   printf '\n  管理员账号：ryan / %s\n  已写入 %s（权限 600）\n' "$admin_pw" "$ENV_FILE"
-  printf '  高德与 DeepSeek 的 Key 请编辑这个文件补上，然后 --mode update 生效\n'
+  if [ -n "$amap_key" ]; then ok "已写入高德 Key"; else warn "高德 Key 留空：地点名不会显示（之后可补）"; fi
+  if [ -n "$deepseek_key" ]; then ok "已写入 DeepSeek Key"; else warn "DeepSeek Key 留空：AI 报告不可用（之后可补）"; fi
 }
 
 prepare_dirs() {
@@ -614,22 +630,26 @@ PY
   fi
 
   # 照片等文件照搬，但排除数据库本体（用上面的快照代替，避免不一致）
-  (
-    cd "$STATE_DIR"
-    tar -czf "$archive" \
-      --exclude='./liuguang.db' \
-      --exclude='./liuguang.db-wal' \
-      --exclude='./liuguang.db-shm' \
-      -C "$STATE_DIR" . \
-      -C "$snap_dir" db
-  )
-  if [ "$WITH_SECRETS" -eq 1 ]; then
-    tar -rf "$archive" -C "$DATA_DIR" ".env" 2>/dev/null || warn "加 .env 失败，这份备份里没有密钥"
+  # .env 直接并进同一次 tar：GNU tar 不能往 .tar.gz 里追加（Cannot update compressed archives）
+  local extra=()
+  if [ "$WITH_SECRETS" -eq 1 ] && [ -f "$ENV_FILE" ]; then
+    extra=(-C "$DATA_DIR" ".env")
   fi
+  tar -czf "$archive" \
+    --exclude='./liuguang.db' \
+    --exclude='./liuguang.db-wal' \
+    --exclude='./liuguang.db-shm' \
+    -C "$STATE_DIR" . \
+    -C "$snap_dir" db \
+    ${extra[@]+"${extra[@]}"}
   rm -rf "$snap_dir"
 
   ok "备份完成：$archive（$(du -h "$archive" | cut -f1)）"
-  [ "$WITH_SECRETS" -eq 1 ] && warn "这份备份包含 .env（密钥），请当密码一样保管"
+  if [ "$WITH_SECRETS" -eq 1 ] && [ -f "$ENV_FILE" ]; then
+    warn "这份备份包含 .env（JWT 与两个 API Key），请当密码一样保管"
+  else
+    warn "按 --no-secrets 生成：不含密钥，换机器要自己填 .env"
+  fi
 
   # 只留最近 N 份
   ls -1t "$BACKUP_DIR"/lumo-backup-*.tar.gz 2>/dev/null | tail -n "+$((KEEP_BACKUPS + 1))" | xargs -r rm -f
@@ -671,16 +691,21 @@ do_restore() {
   # state 里的照片与目录（含 ./ 前缀）
   ( cd "$tmp" && tar -cf - --exclude='./db' . ) | ( cd "$STATE_DIR" && tar --no-same-owner -xf - )
   if [ -f "$tmp/.env" ]; then
+    # 备份里带配置就一起恢复（API Key、JWT、管理员初始密码都在里面），
+    # 先把本机现有的留一份 .env.bak-<时间戳>，不静默覆盖。
     if [ -f "$ENV_FILE" ]; then
-      warn "备份里带 .env，但本机已有配置，保留本机的（要覆盖就手动比对：$ENV_FILE）"
-    else
-      cp -f "$tmp/.env" "$ENV_FILE"
-      chmod 600 "$ENV_FILE"
-      ok "已恢复 .env"
+      local keep="$ENV_FILE.bak-$(date +%Y%m%d-%H%M%S)"
+      cp -f "$ENV_FILE" "$keep" && ok "已备份本机原配置：$keep"
     fi
+    cp -f "$tmp/.env" "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+    ok "已恢复 .env（JWT、管理员密码与两个 API Key 都跟着回来了）"
   elif [ ! -f "$ENV_FILE" ]; then
     warn "备份里没有 .env，会新生成一份：JWT_SECRET 变了（所有人要重新登录），"
     warn "ADMIN_PASSWORD 只在「库里还没有这个账号」时生效——已有账号的密码以数据库为准"
+    warn "两个 API Key 也要重新填（备份是用 --no-secrets 打的）"
+  else
+    warn "备份里没有 .env，保留本机现有配置"
   fi
   rm -rf "$tmp"
   maybe_chown_state
