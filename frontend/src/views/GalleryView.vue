@@ -3,13 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { localParts, type GalleryItem } from '../api'
-import {
-  ensureGallery,
-  gallery,
-  galleryItems,
-  loadMoreGallery,
-  photoCountByEntry
-} from '../galleryStore'
+import { ensureGallery, gallery, galleryItems, loadMoreGallery } from '../galleryStore'
 import { dateTimeText } from '../settings'
 
 const router = useRouter()
@@ -91,11 +85,6 @@ const groups = computed<MonthGroup[]>(() => {
   return out
 })
 
-const counts = computed(() => {
-  gallery.version
-  return photoCountByEntry()
-})
-
 /**
  * 首屏不只铺满屏：按「月份」切窗口。
  * 规则：最近 3 个月一定整月显示；之后按月累积，直到再加一个月就超过 60 张为止。
@@ -129,10 +118,6 @@ const active = computed(() => (activeIndex.value >= 0 ? shownItems.value[activeI
 const viewerCount = computed(() =>
   active.value ? `${activeIndex.value + 1} / ${shownItems.value.length}` : ''
 )
-
-function photoCount(item: GalleryItem): number {
-  return counts.value.get(item.entry_id) ?? 1
-}
 
 /** 打开大图：顺手把前后两张的 display 版预取进浏览器缓存，左右翻不转圈 */
 function warm(index: number) {
@@ -192,6 +177,30 @@ function onKey(event: KeyboardEvent) {
   else if (event.key === 'ArrowRight') step(-1)
 }
 
+/* ---------- 手指左右滑：手机上没键盘，光有两侧的 ‹ › 按钮不好点 ---------- */
+let swipeStart: { x: number; y: number } | null = null
+
+function onTouchStart(event: TouchEvent) {
+  if (event.touches.length !== 1) {
+    swipeStart = null
+    return
+  }
+  swipeStart = { x: event.touches[0].clientX, y: event.touches[0].clientY }
+}
+
+function onTouchEnd(event: TouchEvent) {
+  if (!swipeStart) return
+  const touch = event.changedTouches[0]
+  const dx = touch.clientX - swipeStart.x
+  const dy = touch.clientY - swipeStart.y
+  swipeStart = null
+  // 竖着滑（看图上下沿）和轻点都不要误判成翻页
+  if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.2) return
+  // 左滑＝往后翻（更早的一张），右滑＝往前翻
+  if (dx < 0) step(1)
+  else step(-1)
+}
+
 onMounted(async () => {
   window.addEventListener('keydown', onKey)
   await ensureGallery()
@@ -237,7 +246,7 @@ onBeforeUnmount(() => {
             :title="`同一条记录的 ${run.items.length} 张`"
           >
             <button
-              v-for="item in run.items"
+              v-for="(item, photoIndex) in run.items"
               :key="item.id"
               type="button"
               class="cell"
@@ -253,7 +262,11 @@ onBeforeUnmount(() => {
                 @error="markFailed(item.id)"
               />
               <span v-else class="broken">照片读不出来</span>
-              <span v-if="photoCount(item) > 1" class="badge">{{ photoCount(item) }}</span>
+              <!-- 角标只挂在这一组的第一张上，表示「这条记录一共几张」；
+                   以前每张都挂同一个数字，看起来像每张都是 3 张 -->
+              <span v-if="photoIndex === 0 && run.items.length > 1" class="badge">
+                {{ run.items.length }} 张
+              </span>
             </button>
           </div>
         </div>
@@ -266,9 +279,18 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="active" class="viewer" @click.self="close">
+    <div
+      v-if="active"
+      class="viewer"
+      @click.self="close"
+      @touchstart.passive="onTouchStart"
+      @touchend="onTouchEnd"
+    >
       <div class="viewer-bar">
-        <span class="counter">{{ viewerCount }}</span>
+        <span class="counter">
+          {{ viewerCount }}
+          <em class="swipe-hint">左右滑动也可以翻</em>
+        </span>
         <button class="icon" type="button" aria-label="关闭" @click="close">✕</button>
       </div>
 
@@ -472,6 +494,14 @@ onBeforeUnmount(() => {
   letter-spacing: 0.02em;
   opacity: 0.8;
 }
+/* 手指滑动的提示：只在窄屏出现，桌面有键盘和箭头不需要 */
+.swipe-hint {
+  display: none;
+  margin-left: 10px;
+  font-style: normal;
+  font-size: 11.5px;
+  opacity: 0.6;
+}
 .icon {
   border: none;
   background: none;
@@ -504,15 +534,19 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
+  /* 大图几乎占满屏宽时，两侧按钮会被图盖住（手机上就点不到）：
+     抬到图上面一层，底色也加深一点，方便看清 */
+  z-index: 4;
   width: 46px;
   height: 46px;
   border: none;
   border-radius: 50%;
-  background: rgba(255, 247, 238, 0.16);
+  background: rgba(20, 14, 8, 0.55);
   color: var(--on-accent);
   font-size: 26px;
   line-height: 1;
   cursor: pointer;
+  backdrop-filter: blur(4px);
 }
 .nav:hover {
   background: rgba(255, 247, 238, 0.28);
@@ -581,8 +615,21 @@ onBeforeUnmount(() => {
     grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
     gap: 4px;
   }
+  /* 以前这里把两侧箭头 display:none 了，以为手机上能左右滑——其实滑不动，
+     结果大图翻开就只能退出重进。现在箭头留着（小一号、往里靠），滑动也支持。 */
   .nav {
-    display: none;
+    width: 40px;
+    height: 40px;
+    font-size: 22px;
+  }
+  .nav.left {
+    left: 10px;
+  }
+  .nav.right {
+    right: 10px;
+  }
+  .swipe-hint {
+    display: inline;
   }
   .stage .big,
   .stage {

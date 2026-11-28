@@ -145,6 +145,20 @@ function clearLocation() {
   locSource.value = null
 }
 
+/** 定位失败时别把浏览器的英文原文丢给用户看：按错误码说人话 + 给出替代路径 */
+function locateErrorText(err: GeolocationPositionError) {
+  if (err.code === err.PERMISSION_DENIED) {
+    return '定位权限没给。手机「设置 → 应用 → 留光 → 权限」里允许使用位置，再点一次；也可以直接在下面「在地图上选点」。'
+  }
+  if (err.code === err.POSITION_UNAVAILABLE) {
+    return '暂时拿不到位置，换到窗边或室外再试；也可以「在地图上选点」。'
+  }
+  if (err.code === err.TIMEOUT) {
+    return '定位超时了，再点一次；也可以「在地图上选点」。'
+  }
+  return `定位失败：${err.message}`
+}
+
 function locateDevice() {
   if (!navigator.geolocation) {
     error.value = '这个浏览器不支持定位，可以在地图上选点'
@@ -163,7 +177,7 @@ function locateDevice() {
       if (insecureContext.value) {
         error.value = '通过局域网 http 打开时浏览器禁止定位（安全限制）。用「在地图上选点」即可，或改用带 HTTPS 的访问方式。'
       } else {
-        error.value = `定位失败：${err.message}`
+        error.value = locateErrorText(err)
       }
     },
     { enableHighAccuracy: true, timeout: 10_000 }
@@ -640,7 +654,9 @@ textarea:focus {
 }
 .time-field input {
   flex: 1;
-  min-width: 140px;
+  /* 原生日期时间的「最小内容宽度」是整串日期+时间，压不下去就会把整行顶出去；
+     交给下面的窄屏规则让它独占一行 */
+  min-width: 0;
 }
 /* 没选时间时，浏览器原生会显示「年/月/日 --:--」，太丑：把字隐掉，盖一层「现在」 */
 .time-input {
@@ -652,6 +668,7 @@ textarea:focus {
 }
 .time-input input {
   width: 100%;
+  min-width: 0;
 }
 .time-input.blank input {
   color: transparent;
@@ -744,6 +761,33 @@ textarea:focus {
   line-height: 1.6;
   color: var(--faint);
 }
+/* 手机窄屏：标签独占一行，时间输入框独占一行。
+   原生 datetime-local 要把「年月日 + 时分」整串显示出来，横排时会被
+   「现在 / 清除」两个按钮挤掉分钟，所以这一档改成上下列。 */
+@media (max-width: 560px) {
+  .row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .row > span {
+    width: 100%;
+  }
+  .time-field {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .time-input {
+    flex: 1 1 100%;
+  }
+  .time-field .mini {
+    flex: 0 0 auto;
+  }
+  .place {
+    flex: 1 1 100%;
+  }
+}
+
 .error {
   color: #c0392b;
   font-size: 13px;

@@ -395,6 +395,38 @@ watch(() => route.fullPath, loadMe)
     min-height: 0;
     height: auto;
     overflow-y: auto;
+    /* overflow-y: auto 会把另一轴也算成 auto，内容只要宽一点点整页就能左右拖。
+       手机上没有「横向拖页面」这回事，直接裁掉，宽度问题在各页自己解决。 */
+    overflow-x: hidden;
+  }
+}
+
+/* 手机竖屏（≤430px）顶栏 6 个 tab + 头像会超出屏宽、变成可左右拖的横条，
+   所以这一档把「留光」字标让出去，tab 间距也收紧，保证整条正好铺满一屏。 */
+@media (max-width: 430px) {
+  .sidebar {
+    gap: 4px;
+    padding: 8px 6px;
+  }
+  .brand {
+    display: none;
+  }
+  .nav-item {
+    padding: 5px;
+    font-size: 11.5px;
+    gap: 3px;
+  }
+  .nav-item svg {
+    width: 13px;
+    height: 13px;
+  }
+  .exit {
+    padding: 3px 4px;
+    font-size: 11.5px;
+  }
+  .me {
+    margin-left: auto;
+    gap: 2px;
   }
 }
 </style>

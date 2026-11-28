@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.15'
+export const APP_VERSION = '0.13.16'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.16',
+    date: '2026-11-28',
+    items: [
+      'App 内窄屏（手机）布局修了六处：记录页不再能左右拖动、时间能完整显示到分钟（窄屏改成「标签一行、输入框一行」）；时间轴的「时间 / 心情 / 地点」和报告卡片的信息栏挤不下时整块换行，不再一个字一行；图库大图恢复左右箭头、并支持手指左右滑翻页；同一条记录的多张照片只在这一组的第一张上标注「N 张」',
+      '地图选点的针脚改成代码画的圆点（divIcon + createElement），不再依赖 Leaflet 默认的 marker-icon.png——App 壳里那张图是相对地址，会解析到 https://localhost 变成破图',
+      'App 定位：AndroidManifest 补 ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION（Capacitor 的 WebChromeClient 会自动弹系统授权框，缺声明就永远是 User denied Geolocation）；定位失败改为按错误码给中文提示并引导到地图选点'
+    ]
+  },
   {
     version: '0.13.15',
     date: '2026-11-28',

@@ -38,4 +38,9 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 定位：Capacitor 的 BridgeWebChromeClient 会在网页调用 navigator.geolocation
+         时自己弹系统授权框（onGeolocationPermissionsShowPrompt），但前提是清单里
+         声明了这两条；不声明就永远是 User denied Geolocation。 -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 </manifest>

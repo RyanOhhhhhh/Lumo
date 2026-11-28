@@ -646,7 +646,7 @@ onBeforeUnmount(() => {
                   <div class="meta">
                     <time>{{ timeOf(entry) }}</time>
                     <span v-if="moodOf(entry)" class="mood">{{ moodOf(entry)!.emoji }} {{ moodOf(entry)!.label }}</span>
-                    <span v-if="entry.place_name">{{ entry.place_name }}</span>
+                    <span v-if="entry.place_name" class="place-name">{{ entry.place_name }}</span>
                     <span v-if="entry.edit_count > 0" class="edited">
                       已编辑 {{ entry.edit_count }} 次
                     </span>
@@ -1000,11 +1000,14 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--faint);
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
 }
 .meta time {
   font-variant-numeric: tabular-nums;
   color: var(--faint);
+  white-space: nowrap;
 }
 .meta .mood {
   padding: 1px 8px;
@@ -1013,6 +1016,13 @@ onBeforeUnmount(() => {
   background: var(--accent-soft);
   border-radius: 999px;
   white-space: nowrap;
+}
+/* 地名是整行里唯一能变长的东西：给它整行宽度、正常折行，
+   别让它被挤成一字一行的竖条（手机上窄一点就会发生） */
+.meta .place-name {
+  flex: 1 1 auto;
+  /* 至少留 8 个字的位置：挤不下就整块换到下一行，而不是一字一行 */
+  min-width: 8em;
 }
 .meta .edited {
   margin-left: auto;

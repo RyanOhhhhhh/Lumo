@@ -15,6 +15,20 @@
 
 ---
 
+## 0.13.16 — 2026-11-28
+
+0.1.1 的包在手机上装上了一轮，暴露的六处界面问题 + 一处权限缺失，这一版处理：
+
+- **记录页能左右拖**：`.main` 的 `overflow-y: auto` 让横轴也变成 auto，内容宽一点整页就能横拖 —— 窄屏统一 `overflow-x: hidden`；记录页时间改成「标签一行、输入框一行」，输入框独占整行（原来被「现在 / 清除」挤掉分钟）
+- **时间轴挤成竖排**：`.meta` 加 `flex-wrap`，地点至少留 8 个字宽、挤不下整块换行，时间/心情不换行
+- **报告信息栏挤成竖排**：`.card-head` 加 `flex-wrap`，周期/状态/生成时间/tokens 全部 `nowrap`，按钮自动落到下一行
+- **图库大图不能翻页**：窄屏媒体查询里原来把两侧箭头 `display:none` 了（以为能滑，其实滑不动）—— 恢复箭头并支持手指左右滑，顶部加「左右滑动也可以翻」提示
+- **图库角标重复**：同一条记录的多张照片原来每张都标「3」，现在只在这一组第一张上标「3 张」
+- **地图选点针脚破图**：Leaflet 默认图标是 `<img src="marker-icon.png">`，App 壳里解析到 `https://localhost` 必破 —— 改成 divIcon + createElement 画圆点，不请求图片
+- **App 没有定位**：`AndroidManifest.xml` 补 `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`（Capacitor 的 `BridgeWebChromeClient` 会自动弹系统授权，缺声明则直接 `User denied Geolocation`）；网页端定位失败改为按错误码说中文并引导到地图选点
+
+---
+
 ## 0.13.15 — 2026-11-28
 
 在安卓 App 里发现的三处界面问题，全是网页端（`frontend/`）的适配问题，这一版修掉：

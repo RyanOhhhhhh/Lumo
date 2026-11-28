@@ -40,10 +40,40 @@ function confirm() {
   close()
 }
 
+/**
+ * 选点的针脚自己画，不用 Leaflet 自带的 marker 图。
+ *
+ * 原因：默认图标是 `L.Icon` 生成的 `<img src="marker-icon.png">`，这个相对地址
+ * 在 App 壳里会被解析到 `https://localhost/...`，图裂成「破图 + Mark…」。
+ * 用 divIcon + createElement 画一个圆点，既不走图片请求，也不用管壳的垫片。
+ */
+function pinIcon(): L.DivIcon {
+  const dot = document.createElement('span')
+  dot.style.cssText = [
+    'display:block',
+    'width:18px',
+    'height:18px',
+    'border-radius:50%',
+    'background:var(--accent,#7a5230)',
+    'border:3px solid #fff',
+    'box-shadow:0 2px 8px rgba(40,25,12,.45)'
+  ].join(';')
+  return L.divIcon({
+    className: 'lg-pin',
+    html: dot,
+    iconSize: [24, 24],
+    iconAnchor: [12, 12]
+  })
+}
+
 function placeMarker(displayLat: number, displayLng: number) {
   if (!map) return
   if (!marker) {
-    marker = L.marker([displayLat, displayLng], { draggable: true }).addTo(map)
+    marker = L.marker([displayLat, displayLng], {
+      draggable: true,
+      icon: pinIcon(),
+      keyboard: false
+    }).addTo(map)
     marker.on('dragend', () => {
       const pos = marker!.getLatLng()
       chosen = fromDisplay(pos.lat, pos.lng)
@@ -156,6 +186,11 @@ watch(
 .picker-map {
   flex: 1;
   min-height: 240px;
+}
+/* divIcon 自带的 .leaflet-div-icon 是白底方框，这里去掉，只留我们画的圆点 */
+.picker-map :deep(.lg-pin) {
+  background: none;
+  border: 0;
 }
 .picker-foot {
   display: flex;

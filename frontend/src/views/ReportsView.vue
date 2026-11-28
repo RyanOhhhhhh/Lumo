@@ -402,9 +402,19 @@ h1 {
 
 .card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   margin-bottom: 8px;
+}
+
+/* 手机上这一行挤了「周期 / 状态 / 生成时间 / 新记录角标 / tokens / 三个按钮」，
+   不允许换行时每个字都被压成一行——统统 nowrap，挤不下就整块换行。 */
+.period,
+.badge,
+.gen,
+.meta {
+  white-space: nowrap;
 }
 
 .period {
