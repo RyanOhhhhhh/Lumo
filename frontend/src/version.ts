@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.10'
+export const APP_VERSION = '0.13.11'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.11',
+    date: '2026-11-28',
+    items: [
+      '部署脚本支持自己上传的证书：放进数据目录的 certs/ 就自动用上，不再强依赖 Let\'s Encrypt（国内家庭 IPv6 常常连不进来）',
+      '部署脚本结束时会打印证书到期时间，到期前换新文件再跑一次 update 即可',
+      '修 --no-secrets 其实没关掉密钥的问题'
+    ]
+  },
   {
     version: '0.13.10',
     date: '2026-11-28',

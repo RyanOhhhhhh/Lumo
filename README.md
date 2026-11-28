@@ -140,6 +140,8 @@ sudo bash lumo.sh
 sudo bash lumo.sh --mode install                 # 装到 /home/lumo/lumo-data，80 端口
 sudo bash lumo.sh --mode install --port 8080     # 换个端口
 sudo bash lumo.sh --mode install --domain lumo.example.com   # 开 HTTPS（需要 443 可用）
+sudo bash lumo.sh --mode install --domain lumo.example.com --tls-cert /path/fullchain.crt --tls-key /path/private.key
+                                                 # 用手动上传的证书（DNSPod / 腾讯云 / 阿里云下载的那种）
 sudo bash lumo.sh --mode update --version 0.13.1 # 升级（先自动备份，失败自动回滚）
 sudo bash lumo.sh --mode backup                  # 备份（默认连 .env 一起打进去）
 sudo bash lumo.sh --mode backup --no-secrets     # 备份但不含 .env（密钥要另存）
@@ -157,6 +159,16 @@ curl -fsSL https://api.github.com/repos/RyanOhhhhhh/Lumo/contents/deploy/downloa
 ./下载lumo安装脚本            # 把最新的 lumo.sh 下到 ~/lumo.sh
 ./下载lumo安装脚本 --check     # 只比较本地与远端是否一致
 ```
+
+### 用自己申请的证书（家庭 IPv6 常踩的坑）
+
+Let's Encrypt 从境外连不进国内家宽的 IPv6 路径时，`auto_https` 会一直失败（日志里是 `Timeout during connect` 或 `no IPv4 addresses to try as fallback`）。这时把证书手工放上去最省事：
+
+1. 去 DNSPod / 腾讯云 SSL 控制台下载 **Nginx 格式**的证书，解压得到 `xxx_bundle.crt` 和 `xxx.key`；
+2. 丢进数据目录的 `certs/`：`~/lumo-data/certs/`（脚本会自动认，也支持 `--tls-cert/--tls-key` 指到别处）；
+3. 重新跑一次 `--mode update --domain 你的域名`，脚本会：挂载 `certs/` 进容器、在 Caddyfile 里写 `tls /certs/...`、打印证书到期时间。
+
+手动证书**不会自动续期**，到期前把新文件覆盖进 `certs/` 再跑一次 update 就行。
 
 
 

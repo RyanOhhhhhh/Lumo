@@ -15,6 +15,12 @@
 
 ---
 
+## 0.13.11 — 2026-11-28
+
+- 部署脚本支持**自己上传的证书**：放进 `~/lumo-data/certs/` 就自动认（也支持 `--tls-cert/--tls-key`），自动挂载进 web 容器、在 Caddyfile 里写 `tls /certs/...`、结束时打印证书到期时间；不再强依赖 Let's Encrypt
+- 顺手修掉一个写错的动作：`--no-secrets` 原本也把 `WITH_SECRETS` 置 1（等于没关），现在真的关掉
+- N100 上实测：`https://n100.tiantianyaoheshui.cn/api/health` → 200（证书 TrustAsia、到期 2027-02-26），签名 URL 取图 200/26142 字节、伪造签名 403
+
 ## 0.13.10 — 2026-11-28
 
 - 部署脚本的域名模式改成「`https://域名` + `http://:80` 明文」并存（`auto_https disable_redirects`），用 IP 从局域网打开时不再被 308 跳到 https（证书没签下来时那会直接白屏）

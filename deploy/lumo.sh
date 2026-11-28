@@ -16,6 +16,9 @@
 #   --data-dir /home/lumo/lumo-data         数据与配置都放这里（默认，也是容器外唯一要备份的目录）
 #   --port 80                              Caddy 对外端口
 #   --domain lumo.example.com              给了域名就开 HTTPS（需要 443 可用）
+#   --tls-cert /path/fullchain.crt         用手动上传的证书（DNSPod/腾讯云/阿里云下载的），
+#   --tls-key  /path/private.key           不给就自动认 /certs/ 下的证书；
+#                                          都不给才让 Caddy 向 Let's Encrypt 申请（IPv6 家庭网络常失败）
 #   --restore-file /path/backup.tar.gz     恢复用
 #   --no-secrets                           备份里不含 .env（默认包含，密钥跟着备份走）
 #   --purge                                 卸载时连数据与备份一起删（默认只删服务，留数据）
@@ -45,6 +48,9 @@ IMAGE_OWNER="ryanohhhhhh"
 PROJECT=""          # 空 = 按数据目录自动取名（见 resolve_project）
 RESTORE_FILE=""
 WITH_SECRETS=1
+TLS_CERT=""         # 手动上传的证书（可选，见 resolve_tls）
+TLS_KEY=""
+TLS_RESOLVED=0
 BUILD_LOCAL=0
 NO_PULL=0
 SRC_DIR="$(pwd)"
@@ -97,9 +103,11 @@ while [ $# -gt 0 ]; do
     --owner)      IMAGE_OWNER="${2:?}"; shift 2;;
     --project)    PROJECT="${2:?}"; shift 2;;
     --restore-file) RESTORE_FILE="${2:?}"; shift 2;;
+    --tls-cert)   TLS_CERT="${2:?}"; shift 2;;
+    --tls-key)    TLS_KEY="${2:?}"; shift 2;;
     --src-dir)    SRC_DIR="${2:?}"; shift 2;;
     --with-secrets) WITH_SECRETS=1; shift;;
-    --no-secrets) WITH_SECRETS=1; shift;;
+    --no-secrets) WITH_SECRETS=0; shift;;
     --purge)      PURGE=1; shift;;
     --build)      BUILD_LOCAL=1; shift;;
     --no-pull)    NO_PULL=1; shift;;
@@ -270,10 +278,66 @@ preflight() {
   fi
 }
 
+# ---------------------------------------------------------------- 本地证书
+
+# 手动上传的证书（DNSPod / 腾讯云 / 阿里云买的都算）：放在 $DATA_DIR/certs/ 下，
+# 脚本自动认、挂进容器、让 Caddy 用它，不再向 Let's Encrypt 申请。
+resolve_tls() {
+  [ "${TLS_RESOLVED:-0}" -eq 1 ] && return 0
+  TLS_RESOLVED=1
+  local dir="$DATA_DIR/certs" c k
+  if [ -n "$TLS_CERT" ] || [ -n "$TLS_KEY" ]; then
+    if [ -z "$TLS_CERT" ] || [ -z "$TLS_KEY" ]; then
+      warn "--tls-cert 与 --tls-key 要一起给，已忽略"
+      TLS_CERT=""; TLS_KEY=""
+    elif [ ! -f "$TLS_CERT" ] || [ ! -f "$TLS_KEY" ]; then
+      warn "证书或私钥文件不存在：$TLS_CERT / $TLS_KEY，已忽略"
+      TLS_CERT=""; TLS_KEY=""
+    fi
+  fi
+  if [ -z "$TLS_CERT" ] && [ -d "$dir" ]; then
+    for c in "$dir"/*_bundle.crt "$dir"/fullchain.pem "$dir"/*.crt "$dir"/*.pem; do
+      [ -f "$c" ] || continue
+      case "$c" in *.key|*.csr) continue ;; esac
+      # 去掉后缀得到「主名」：证书常叫 xxx_bundle.crt / fullchain.pem，私钥叫 xxx.key
+      local stem="${c%.crt}"
+      stem="${stem%.pem}"
+      stem="${stem%_bundle}"
+      stem="${stem%_chain}"
+      for k in "${stem}.key" "${stem}_bundle.key" "${stem}.private.key"; do
+        if [ -f "$k" ]; then TLS_CERT="$c"; TLS_KEY="$k"; break; fi
+      done
+      [ -n "$TLS_CERT" ] && break
+    done
+  fi
+  if [ -n "$TLS_CERT" ]; then
+    mkdir -p "$dir"
+    if [ "$(dirname "$TLS_CERT")" != "$dir" ]; then
+      cp -f "$TLS_CERT" "$dir/" && TLS_CERT="$dir/$(basename "$TLS_CERT")"
+    fi
+    if [ "$(dirname "$TLS_KEY")" != "$dir" ]; then
+      cp -f "$TLS_KEY" "$dir/" && TLS_KEY="$dir/$(basename "$TLS_KEY")"
+    fi
+    chmod 640 "$TLS_KEY" 2>/dev/null || true
+    chmod 644 "$TLS_CERT" 2>/dev/null || true
+    say "用本地证书：$(basename "$TLS_CERT")（Caddy 不再向 Let's Encrypt 申请）"
+  fi
+  return 0
+}
+
+cert_expiry_hint() {
+  [ -n "${TLS_CERT:-}" ] || return 0
+  command -v openssl >/dev/null 2>&1 || return 0
+  local end
+  end=$(openssl x509 -in "$TLS_CERT" -noout -enddate 2>/dev/null | sed 's/^notAfter=//')
+  [ -n "$end" ] && note "证书到期时间：${end}（手动证书不会自动续，到期前记得换新的放进 $DATA_DIR/certs/）"
+  return 0
+}
+
 # ---------------------------------------------------------------- 配置文件
 
 write_compose() {
-  local api_img web_img ports_extra
+  local api_img web_img ports_extra certs_extra
   api_img="ghcr.io/${IMAGE_OWNER}/lumo-api:${VERSION}"
   web_img="ghcr.io/${IMAGE_OWNER}/lumo-web:${VERSION}"
 
@@ -281,6 +345,12 @@ write_compose() {
     ports_extra=$'      - "443:443"\n      - "443:443/udp"'
   else
     ports_extra=""
+  fi
+
+  if [ -n "${TLS_CERT:-}" ]; then
+    certs_extra=$'      - ./certs:/certs:ro'
+  else
+    certs_extra=""
   fi
 
   cat >"$COMPOSE_FILE" <<EOF
@@ -327,6 +397,7 @@ services:
 ${ports_extra}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+${certs_extra}
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
@@ -342,10 +413,17 @@ EOF
 
 write_caddyfile() {
   if [ -n "$DOMAIN" ]; then
+    local tls_line="" head_note
+    if [ -n "${TLS_CERT:-}" ]; then
+      tls_line="	tls /certs/$(basename "$TLS_CERT") /certs/$(basename "$TLS_KEY")"
+      head_note="#   用的是 $DATA_DIR/certs/ 里的本地证书，不向 Let's Encrypt 申请"
+    else
+      head_note="#   外网访问域名走 443 的证书；auto_https 仍会自动申请证书"
+    fi
     cat >"$CADDY_FILE" <<EOF
-# 由 lumo.sh 生成：域名 + 自动 HTTPS，同时保留 80 明文的局域网访问
+# 由 lumo.sh 生成：域名 + HTTPS，同时保留 80 明文的局域网访问
 # （不对 80 做 https 跳转：家里用 http://192.168.x.x 打开时不该被证书警告挡住，
-#   外网访问域名走 443 的证书；auto_https 仍会自动申请证书）
+${head_note}）
 {
 	auto_https disable_redirects
 }
@@ -372,7 +450,8 @@ http://:80 {
 }
 
 ${DOMAIN} {
-	import liuguang
+${tls_line:+$tls_line
+}	import liuguang
 }
 EOF
   else
@@ -548,6 +627,7 @@ pull_images() {
 # 起服务：安装、恢复、升级都会走到这里，避免「恢复」用「安装」的名义打印一屏字
 start_services() {  # $1 = 成功时的结语（可选）
   if [ ! -f "$COMPOSE_FILE" ]; then
+    resolve_tls
     write_compose
     write_caddyfile
   fi
@@ -577,6 +657,7 @@ do_install() {
   fi
 
   prepare_dirs
+  resolve_tls
   write_env
   write_compose
   write_caddyfile
@@ -600,6 +681,7 @@ do_update() {
     do_backup
   fi
 
+  resolve_tls
   write_compose
   write_caddyfile
 
@@ -965,6 +1047,7 @@ if [ "$MODE" != "backup" ] && [ "$MODE" != "uninstall" ] && [ "$DRY_RUN" -eq 0 ]
   if [ "$(id -u)" -eq 0 ]; then RUN_PREFIX="sudo "; else RUN_PREFIX="LUMO_NO_SUDO=1 "; fi
   say "完成"
   compose ps || true
+  cert_expiry_hint
   cat <<EOF
 
   访问：http://${IP:-<本机 IP>}${URL_PORT}/
@@ -976,4 +1059,11 @@ if [ "$MODE" != "backup" ] && [ "$MODE" != "uninstall" ] && [ "$DRY_RUN" -eq 0 ]
   升级：${RUN_PREFIX}bash lumo.sh --mode update --version <新版本>
   回滚：${RUN_PREFIX}bash lumo.sh --mode update --version <旧版本>
 EOF
+  if [ -n "${DOMAIN:-}" ]; then
+    if [ -n "${TLS_CERT:-}" ]; then
+      printf '  域名：https://%s/（证书来自 %s，到期前手动换）\n' "$DOMAIN" "$DATA_DIR/certs/"
+    else
+      printf '  域名：https://%s/（Caddy 自动申请证书）\n' "$DOMAIN"
+    fi
+  fi
 fi
