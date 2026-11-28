@@ -45,6 +45,15 @@ const toast = ref('')
 const error = ref('')
 // 「更新记录」浮层
 const releasesOpen = ref(false)
+// 先只列最近 10 条，点「加载更多」每次多 20 条（版本越攒越多，别一屏全铺开）
+const RELEASE_INITIAL = 10
+const RELEASE_STEP = 20
+const releaseLimit = ref(RELEASE_INITIAL)
+const shownReleases = computed(() => RELEASES.slice(0, releaseLimit.value))
+function openReleases() {
+  releaseLimit.value = RELEASE_INITIAL
+  releasesOpen.value = true
+}
 
 // 昵称
 const nickname = ref('')
@@ -984,7 +993,7 @@ const sumAppearance = computed(() => {
               <span class="label">应用版本</span>
               <div class="field">
                 <span class="value">{{ APP_VERSION }}（开发中）</span>
-                <button class="mini plain" @click="releasesOpen = true">更新记录</button>
+                <button class="mini plain" @click="openReleases">更新记录</button>
               </div>
             </div>
             <div class="row">
@@ -1022,7 +1031,7 @@ const sumAppearance = computed(() => {
           <button class="mini plain" @click="releasesOpen = false">关闭</button>
         </div>
         <ol class="releases">
-          <li v-for="rel in RELEASES" :key="rel.version">
+          <li v-for="rel in shownReleases" :key="rel.version">
             <p class="rel-line">
               <b>v{{ rel.version }}</b>
               <span>{{ rel.date }}</span>
@@ -1032,6 +1041,11 @@ const sumAppearance = computed(() => {
             </ul>
           </li>
         </ol>
+        <div v-if="RELEASES.length > releaseLimit" class="releases-more">
+          <button class="mini plain" @click="releaseLimit += RELEASE_STEP">
+            加载更多（还有 {{ RELEASES.length - releaseLimit }} 条）
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -1545,5 +1559,10 @@ input:focus {
   font-size: 13px;
   line-height: 1.7;
   color: #5c4a38;
+}
+.releases-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
 }
 </style>

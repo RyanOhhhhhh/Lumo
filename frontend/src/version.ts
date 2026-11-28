@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.4'
+export const APP_VERSION = '0.13.5'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.5',
+    date: '2026-11-28',
+    items: [
+      '「更新记录」浮层只列最近 10 条，底部「加载更多」每次多 20 条（版本攒多了不再一屏铺满）',
+      '定下规矩：以后每次改动都要提交推送进 git，发版那次再打 tag 触发镜像构建'
+    ]
+  },
   {
     version: '0.13.4',
     date: '2026-11-28',
