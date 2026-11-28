@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.11'
+export const APP_VERSION = '0.13.12'
 
 export interface Release {
   version: string
@@ -26,6 +26,13 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.12',
+    date: '2026-11-28',
+    items: [
+      '新增 docs/安卓端交接.md：安卓端（Capacitor + 离线优先）接手要看的全部前置知识，含 50 个接口、要改的 4 处后端、改动影响矩阵'
+    ]
+  },
   {
     version: '0.13.11',
     date: '2026-11-28',
