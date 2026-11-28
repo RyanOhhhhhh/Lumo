@@ -137,7 +137,7 @@ curl -fsSL https://raw.githubusercontent.com/RyanOhhhhhh/Lumo/main/deploy/lumo.s
 sudo bash lumo.sh
 
 # 或者直接指定
-sudo bash lumo.sh --mode install                 # 装到 /home/lumo-data，80 端口
+sudo bash lumo.sh --mode install                 # 装到 /home/lumo/lumo-data，80 端口
 sudo bash lumo.sh --mode install --port 8080     # 换个端口
 sudo bash lumo.sh --mode install --domain lumo.example.com   # 开 HTTPS（需要 443 可用）
 sudo bash lumo.sh --mode update --version 0.12.0 # 升级（先自动备份，失败自动回滚）
@@ -146,14 +146,20 @@ sudo bash lumo.sh --mode restore --restore-file /path/backup.tar.gz
 sudo bash lumo.sh --dry-run                      # 只看它打算干什么
 ```
 
+**用项目账号跑（不需要 sudo）**：只要这个账号在 `docker` 组里，装服务本身不需要 root（建容器、绑 80 端口都是 docker 干的）。数据目录放在自己的家目录下就能全程零 sudo：
+
+```bash
+LUMO_NO_SUDO=1 bash lumo.sh --mode install --data-dir "$HOME/lumo-data"
+```
+
 装到哪里、放什么：
 
 | 路径 | 内容 |
 |---|---|
-| `/home/lumo-data/.env` | 密钥与账号（600，首次安装自动生成随机 `JWT_SECRET` 与管理员密码） |
-| `/home/lumo-data/state/` | `liuguang.db` + `media/`（照片），容器挂到 `/data` |
-| `/home/lumo-data/backups/` | 备份包，默认保留最近 14 份 |
-| `/home/lumo-data/compose.yml`、`Caddyfile` | 脚本生成，改配置就重跑脚本 |
+| `/home/lumo/lumo-data/.env` | 密钥与账号（600，首次安装自动生成随机 `JWT_SECRET` 与管理员密码） |
+| `/home/lumo/lumo-data/state/` | `liuguang.db` + `media/`（照片），容器挂到 `/data` |
+| `/home/lumo/lumo-data/backups/` | 备份包，默认保留最近 14 份 |
+| `/home/lumo/lumo-data/compose.yml`、`Caddyfile` | 脚本生成，改配置就重跑脚本 |
 
 `--data-dir` 换到别的目录也行（compose 项目名会自动带目录名，同一台机器上试装不会顶掉正式站）。
 

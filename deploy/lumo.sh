@@ -13,7 +13,7 @@
 # 常用参数：
 #   --mode install|update|backup|restore   跳过菜单
 #   --version 0.12.0                       用哪个版本（默认 latest）
-#   --data-dir /home/lumo-data             数据与配置都放这里
+#   --data-dir /home/lumo/lumo-data         数据与配置都放这里（默认，也是容器外唯一要备份的目录）
 #   --port 80                              Caddy 对外端口
 #   --domain lumo.example.com              给了域名就开 HTTPS（需要 443 可用）
 #   --restore-file /path/backup.tar.gz     恢复用
@@ -36,7 +36,7 @@ set -euo pipefail
 # ---------------------------------------------------------------- 默认值
 
 MODE=""
-DATA_DIR="/home/lumo-data"
+DATA_DIR="/home/lumo/lumo-data"
 PORT="80"
 DOMAIN=""
 VERSION="latest"
@@ -112,7 +112,7 @@ DATA_DIR="${DATA_DIR%/}"
 # 默认目录用 lumo，其它目录用 lumo-<目录名>，这样在同一台机器上试装不会顶掉正式站。
 resolve_project() {
   if [ -n "$PROJECT" ]; then return 0; fi
-  if [ "$DATA_DIR" = "/home/lumo-data" ]; then
+  if [ "$DATA_DIR" = "/home/lumo/lumo-data" ]; then
     PROJECT="lumo"
   else
     local base
@@ -131,9 +131,21 @@ VERSION_FILE="$DATA_DIR/.version"
 
 # ---------------------------------------------------------------- 提权
 
+in_docker_group() {
+  id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker
+}
+
 if [ "$(id -u)" -ne 0 ]; then
   if [ "${LUMO_NO_SUDO:-0}" = "1" ]; then
-    warn "不是 root，且设置了 LUMO_NO_SUDO=1，可能装不成功"
+    if ! in_docker_group; then
+      die "不是 root，也不在 docker 组：请用 sudo 运行，或把当前账号加进 docker 组"
+    fi
+    ok "不是 root，但在 docker 组——直接用 docker 装，不需要 sudo"
+  elif in_docker_group; then
+    # 在 docker 组就等于能起容器，装服务本身不需要 root；
+    # 只有「建数据目录」这一步可能要有权限，所以默认还是自动提权，除非显式 LUMO_NO_SUDO=1
+    say "你在 docker 组，可以不提权安装。现在仍按默认用 sudo（要全程不提权：LUMO_NO_SUDO=1 再跑一次）"
+    command -v sudo >/dev/null 2>&1 && exec sudo -E bash "$0" "$@"
   else
     command -v sudo >/dev/null 2>&1 || die "需要 root：请用 sudo 运行"
     say "需要 root，改用 sudo 重新执行（会再问一次密码）"
