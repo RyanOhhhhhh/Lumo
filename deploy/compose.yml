@@ -30,8 +30,9 @@ services:
       DATABASE_URL: sqlite:////data/liuguang.db
       MEDIA_ROOT: /data/media
       TZ: Asia/Shanghai
-      # 同源部署（Caddy 同时托管前端和反代 /api），不需要跨域
-      CORS_ORIGINS: ""
+      # 网页端同源（Caddy 同时托管前端和反代 /api），不需要跨域；
+      # 但安卓壳的页面 origin 是 https://localhost，接口走 WebView 的网络栈时要过 CORS。
+      CORS_ORIGINS: "https://localhost,capacitor://localhost"
     volumes:
       - ../data:/data
     healthcheck:

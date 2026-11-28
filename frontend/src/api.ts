@@ -250,6 +250,13 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 卡住的请求必须有个头：没有超时的 fetch 在手机上会一直转圈，
+ * 用户只看到「请稍候…」永远不结束，也不知道是网断了还是密码错了。
+ */
+const REQUEST_TIMEOUT_MS = 15_000
+const UPLOAD_TIMEOUT_MS = 120_000
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   const current = token.get()
@@ -258,7 +265,20 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json')
   }
 
-  const resp = await fetch(path, { ...init, headers })
+  const limit = init.body instanceof FormData ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), limit)
+  let resp: Response
+  try {
+    resp = await fetch(path, { ...init, headers, signal: controller.signal })
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new ApiError(0, `网络没有回应（等了 ${Math.round(limit / 1000)} 秒）。检查一下网络，再试一次。`)
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
   if (resp.status === 401) {
     token.clear()
   }

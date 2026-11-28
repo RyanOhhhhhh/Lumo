@@ -15,6 +15,17 @@
 
 ---
 
+## 0.13.17 — 2026-11-28
+
+App 0.1.2 在手机上登录一直卡在「请稍候…」，这一版查清并换掉出问题的网络栈：
+
+- **卡住的根因**：壳里的接口请求被 CapacitorHttp 接管，走原生 `HttpURLConnection`。手机流量下 TCP 连服务器的 IPv6 失败（Ryan 截图：`Failed to connect to n100.tiantianyaoheshui.cn/[240e:…]:443`），而同一时刻同一张 SIM 的手机浏览器打开 `/api/health` 是通的 —— 浏览器用的是 WebView/Chromium 那条栈。原生栈没有总超时，于是一直转圈
+- **换栈 + 兜底**：`boot-shim.js` 的 fetch 优先用 Capacitor 保存的 `window.CapacitorWebFetch`（WebView 自己的网络栈），网络层失败（TypeError / Failed to fetch）再退回原生栈重试；4xx/5xx 不重试，流式 body 不重试
+- **后端放行壳的 origin**：`https://localhost`（Capacitor Android 的页面 origin）加进 CORS 白名单，`deploy/compose.yml` 与 `lumo.sh` 生成的 compose 模板同步；网页端同源部署本来就不需要跨域，这条只为 App
+- **超时兜底**：`frontend/src/api.ts` 的 `request()` 统一加 `AbortController`，普通请求 15 秒、上传 120 秒，超时提示「网络没有回应（等了 N 秒）。检查一下网络，再试一次。」，不再无限等
+
+---
+
 ## 0.13.16 — 2026-11-28
 
 0.1.1 的包在手机上装上了一轮，暴露的六处界面问题 + 一处权限缺失，这一版处理：

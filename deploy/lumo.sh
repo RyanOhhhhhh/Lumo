@@ -369,7 +369,7 @@ services:
       DATABASE_URL: sqlite:////data/liuguang.db
       MEDIA_ROOT: /data/media
       TZ: Asia/Shanghai
-      CORS_ORIGINS: ""
+      CORS_ORIGINS: "https://localhost,capacitor://localhost"
     volumes:
       - ./state:/data
     healthcheck:
@@ -550,7 +550,7 @@ DAILY_REPORT_MINUTE=1
 MAX_UPLOAD_MB=30
 THUMB_SIZE=480
 DISPLAY_MAX_SIZE=2560
-CORS_ORIGINS=
+CORS_ORIGINS=https://localhost,capacitor://localhost
 EOF
   chmod 600 "$ENV_FILE"
   printf '\n  管理员账号：ryan / %s\n  已写入 %s（权限 600）\n' "$admin_pw" "$ENV_FILE"

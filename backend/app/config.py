@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     app_name: str = "留光"
     # 与 frontend/package.json、backend/pyproject.toml、CHANGELOG.md 同步：
     # 功能里程碑进次位（0.4 → 0.5），小改动/修 bug 进第三位（0.4.1）
-    app_version: str = "0.13.16"
+    app_version: str = "0.13.17"
     database_url: str = f"sqlite:///{(DATA_DIR / 'liuguang.db').as_posix()}"
     media_root: Path = DATA_DIR / "media"
 
@@ -40,7 +40,12 @@ class Settings(BaseSettings):
     avatar_max_px: int = 512
     default_avatar_file: str = str(BASE_DIR / "app" / "assets" / "default-avatar.png")
 
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # 跨源白名单：5173 是本地 vite dev；https://localhost 是安卓壳（Capacitor 的 origin），
+    # App 的接口优先走 WebView 自己的网络栈，所以壳的 origin 必须在名单里（见决策记录 §5）。
+    cors_origins: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "https://localhost,capacitor://localhost"
+    )
     max_upload_mb: int = 30
     thumb_size: int = 480
     display_max_size: int = 2560

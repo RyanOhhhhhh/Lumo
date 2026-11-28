@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.16'
+export const APP_VERSION = '0.13.17'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.17',
+    date: '2026-11-28',
+    items: [
+      '修 App 内登录一直卡在「请稍候…」：壳的接口请求原来走 CapacitorHttp 原生栈（HttpURLConnection），在手机流量 + IPv6 回源时 TCP 连不上服务器（Failed to connect .../[240e:…]:443），网页端用浏览器同一条栈却是通的——现在优先走 WebView 自己的网络栈，失败再退回原生栈；后端 CORS 放行壳的 origin（https://localhost）',
+      '前端所有接口请求加了超时兜底：普通请求 15 秒、上传 120 秒，超时报「网络没有回应（等了 N 秒）」而不是无限转圈'
+    ]
+  },
   {
     version: '0.13.16',
     date: '2026-11-28',

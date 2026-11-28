@@ -3,9 +3,10 @@
  *
  * 为什么需要它：Web 版的接口全是相对路径（fetch('/api/...')、<img src="/api/media/...">）。
  * 打进 APK 后页面 origin 是 https://localhost，相对路径会打到壳自己的本地资源，404。
- * 后端也不允许这个 origin 跨源（CORS 只放行 5173 开发端口），所以这里做两件事：
+ * 所以这里做两件事：
  *   1) 把 '/api/...' 改写成服务器绝对地址；
- *   2) 因为开了 CapacitorHttp，改写后的请求由原生 HTTP 发出，绕过 CORS，并自动带 Authorization。
+ *   2) 让改写后的请求优先走 WebView 自己的网络栈（和手机浏览器同一条），失败再退回 CapacitorHttp
+ *      原生栈。两条路都需要后端放行壳的 origin（CORS 白名单里有 https://localhost）。
  *
  * 只改写 '/api/' 开头的路径，静态资源（/assets/...）保持原样，避免壳自己 404。
  * 不要改 frontend/ 源码：这个文件和外层注入脚本都属于 android/ 目录。
@@ -38,8 +39,29 @@
   }
 
   // ---- fetch ----
-  var rawFetch = window.fetch
-  if (typeof rawFetch === 'function') {
+  // Capacitor 的桥里做了两件事：把真正的 WebView fetch 存进 window.CapacitorWebFetch，
+  // 再把 window.fetch 换成「跨源请求走原生 HTTP（CapacitorHttp）」的版本。
+  // 原生栈是 HttpURLConnection：部分移动网络（实测移动数据 + IPv6 回源）下 TCP 连不上服务器，
+  // 会一直卡到超时——而 WebView 用的是和手机浏览器同一条网络栈，能连上（后端已放行壳的 origin）。
+  // 所以优先 WebView 栈；它网络层失败（TypeError，含 CORS 被拒）时再退回原生栈兜底。
+  var webViewFetch =
+    typeof window.CapacitorWebFetch === 'function' ? window.CapacitorWebFetch.bind(window) : null
+  var nativeFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null
+
+  // 网络层失败才好换栈重试；4xx/5xx 是正常响应，重试没有意义。
+  function isNetworkError(err) {
+    return err instanceof TypeError || (err && (err.name === 'NetworkError' || /Failed to fetch/i.test(err.message || '')))
+  }
+
+  // 只重试能重新发一次的 body（字符串 / FormData / URLSearchParams / 空）；
+  // 流式 body 已被消费，重试会拿到空内容，直接放弃。
+  function canRetry(init) {
+    if (!init || init.body == null) return true
+    var b = init.body
+    return typeof b === 'string' || b instanceof FormData || b instanceof URLSearchParams
+  }
+
+  if (nativeFetch) {
     window.fetch = function (input, init) {
       try {
         if (typeof input === 'string' || input instanceof URL) {
@@ -52,7 +74,13 @@
         // 改写失败就按原样发，让错误暴露在控制台而不是吞掉
         console.warn('[liuguang] fetch 改写失败', e)
       }
-      return rawFetch.call(this, input, init)
+      // 没有 WebView 栈可退，或者这个请求不方便重放，就走 Capacitor 换过的那个（原生栈）
+      if (!webViewFetch || !canRetry(init)) return nativeFetch.call(this, input, init)
+      return webViewFetch.call(this, input, init).catch(function (err) {
+        if (!isNetworkError(err)) throw err
+        console.warn('[liuguang] WebView 栈请求失败，改用原生栈重试：' + (err && err.message))
+        return nativeFetch.call(this, input, init)
+      }.bind(this))
     }
   }
 
