@@ -40,3 +40,15 @@ Thumbs.db
 
 # 调试截图（无头浏览器探针用）
 .probe.png
+
+# 安卓端（Capacitor）：只提交工程与配置，不提交构建产物与签名
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/build/
+# 由 `npx cap copy android` 从 frontend/dist 生成，不入库
+android/app/src/main/assets/public/
+# 签名文件绝不入库（放 CI Secrets 或本地）
+*.jks
+*.keystore
