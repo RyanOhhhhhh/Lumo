@@ -3,6 +3,7 @@ import { token } from './api'
 import { adminToken } from './admin'
 import LoginView from './views/LoginView.vue'
 import DownloadView from './views/DownloadView.vue'
+import DiagView from './views/DiagView.vue'
 import TimelineView from './views/TimelineView.vue'
 import ComposeView from './views/ComposeView.vue'
 import MapView from './views/MapView.vue'
@@ -33,6 +34,8 @@ export const router = createRouter({
     { path: '/login', name: 'login', component: LoginView, meta: { bare: true } },
     // 下载页不套侧栏、不需要登录：没账号的人（家人朋友）也能自己装 App
     { path: '/download', name: 'download', component: DownloadView, meta: { bare: true, public: true } },
+    // 网络诊断：只在「手机连不上、浏览器却正常」时用，入口藏在设置页底部
+    { path: '/diag', name: 'diag', component: DiagView, meta: { bare: true, public: true } },
 
     // 管理后台：自己的布局、自己的 token（localStorage 里的 liuguang.admin.token），
     // 所以和前台登录互不影响；`meta.bare` 让 App.vue 不套前台侧栏

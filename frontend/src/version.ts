@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.18'
+export const APP_VERSION = '0.13.19'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.19',
+    date: '2026-11-29',
+    items: [
+      '新增「网络诊断」页（设置页底部进入）：一次性跑七条只读请求——相对路径、绝对地址、CapacitorWebFetch 直连、XHR、带鉴权的大响应、强制 CORS 预检、静态文件——每条显示耗时与结果，可一键复制发给开发者；专门用来定位「手机 App 连不上、浏览器却正常」这类问题',
+      '同一页还列出当前环境：页面 origin、服务器地址、CapacitorWebFetch 是否存在、Capacitor 平台与插件、网络类型与 UA'
+    ]
+  },
   {
     version: '0.13.18',
     date: '2026-11-28',

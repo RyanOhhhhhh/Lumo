@@ -1015,6 +1015,10 @@ const sumAppearance = computed(() => {
               <span class="label">关于</span>
               <span class="value">留光 · 把日子留下来</span>
             </div>
+            <router-link class="row link" to="/diag">
+              <span class="label">网络诊断</span>
+              <span class="value">连不上时点这里 →</span>
+            </router-link>
             <p class="hint">
               版本号三段：第三位是完善旧功能、修问题（0.7.1 → 0.7.2），第二位是上新功能或一次改五处以上
               （0.7.2 → 0.8.0），最前面的 0 由你自己决定要不要动。
@@ -1195,6 +1199,13 @@ body.reduce-motion .skel-card {
   align-items: center;
   gap: 10px;
   min-height: 34px;
+}
+.row.link {
+  text-decoration: none;
+  color: inherit;
+}
+.row.link .value {
+  color: var(--accent);
 }
 .label {
   flex: 0 0 108px;
