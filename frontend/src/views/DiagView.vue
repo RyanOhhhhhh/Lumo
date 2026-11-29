@@ -20,10 +20,20 @@ const copied = ref(false)
 
 const SERVER = (window as unknown as { __LUMO_SERVER__?: string }).__LUMO_SERVER__ || ''
 
+// 用 race 而不是只靠 abort：有些探测（如 XHR）abort 后 promise 不一定收尾，
+// 那样后面的探测会被永久挂住，页面上就只剩「等待中…」。
 function withTimeout<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
-  return task(ctrl.signal).finally(() => clearTimeout(timer))
+  let timer: number | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => {
+      ctrl.abort()
+      reject(Object.assign(new Error(`超过 ${TIMEOUT_MS / 1000} 秒没有回应`), { name: 'AbortError' }))
+    }, TIMEOUT_MS)
+  })
+  return Promise.race([task(ctrl.signal), timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer)
+  }) as Promise<T>
 }
 
 function describeError(err: unknown): string {
@@ -136,26 +146,43 @@ onMounted(async () => {
       status: 'pending',
       ms: 0,
       detail: '等待中…'
+    },
+    {
+      name: 'img 加载（另一种请求方式）',
+      hint: '不经过 fetch，看看是不是只有 fetch 有问题',
+      status: 'pending',
+      ms: 0,
+      detail: '等待中…'
+    },
+    {
+      name: '外部站点（对照组）',
+      hint: '随便取一个公网站点，判断手机本身有没有网',
+      status: 'pending',
+      ms: 0,
+      detail: '等待中…'
     }
   ]
   probes.value = list
 
   // 注意：要从 ref 里取（拿到的是 reactive 代理），直接改 list 里的裸对象不会触发重渲染
-  const [rel, abs, direct, xhr, authed, preflight, staticFile, noCors] = probes.value
+  const [rel, abs, direct, xhr, authed, preflight, staticFile, noCors, imgProbe, external] =
+    probes.value
   const t = token()
+  // 每次跑都换一个随机参数：避免拿浏览器缓存里的旧响应冒充「连通」
+  const nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
   await runProbe(rel, async (signal) => {
-    const res = await fetch('/api/health', { signal, cache: 'no-store' })
+    const res = await fetch(`/api/health?rel=${nonce}`, { signal, cache: 'no-store' })
     return readBody(res)
   })
   await runProbe(abs, async (signal) => {
-    const res = await fetch(`${SERVER}/api/health?abs=1`, { signal, cache: 'no-store' })
+    const res = await fetch(`${SERVER}/api/health?abs=${nonce}`, { signal, cache: 'no-store' })
     return readBody(res)
   })
   await runProbe(direct, async (signal) => {
     const raw = (window as unknown as { CapacitorWebFetch?: typeof fetch }).CapacitorWebFetch
     if (typeof raw !== 'function') return '这个环境没有 CapacitorWebFetch（网页端就是这样）'
-    const res = await raw(`${SERVER}/api/health?direct=1`, { signal, cache: 'no-store' })
+    const res = await raw(`${SERVER}/api/health?direct=${nonce}`, { signal, cache: 'no-store' })
     return readBody(res)
   })
   await runProbe(
@@ -163,17 +190,18 @@ onMounted(async () => {
     (signal) =>
       new Promise<string>((resolve, reject) => {
         const req = new XMLHttpRequest()
-        req.open('GET', `${SERVER}/api/health?xhr=1`)
+        req.open('GET', `${SERVER}/api/health?xhr=${nonce}`)
         req.timeout = TIMEOUT_MS
         signal.addEventListener('abort', () => req.abort())
         req.onload = () => resolve(`${req.status} ${String(req.responseText).slice(0, 60)}`)
         req.onerror = () => reject(new TypeError('XHR network error'))
+        req.onabort = () => reject(Object.assign(new Error('XHR aborted'), { name: 'AbortError' }))
         req.ontimeout = () => reject(Object.assign(new Error('XHR timeout'), { name: 'AbortError' }))
         req.send()
       })
   )
   await runProbe(authed, async (signal) => {
-    const res = await fetch('/api/entries?limit=12', {
+    const res = await fetch(`/api/entries?limit=12&n=${nonce}`, {
       signal,
       cache: 'no-store',
       headers: t ? { Authorization: `Bearer ${t}` } : {}
@@ -182,7 +210,7 @@ onMounted(async () => {
     return `${res.status} ${text.length} 字节 ${text.slice(0, 40).replace(/\s+/g, ' ')}`
   })
   await runProbe(preflight, async (signal) => {
-    const res = await fetch(`${SERVER}/api/health?preflight=1`, {
+    const res = await fetch(`${SERVER}/api/health?preflight=${nonce}`, {
       signal,
       cache: 'no-store',
       headers: { 'X-Probe': '1' }
@@ -190,16 +218,43 @@ onMounted(async () => {
     return `${res.status} allow-origin=${res.headers.get('access-control-allow-origin') || '(没有)'}`
   })
   await runProbe(staticFile, async (signal) => {
-    const res = await fetch(`${SERVER}/download/`, { signal, method: 'HEAD', cache: 'no-store' })
+    const res = await fetch(`${SERVER}/download/?n=${nonce}`, { signal, method: 'HEAD', cache: 'no-store' })
     return `${res.status} ${res.headers.get('content-type') || ''}`
   })
   await runProbe(noCors, async (signal) => {
-    const res = await fetch(`${SERVER}/api/health?nocors=1`, {
+    const res = await fetch(`${SERVER}/api/health?nocors=${nonce}`, {
       signal,
       mode: 'no-cors',
       cache: 'no-store'
     })
     return `连上了 type=${res.type}${res.type === 'opaque' ? '（不透明响应，说明 TCP/TLS 通了）' : ''}`
+  })
+  await runProbe(
+    imgProbe,
+    (signal) =>
+      new Promise<string>((resolve, reject) => {
+        const img = new Image()
+        const done = (text: string) => {
+          img.onload = null
+          img.onerror = null
+          resolve(text)
+        }
+        signal.addEventListener('abort', () => {
+          img.src = ''
+          reject(Object.assign(new Error('img aborted'), { name: 'AbortError' }))
+        })
+        img.onload = () => done('下载目录的响应解码成图片失败，但连接是通的')
+        img.onerror = () => done('连接到了服务器（解码失败属正常，这个地址返回的不是图片）')
+        img.src = `${SERVER}/download/?img=${nonce}`
+      })
+  )
+  await runProbe(external, async (signal) => {
+    const res = await fetch('https://www.baidu.com/favicon.ico', {
+      signal,
+      mode: 'no-cors',
+      cache: 'no-store'
+    })
+    return `连上了 type=${res.type}（手机本身有网）`
   })
 })
 

@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.19'
+export const APP_VERSION = '0.13.20'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.20',
+    date: '2026-11-29',
+    items: [
+      '网络诊断修好了：原来 XHR 那条探测被超时中断后不会收尾，把后面的几条永久挂住，页面上只剩「等待中…」；现在每条探测都独立超时、互不影响',
+      '八条探测扩到十条：新增「img 加载」和「外部站点」对照——前者换一种请求方式，后者判断手机本身有没有网',
+      '所有探测都带随机参数，避免浏览器缓存里的旧响应冒充「连通」'
+    ]
+  },
   {
     version: '0.13.19',
     date: '2026-11-29',
