@@ -32,7 +32,8 @@ services:
       TZ: Asia/Shanghai
       # 网页端同源（Caddy 同时托管前端和反代 /api），不需要跨域；
       # 但安卓壳的页面 origin 是 https://localhost，接口走 WebView 的网络栈时要过 CORS。
-      CORS_ORIGINS: "https://localhost,capacitor://localhost"
+      # 留成可覆盖：默认值写在 compose.yml，实际值仍可由 .env 的 CORS_ORIGINS 覆盖。
+      CORS_ORIGINS: "${CORS_ORIGINS:-https://localhost,capacitor://localhost}"
     volumes:
       - ../data:/data
     healthcheck:

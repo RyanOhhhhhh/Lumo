@@ -369,7 +369,7 @@ services:
       DATABASE_URL: sqlite:////data/liuguang.db
       MEDIA_ROOT: /data/media
       TZ: Asia/Shanghai
-      CORS_ORIGINS: "https://localhost,capacitor://localhost"
+      CORS_ORIGINS: "\${CORS_ORIGINS:-https://localhost,capacitor://localhost}"
     volumes:
       - ./state:/data
     healthcheck:
