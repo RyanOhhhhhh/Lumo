@@ -19,6 +19,9 @@ const probes = ref<Probe[]>([])
 const copied = ref(false)
 
 const SERVER = (window as unknown as { __LUMO_SERVER__?: string }).__LUMO_SERVER__ || ''
+// 服务器当前的 IPv6 地址（域名只有 AAAA 记录）。跳过 DNS 直连它，用来区分
+// 「域名解析/SNI 被拦」和「IPv6 这条路本身不通」。
+const SERVER_IPV6 = '240e:370:6d33:9bf0:e65e:37ff:feaf:69d2'
 
 // 用 race 而不是只靠 abort：有些探测（如 XHR）abort 后 promise 不一定收尾，
 // 那样后面的探测会被永久挂住，页面上就只剩「等待中…」。
@@ -160,12 +163,19 @@ onMounted(async () => {
       status: 'pending',
       ms: 0,
       detail: '等待中…'
+    },
+    {
+      name: 'IPv6 地址直连（跳过域名）',
+      hint: '直接用 240e: 开头那个地址连，证书不匹配属正常；几秒内就失败＝TCP 通',
+      status: 'pending',
+      ms: 0,
+      detail: '等待中…'
     }
   ]
   probes.value = list
 
   // 注意：要从 ref 里取（拿到的是 reactive 代理），直接改 list 里的裸对象不会触发重渲染
-  const [rel, abs, direct, xhr, authed, preflight, staticFile, noCors, imgProbe, external] =
+  const [rel, abs, direct, xhr, authed, preflight, staticFile, noCors, imgProbe, external, ipv6Literal] =
     probes.value
   const t = token()
   // 每次跑都换一个随机参数：避免拿浏览器缓存里的旧响应冒充「连通」
@@ -255,6 +265,23 @@ onMounted(async () => {
       cache: 'no-store'
     })
     return `连上了 type=${res.type}（手机本身有网）`
+  })
+  // 跳过 DNS，直接用服务器的 IPv6 地址连：证书必然对不上，所以「快失败」＝ TCP/TLS 是通的
+  await runProbe(ipv6Literal, async (signal) => {
+    const started = performance.now()
+    try {
+      const res = await fetch(`https://[${SERVER_IPV6}]/api/health?ip6=${nonce}`, {
+        signal,
+        mode: 'no-cors',
+        cache: 'no-store'
+      })
+      return `连上了 type=${res.type}`
+    } catch {
+      const spent = Math.round(performance.now() - started)
+      return spent < 4000
+        ? `连接通了（${spent}ms 就失败，证书不匹配属正常）→ IPv6 这条路能走`
+        : `没有连上（卡了 ${spent}ms）→ IPv6 这条路走不通`
+    }
   })
 })
 

@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.20'
+export const APP_VERSION = '0.13.21'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.21',
+    date: '2026-11-30',
+    items: [
+      '网络诊断再加一条「IPv6 地址直连」：跳过域名，直接用服务器的 IPv6 地址连（证书不匹配属正常）。几秒内就失败＝IPv6 这条路能走；一直不回＝走不通',
+      '这条用来回答「为什么浏览器能打开、App 打不开」——把「域名/证书层的问题」和「App 的 IPv6 路径问题」分开'
+    ]
+  },
   {
     version: '0.13.20',
     date: '2026-11-29',
