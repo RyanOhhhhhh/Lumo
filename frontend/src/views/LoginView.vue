@@ -197,6 +197,11 @@ async function submit() {
       <p class="hint admin-entry">
         <router-link to="/admin/login">管理后台 →</router-link>
       </p>
+
+      <!-- 连不上时的出口：/diag 是免登录的只读诊断页，登录都进不去时也能用它查 -->
+      <p class="hint admin-entry">
+        <router-link :to="{ name: 'diag' }">连不上？网络诊断 →</router-link>
+      </p>
     </div>
   </div>
 </template>

@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.21'
+export const APP_VERSION = '0.13.22'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.22',
+    date: '2026-12-06',
+    items: [
+      '登录页加「连不上？网络诊断 →」入口：/diag 本来就不用登录，但以前登录不进去时没有路口能到它',
+      '诊断页照旧只读：跑一场网络探测，把手机这一侧的连接情况列出来，不会改任何记录'
+    ]
+  },
   {
     version: '0.13.21',
     date: '2026-11-30',

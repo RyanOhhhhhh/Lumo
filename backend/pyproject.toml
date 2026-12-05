@@ -1,6 +1,6 @@
 [project]
 name = "liuguang-backend"
-version = "0.13.21"
+version = "0.13.22"
 description = "留光 · 私人生活记录 App 后端"
 requires-python = ">=3.12"
 dependencies = [
@@ -29,3 +29,4 @@ dev = [
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q -p no:cacheprovider"
+
