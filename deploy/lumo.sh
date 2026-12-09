@@ -344,7 +344,10 @@ write_compose() {
   mkdir -p "$DATA_DIR/apk"
 
   if [ -n "$DOMAIN" ]; then
-    ports_extra=$'      - "443:443"\n      - "443:443/udp"'
+    # 8443 是给安卓 App 的备用入口：部分宽带运营商把入站 TCP 443 掐掉，
+    # 手机浏览器还能靠 HTTP/3（UDP 443）连上，但 App 的 WebView 不支持 HTTP/3，
+    # 只能走 TCP——所以 App 的接口地址固定用 :8443（见 android/scripts/boot-shim.js）。
+    ports_extra=$'      - "443:443"\n      - "443:443/udp"\n      - "8443:8443"'
   else
     ports_extra=""
   fi
@@ -463,6 +466,14 @@ http://:80 {
 }
 
 ${DOMAIN} {
+${tls_line:+$tls_line
+}	import liuguang
+}
+
+# App 专用入口：同一套站点、同一张证书，只是换个端口。
+# 运营商掐掉入站 TCP 443 时，手机浏览器靠 HTTP/3 还能通，App 的 WebView 没有 HTTP/3，
+# 只能走这条 TCP 通道（地址里带 :8443）。
+${DOMAIN}:8443 {
 ${tls_line:+$tls_line
 }	import liuguang
 }

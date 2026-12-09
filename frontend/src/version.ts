@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.22'
+export const APP_VERSION = '0.13.23'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.23',
+    date: '2026-12-09',
+    items: [
+      '服务器多开一个 8443 入口：部分宽带运营商把入站 TCP 443 掐掉，手机浏览器靠 HTTP/3（UDP 443）还能通，App 的 WebView 没有 HTTP/3 只能走 TCP，所以 App 的接口地址改用 :8443',
+      '网页端照旧用 443；App 换端口属于网络路径问题，界面上没有变化'
+    ]
+  },
   {
     version: '0.13.22',
     date: '2026-12-06',
@@ -380,3 +388,4 @@ export const RELEASES: Release[] = [
     ],
   },
 ]
+
