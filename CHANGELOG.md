@@ -15,6 +15,18 @@
 
 ---
 
+## 0.14.0 — 2026-12-11
+
+- 记录可以改图了：`EntryDetailView.vue` 的编辑态变成缩略图网格
+  - 每张图右上角 `×` 打「保存后删除」标记，再点一次恢复；`＋` 可多选补新图，`保存后添加` 预览用本地 URL
+  - 保存顺序：先 `PATCH` 文字/时间/地点/心情 → 逐张 `DELETE /api/entries/{id}/media/{media_id}` → 逐张 `POST /api/entries/{id}/media`
+  - 一边成功一边从草稿移除，中途断网重试不会重复删或重复传；上传时按钮显示「正在上传图片 1/3」
+- 后端：`upload_media` 的 `sort` 从 `len(entry.media)` 改成 `max(sort)+1`，删过图再补图不会撞号
+- NAS 改成镜像删除（`deploy/nas-sync.sh`，§5 第 20 条）
+  - 新增第 6 步：按库里 `media` 清单对比 NAS 上的文件，多出来的删掉；`NAS_PRUNE=0` 可退回只增不删
+  - 保险：一次要删的 > `PRUNE_LIMIT`（20）且占比 > `PRUNE_RATIO`（20%）时只打印待删清单、不真删，需 `NAS_PRUNE_FORCE=1` 才执行
+- `api.ts` 新增 `deleteMedia(entryId, mediaId)`
+
 ## 0.13.24 — 2026-12-11
 
 - 备份可以还原了：新增 `backend/scripts/rebuild_derivatives.py` 与 `deploy/nas-restore.sh`

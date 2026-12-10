@@ -378,6 +378,13 @@ export const api = {
       }
     )
   },
+  /** 从记录里删掉一张图：服务器上的三份文件一起删，NAS 下次同步时会跟着删 */
+  deleteMedia: (entryId: number, mediaId: number) =>
+    request<void>(`/api/entries/${entryId}/media/${mediaId}`, { method: 'DELETE' }).then(
+      () => {
+        invalidateCache()
+      }
+    ),
   /** 报告列表，按周期倒序。 */
   reports: (kind?: string) =>
     request<Report[]>(`/api/reports${kind ? `?kind=${kind}` : ''}`),

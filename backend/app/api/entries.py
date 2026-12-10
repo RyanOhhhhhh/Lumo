@@ -448,7 +448,7 @@ def upload_media(
         captured_at=rendered.captured_at,
         captured_tz_offset=rendered.captured_tz_offset,
         exif_json=json.dumps(rendered.exif, ensure_ascii=False) if rendered.exif else None,
-        sort=len(entry.media),
+        sort=max((m.sort for m in entry.media), default=-1) + 1,
     )
     db.add(media)
 

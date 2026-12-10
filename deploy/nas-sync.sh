@@ -2,9 +2,10 @@
 # 留光 · NAS 增量同步
 #
 # 把 N100 上的「原始照片」和「数据库每日快照」同步到局域网 NAS（SMB/CIFS）。
-# 设计约束（见 docs/决策记录.md §5 第 19 条）：
+# 设计约束（见 docs/决策记录.md §5 第 19、20 条）：
 #   - 只同步 original：display/thumb 能从原图重新渲染，同步三份会让相册重复三倍
-#   - 只增不删：--ignore-existing，留光里删掉的照片不会从 NAS 上消失
+#   - 镜像删除：留光里删掉/换掉的图，NAS 上跟着删（NAS_PRUNE=0 可关回只增不删）
+#   - 删除有保险：一次删太多（默认 >20 个且 >20%）只报警不删，防止库被旧快照覆盖时清空 NAS
 #   - 每天一次：由 systemd timer 触发；没新增就几乎不花时间（rsync 只比对清单）
 #
 # 用法（在 N100 上，root）：
@@ -22,6 +23,11 @@ STATE_DIR="$LUMO_DATA/state"
 COMPOSE_FILE="$LUMO_DATA/compose.yml"
 LOG="${LUMO_NAS_LOG:-$LUMO_DATA/nas-sync.log}"
 KEEP_DB_SNAPSHOTS="${KEEP_DB_SNAPSHOTS:-30}"
+# 镜像删除：1 = NAS 与库保持一致（默认）；0 = 只增不删
+NAS_PRUNE="${NAS_PRUNE:-1}"
+# 保险阈值：一次要删的个数 > PRUNE_LIMIT 且占比 > PRUNE_RATIO 时只报警不删
+PRUNE_LIMIT="${PRUNE_LIMIT:-20}"
+PRUNE_RATIO="${PRUNE_RATIO:-0.2}"
 
 MODE="sync"
 case "${1:-}" in
@@ -183,4 +189,33 @@ log "开始 rsync"
 rsync "${RSYNC_OPTS[@]}" --stats "$STATE_DIR/media/" "$NAS_ROOT/$NAS_PHOTO_DIR/" | sed 's/^/    /'
 REMOTE_COUNT="$(find "$NAS_ROOT/$NAS_PHOTO_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')"
 log "NAS 上现有文件 $REMOTE_COUNT 个"
+
+# ---------- 6. 镜像删除 ----------
+# 留光里删掉/换掉的图，NAS 上也要跟着删，两边保持一致。
+# 清单只有「库里还活着的 media 行」，NAS 上有、清单里没有的就是该删的。
+if [[ "$NAS_PRUNE" == "1" ]]; then
+  EXPECT="$(mktemp)"
+  ALL="$(mktemp)"
+  PRUNE="$(mktemp)"
+  trap 'cleanup; rm -f "$CREED" "$LIST" "$EXPECT" "$ALL" "$PRUNE"' EXIT
+  awk -F/ '{print $NF}' "$LIST" | sort -u >"$EXPECT"
+  find "$NAS_ROOT/$NAS_PHOTO_DIR" -type f -printf '%f\t%p\n' 2>/dev/null | sort >"$ALL"
+  awk -F'\t' 'NR==FNR{ok[$0]=1; next} !($1 in ok){print $2}' "$EXPECT" "$ALL" >"$PRUNE"
+  PRUNE_COUNT="$(wc -l <"$PRUNE" | tr -d ' ')"
+  if [[ "$PRUNE_COUNT" == "0" ]]; then
+    log "NAS 上没有多余文件，无需删除"
+  elif [[ "${NAS_PRUNE_FORCE:-0}" != "1" ]] && ((PRUNE_COUNT > PRUNE_LIMIT)) \
+    && awk -v a="$PRUNE_COUNT" -v b="$REMOTE_COUNT" -v r="$PRUNE_RATIO" 'BEGIN{exit !(a / b > r)}'; then
+    log "警告：这次要删 $PRUNE_COUNT/$REMOTE_COUNT 个文件，比例太高，先不删"
+    log "      确认库没出错、确实要删，再跑：NAS_PRUNE_FORCE=1 bash $0"
+    sed 's/^/    待删：/' "$PRUNE" | head -n 20
+  else
+    while IFS= read -r gone; do
+      rm -f -- "$gone" && log "删除 NAS 上多余文件：${gone#"$NAS_ROOT/$NAS_PHOTO_DIR/"}"
+    done <"$PRUNE"
+    find "$NAS_ROOT/$NAS_PHOTO_DIR" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+    log "镜像删除完成：删掉 $PRUNE_COUNT 个"
+  fi
+fi
+
 log "=== 完成 ==="

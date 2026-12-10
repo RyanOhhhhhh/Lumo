@@ -35,6 +35,12 @@ const draftMood = ref('')
 const moodInfo = computed(() => moodView(entry.value?.mood))
 const textarea = ref<HTMLTextAreaElement | null>(null)
 
+// 编辑态里的图片：标了「将删除」的 id，和还没上传的新文件（带本地预览 URL）
+const removedIds = ref<number[]>([])
+const newFiles = ref<{ file: File; url: string }[]>([])
+const uploading = ref('')
+const fileInput = ref<HTMLInputElement | null>(null)
+
 let map: L.Map | null = null
 
 function goBack() {
@@ -191,6 +197,8 @@ function startEdit() {
   ).replace(' ', 'T')
   draftPlace.value = entry.value.place_name ?? ''
   draftMood.value = entry.value.mood ?? ''
+  removedIds.value = []
+  clearNewFiles()
   saveError.value = ''
   editing.value = true
   requestAnimationFrame(() => {
@@ -202,6 +210,36 @@ function startEdit() {
 function cancelEdit() {
   editing.value = false
   saveError.value = ''
+  uploading.value = ''
+  removedIds.value = []
+  clearNewFiles()
+}
+
+/** 把待上传的本地预览 URL 释放掉，不然一直占内存 */
+function clearNewFiles() {
+  for (const item of newFiles.value) URL.revokeObjectURL(item.url)
+  newFiles.value = []
+}
+
+/** 编辑时点图上的 ×：先只打标记，保存时才真的删 */
+function toggleRemove(mediaId: number) {
+  removedIds.value = removedIds.value.includes(mediaId)
+    ? removedIds.value.filter((id) => id !== mediaId)
+    : [...removedIds.value, mediaId]
+}
+
+function onPickFiles(event: Event) {
+  const input = event.target as HTMLInputElement
+  for (const file of Array.from(input.files ?? [])) {
+    if (!file.type.startsWith('image/')) continue
+    newFiles.value.push({ file, url: URL.createObjectURL(file) })
+  }
+  input.value = ''
+}
+
+function dropNew(index: number) {
+  const [gone] = newFiles.value.splice(index, 1)
+  if (gone) URL.revokeObjectURL(gone.url)
 }
 
 /** 保存：空字符串也要带上，否则后端不知道你是想清空 */
@@ -218,13 +256,32 @@ async function saveEdit() {
       tz_offset_minutes: entry.value.happened_tz_offset,
     }
     if (draftWhen.value) payload.happened_at = toLocalIso(draftWhen.value)
-    const fresh = await api.updateEntry(entry.value.id, payload)
+    const id = entry.value.id
+    await api.updateEntry(id, payload)
+
+    // 图片：先把标了「将删除」的删掉，再逐张传新的。
+    // 一边成功一边从草稿里去掉，中途失败时重试不会重复删/重复传。
+    const total = newFiles.value.length
+    while (removedIds.value.length) {
+      const mediaId = removedIds.value[0]
+      await api.deleteMedia(id, mediaId)
+      removedIds.value = removedIds.value.slice(1)
+    }
+    while (newFiles.value.length) {
+      uploading.value = total > 1 ? `正在上传图片 ${total - newFiles.value.length + 1}/${total}` : '正在上传图片…'
+      await api.uploadMedia(id, newFiles.value[0].file)
+      dropNew(0)
+    }
+
+    const fresh = await api.entry(id)
     entry.value = fresh
     seedFromEntries([fresh])
+    uploading.value = ''
     editing.value = false
   } catch (err) {
     saveError.value = err instanceof Error ? err.message : '保存失败'
   } finally {
+    uploading.value = ''
     saving.value = false
   }
 }
@@ -252,16 +309,42 @@ onMounted(() => window.addEventListener('keydown', onKey))
     <p v-else-if="loading" class="loading">加载中…</p>
 
     <main v-else-if="entry" class="body">
-      <div v-if="entry.media.length" class="photos">
-        <img
+      <div v-if="entry.media.length || editing" class="photos" :class="{ managing: editing }">
+        <div
           v-for="(media, index) in entry.media"
           :key="media.id"
-          :src="media.display_url"
-          :width="media.width"
-          :height="media.height"
-          alt=""
-          @click="openLightbox(media, index)"
-        />
+          class="ph"
+          :class="{ gone: removedIds.includes(media.id) }"
+        >
+          <img
+            :src="media.display_url"
+            :width="media.width"
+            :height="media.height"
+            alt=""
+            @click="editing ? null : openLightbox(media, index)"
+          />
+          <button
+            v-if="editing"
+            type="button"
+            class="ph-x"
+            :title="removedIds.includes(media.id) ? '恢复这张' : '删掉这张'"
+            @click="toggleRemove(media.id)"
+          >
+            {{ removedIds.includes(media.id) ? '↺' : '×' }}
+          </button>
+          <span v-if="editing && removedIds.includes(media.id)" class="ph-tag">保存后删除</span>
+        </div>
+
+        <div v-for="(item, index) in newFiles" :key="item.url" class="ph new">
+          <img :src="item.url" alt="" />
+          <button type="button" class="ph-x" title="不要这张" @click="dropNew(index)">×</button>
+          <span class="ph-tag">保存后添加</span>
+        </div>
+
+        <label v-if="editing" class="ph add">
+          <input ref="fileInput" type="file" accept="image/*" multiple hidden @change="onPickFiles" />
+          <span class="add-in">＋<small>加图</small></span>
+        </label>
       </div>
 
       <template v-if="editing">
@@ -293,10 +376,11 @@ onMounted(() => window.addEventListener('keydown', onKey))
           </div>
         </div>
         <p v-if="saveError" class="edit-err">{{ saveError }}</p>
+        <p class="edit-hint">图片右上角 × 是删掉那张，＋ 可以再补几张；点保存才真正生效。</p>
         <div class="edit-actions">
           <button class="edit-btn ghost" :disabled="saving" @click="cancelEdit">取消</button>
           <button class="edit-btn primary" :disabled="saving" @click="saveEdit">
-            {{ saving ? '保存中…' : '保存' }}
+            {{ uploading || (saving ? '保存中…' : '保存') }}
           </button>
         </div>
       </template>
@@ -463,6 +547,12 @@ onMounted(() => window.addEventListener('keydown', onKey))
   font-size: 13px;
   color: #b3452f;
 }
+.edit-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--faint);
+}
 .edit-meta {
   margin: 10px 0 0;
   font-size: 12px;
@@ -519,6 +609,76 @@ onMounted(() => window.addEventListener('keydown', onKey))
   cursor: zoom-in;
   background: #f4eee6;
   display: block;
+}
+
+/* 编辑态：图片变成缩略图网格，能标删除、能加新图 */
+.photos.managing {
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+}
+.photos.managing .ph {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #f4eee6;
+}
+.photos.managing .ph img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 0;
+  cursor: default;
+}
+.photos.managing .ph.gone img {
+  opacity: 0.28;
+  filter: grayscale(1);
+}
+.photos.managing .ph-x {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(20, 14, 8, 0.62);
+  color: #fff;
+  font-size: 14px;
+  line-height: 24px;
+  cursor: pointer;
+}
+.photos.managing .ph-tag {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 3px 0;
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.4;
+  color: #fff;
+  background: rgba(20, 14, 8, 0.55);
+}
+.photos.managing .ph.new .ph-tag {
+  background: rgba(122, 82, 48, 0.78);
+}
+.photos.managing .ph.add {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1 / 1;
+  border: 1px dashed var(--line, #d9cfc2);
+  border-radius: 14px;
+  color: var(--faint);
+  font-size: 18px;
+  cursor: pointer;
+}
+.photos.managing .ph.add small {
+  display: block;
+  font-size: 11px;
+  line-height: 1.6;
 }
 .content {
   margin: 0;

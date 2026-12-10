@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.24'
+export const APP_VERSION = '0.14.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.14.0',
+    date: '2026-12-11',
+    items: [
+      '记录可以改图了：编辑一条记录时能删掉其中几张、也能再补几张，点保存才生效',
+      'NAS 从「只增不删」改成和 N100 镜像一致：留光里删掉或换掉的图，下一次同步时 NAS 上也会删掉',
+      '删除带保险：一次要删的太多（默认超过 20 个且超过两成）先只报警不删，防止库被旧快照覆盖时清空 NAS'
+    ]
+  },
   {
     version: '0.13.24',
     date: '2026-12-11',
