@@ -95,6 +95,8 @@ log "数据库已复制到 $STATE/liuguang.db"
 
 log "复制照片（只读同步，不改 NAS）"
 rsync -a "$ROOT/$PHOTO_DIR/" "$STATE/media/"
+# 容器里的 app 用户是 uid 10001，目录得让它能写（SQLite 要建 WAL）
+chown -R 10001:10001 "$STATE"
 PHOTO_COUNT="$(find "$STATE/media" -type f | wc -l)"
 PHOTO_SIZE="$(du -sh "$STATE/media" | cut -f1)"
 log "照片 $PHOTO_COUNT 个，$PHOTO_SIZE"
