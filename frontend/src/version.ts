@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.13.23'
+export const APP_VERSION = '0.13.24'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.13.24',
+    date: '2026-12-11',
+    items: [
+      '备份可以还原了：NAS 上只存原图，恢复时从原图重算展示图与缩略图，配上数据库快照就拼回一份能跑的完整数据',
+      '不带版本号规律里的新功能，界面没有变化'
+    ]
+  },
   {
     version: '0.13.23',
     date: '2026-12-09',
