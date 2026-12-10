@@ -55,3 +55,40 @@ def test_non_image_upload_rejected(
         headers=user_headers,
     )
     assert resp.status_code == 400
+
+
+def test_delete_then_add_media_keeps_sort_unique(
+    client: TestClient, user_headers: dict[str, str], sample_jpeg: bytes, db_session
+) -> None:
+    """删掉中间一张再补一张，sort 不能和剩下的撞号（否则图片顺序会乱）。"""
+    from app.models import Media
+
+    entry = _entry(client, user_headers)
+    ids = []
+    for index in range(2):
+        resp = client.post(
+            f"/api/entries/{entry['id']}/media",
+            files={"file": (f"p{index}.jpg", sample_jpeg, "image/jpeg")},
+            headers=user_headers,
+        )
+        assert resp.status_code == 201, resp.text
+        ids.append(resp.json()["id"])
+
+    assert client.delete(f"/api/entries/{entry['id']}/media/{ids[0]}", headers=user_headers).status_code == 204
+
+    resp = client.post(
+        f"/api/entries/{entry['id']}/media",
+        files={"file": ("p2.jpg", sample_jpeg, "image/jpeg")},
+        headers=user_headers,
+    )
+    assert resp.status_code == 201, resp.text
+    added_id = resp.json()["id"]
+
+    rows = (
+        db_session.query(Media)
+        .filter(Media.entry_id == entry["id"])
+        .order_by(Media.sort, Media.id)
+        .all()
+    )
+    assert [row.sort for row in rows] == [1, 2]
+    assert [row.id for row in rows] == [ids[1], added_id]
