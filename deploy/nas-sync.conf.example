@@ -1,0 +1,27 @@
+# 留光 · NAS 同步配置模板
+#
+# 用法：复制到 N100 的 /etc/lumo-nas.conf，改成真实值，然后 chmod 600 /etc/lumo-nas.conf
+#   sudo install -m 600 nas-sync.conf.example /etc/lumo-nas.conf
+#   sudoeditor /etc/lumo-nas.conf
+#
+# 这个文件里有 NAS 密码：不要提交进仓库，也不要放进 lumo-data（备份会打包整个目录）。
+
+# 飞牛 NAS 的局域网地址（N100 扫到的是 192.168.31.5）
+NAS_HOST=192.168.31.5
+
+# 共享文件夹名（飞牛「系统设置 → 文件共享协议 → SMB」里建的那个）
+NAS_SHARE=Ryan 共享给我
+
+# 如果共享根下面还有一层目录，写在这里（留空表示直接写共享根）
+NAS_SUBDIR=留光
+
+# 远端目录名（飞牛相册会扫 照片 这个目录）
+NAS_PHOTO_DIR=照片
+NAS_DB_DIR=数据库
+
+# SMB 账号。用专用账号，别用管理员
+NAS_USER=改成账号
+NAS_PASS=改成密码
+
+# 挂载点，默认 /mnt/lumo-nas，留空则用默认值
+NAS_MOUNT=/mnt/lumo-nas
