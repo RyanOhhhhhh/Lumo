@@ -15,6 +15,13 @@
 
 ---
 
+## 0.15.1 — 2026-12-12
+
+- 修「备份恢复」页白屏：`/api/admin/restore/sources` 返回的快照是对象数组（`{path,name,bytes,modified_at,media_dir}`），前端却按字符串用，`sources.files` 一非空就在渲染期抛 `TypeError: s.value.trim is not a function`，整个后台主区变空白。线上 0.15.0 一回车就复现（`lumo-data/backups` 里有快照），本地因为没配 `RESTORE_DIRS`、列表为空才没暴露
+  - `admin.ts` 的 `RestoreSources.files` 改成 `RestoreSnapshot[]`；`pickFile()` 只接受对象、拿 `file.path` 填库路径，照片目录优先用服务端猜到的 `file.media_dir`，没有再回退到 `…/照片`
+  - 快照按钮显示 `file.name`（`title` 里带完整路径与大小），`dbSize` 计算不再假设字符串
+- 验证：`RESTORE_DIRS` 指向含快照的目录时页面正常渲染、按钮可点、两个输入框一次填好，控制台无报错；`vue-tsc` 0 错、`vite build` 通过
+
 ## 0.15.0 — 2026-12-12
 
 - 管理后台新增「备份恢复」（`/admin/restore`，`AdminRestoreView.vue`）——给灾备用的，不是日常功能

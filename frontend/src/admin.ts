@@ -184,11 +184,24 @@ export interface AdminSystem {
   scheduler_enabled: boolean
 }
 
+export interface RestoreSnapshot {
+  /** 快照库的绝对路径 */
+  path: string
+  /** 文件名，给按钮显示用 */
+  name: string
+  /** 文件大小（字节） */
+  bytes: number
+  /** 修改时间（unix 秒） */
+  modified_at: number
+  /** 同目录下猜到的照片目录，没猜到是空串 */
+  media_dir: string
+}
+
 export interface RestoreSources {
   /** 服务端配置的备份根目录（`RESTORE_DIRS`），可能为空 */
   roots: string[]
-  /** 扫到的快照库文件（绝对路径） */
-  files: string[]
+  /** 扫到的快照库文件 */
+  files: RestoreSnapshot[]
   current_db: string
   current_media: string
 }

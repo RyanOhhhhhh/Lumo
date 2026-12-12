@@ -15,6 +15,7 @@ import {
   adminPreviewBlob,
   formatBytes,
   type RestoreImportResult,
+  type RestoreSnapshot,
   type RestoreSources,
   type RestoreSummary
 } from '../../admin'
@@ -42,9 +43,9 @@ const canImport = computed(() => {
 })
 
 const dbSize = computed(() => {
-  const path = dbPath.value.trim()
+  const path = typeof dbPath.value === 'string' ? dbPath.value.trim() : ''
   if (!path) return ''
-  return path.endsWith('.db') || path.endsWith('.sqlite') || path.endsWith('.sqlite3') ? path : path
+  return path
 })
 
 /** 从库路径猜照片目录：`…/留光/数据库/x.db` → `…/留光/照片` */
@@ -59,9 +60,10 @@ function guessMediaDir(db: string) {
   return guess
 }
 
-function pickFile(path: string) {
-  dbPath.value = path
-  if (!mediaDir.value.trim()) mediaDir.value = guessMediaDir(path)
+function pickFile(file: RestoreSnapshot) {
+  if (!file || typeof file.path !== 'string' || !file.path) return
+  dbPath.value = file.path
+  if (!mediaDir.value.trim()) mediaDir.value = file.media_dir || guessMediaDir(file.path)
 }
 
 async function loadSources() {
@@ -209,12 +211,13 @@ onBeforeUnmount(clearThumbs)
       <span>服务端扫到的快照：</span>
       <button
         v-for="file in sources.files"
-        :key="file"
+        :key="file.path"
         type="button"
         class="rst-chip"
+        :title="`${file.path}（${Math.round(file.bytes / 1024)} KB）`"
         @click="pickFile(file)"
       >
-        {{ file.split('/').pop() }}
+        {{ file.name }}
       </button>
     </div>
     <p v-else-if="sources" class="rst-hint">

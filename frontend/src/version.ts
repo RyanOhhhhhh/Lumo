@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.15.0'
+export const APP_VERSION = '0.15.1'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.15.1',
+    date: '2026-12-12',
+    items: [
+      '修「备份恢复」页白屏：服务器备份目录里扫到快照文件时，页面把整个界面渲染塌了（把快照当成了路径字符串）',
+      '快照按钮现在显示文件名，点一下同时填好数据库路径和它旁边的照片目录；扫不到快照时照旧手填'
+    ]
+  },
   {
     version: '0.15.0',
     date: '2026-12-12',
