@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.15.1'
+export const APP_VERSION = '0.15.2'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.15.2',
+    date: '2026-12-12',
+    items: [
+      '「备份恢复」只做统计，不再渲染照片预览：扫描后显示备份里有多少用户、多少条记录、多少张照片（以及文件夹里找到几张、缺几张）',
+      '路径不再自动填：点「服务端扫到的快照」只填数据库路径，照片文件夹留给自己选'
+    ]
+  },
   {
     version: '0.15.1',
     date: '2026-12-12',

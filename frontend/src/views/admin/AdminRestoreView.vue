@@ -9,11 +9,9 @@
  * 安全边界都在后端：快照库只读打开、照片重新生成三份、合并去重、
  * 替换模式要输入「全部替换」且非空库要额外勾 force。
  */
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, ref } from 'vue'
 import {
   adminApi,
-  adminPreviewBlob,
-  formatBytes,
   type RestoreImportResult,
   type RestoreSnapshot,
   type RestoreSources,
@@ -33,9 +31,6 @@ const importing = ref(false)
 const error = ref('')
 const notice = ref('')
 
-// 预览图：id -> blob URL；卸载时统一 revoke，避免泄漏
-const thumbs = ref<Record<number, string>>({})
-
 const canImport = computed(() => {
   if (!summary.value) return false
   if (mode.value === 'merge') return true
@@ -48,53 +43,19 @@ const dbSize = computed(() => {
   return path
 })
 
-/** 从库路径猜照片目录：`…/留光/数据库/x.db` → `…/留光/照片` */
-function guessMediaDir(db: string) {
-  const dir = db.replace(/[\\/][^\\/]+$/, '')
-  const parent = dir.replace(/[\\/][^\\/]+$/, '')
-  if (!parent) return dir
-  const guess = `${parent}/照片`
-  const roots = sources.value?.roots ?? []
-  const sameDir = `${dir}/media`
-  if (roots.includes(sameDir)) return sameDir
-  return guess
-}
-
+/** 只把点中的快照路径填进输入框；照片目录留给 Ryan 自己选 */
 function pickFile(file: RestoreSnapshot) {
   if (!file || typeof file.path !== 'string' || !file.path) return
   dbPath.value = file.path
-  if (!mediaDir.value.trim()) mediaDir.value = file.media_dir || guessMediaDir(file.path)
 }
 
 async function loadSources() {
   try {
     sources.value = await adminApi.restoreSources()
-    const first = sources.value.files[0]
-    if (first && !dbPath.value.trim()) pickFile(first)
   } catch (err) {
     // 没配 RESTORE_DIRS 时这里也会失败，不打扰用户，手填路径即可
     sources.value = null
     void err
-  }
-}
-
-function clearThumbs() {
-  for (const url of Object.values(thumbs.value)) URL.revokeObjectURL(url)
-  thumbs.value = {}
-}
-
-async function fillThumbs() {
-  const rows = summary.value?.preview ?? []
-  const session = summary.value?.session_id
-  if (!session) return
-  for (const row of rows) {
-    const first = row.media.find((m) => m.exists)
-    if (!first) continue
-    try {
-      thumbs.value[row.id] = await adminPreviewBlob(session, first.id)
-    } catch {
-      /* 单张预览失败不影响整体 */
-    }
   }
 }
 
@@ -109,9 +70,7 @@ async function scan() {
   scanning.value = true
   try {
     summary.value = await adminApi.restoreScan(dbPath.value.trim(), mediaDir.value.trim())
-    clearThumbs()
-    notice.value = `读取完成：${summary.value.counts.entries} 条记录、${summary.value.counts.media} 张照片（用时 ${summary.value.elapsed_ms}ms）`
-    await fillThumbs()
+    notice.value = `统计完成：${summary.value.counts.entries} 条记录、${summary.value.counts.media} 张照片（用时 ${summary.value.elapsed_ms}ms）`
   } catch (err) {
     summary.value = null
     error.value = err instanceof Error ? err.message : '读取失败'
@@ -154,7 +113,6 @@ function dayText(iso: string | null) {
 }
 
 loadSources()
-onBeforeUnmount(clearThumbs)
 </script>
 
 <template>
@@ -162,12 +120,12 @@ onBeforeUnmount(clearThumbs)
     <div>
       <h1>备份恢复</h1>
       <p>
-        从 NAS 上的备份（数据库快照 + 照片文件夹）恢复数据。先「复现」看一眼，
+        从备份（数据库快照 + 照片文件夹）恢复数据。先「扫描」统计出备份里有多少条记录、多少张照片，
         确认无误再导入；整个过程对当前库是只读的，点了导入才会写。
       </p>
     </div>
     <button class="adm-btn" type="button" :disabled="scanning" @click="scan">
-      {{ scanning ? '读取中…' : '复现 / 扫描' }}
+      {{ scanning ? '读取中…' : '扫描 / 统计' }}
     </button>
   </header>
 
@@ -263,19 +221,7 @@ onBeforeUnmount(clearThumbs)
       </tbody>
     </table>
 
-    <div class="rst-preview">
-      <figure v-for="row in summary.preview" :key="row.id">
-        <img v-if="thumbs[row.id]" :src="thumbs[row.id]" alt="" />
-        <div v-else class="rst-noimg">{{ row.media.length ? '无原图' : '纯文字' }}</div>
-        <figcaption>
-          <em>{{ dayText(row.happened_at) }}</em>
-          <span>{{ row.content || '（只有图）' }}</span>
-        </figcaption>
-      </figure>
-    </div>
-    <p class="rst-hint">只抽前 {{ summary.preview.length }} 条看，导入的是全部。</p>
   </div>
-
   <div v-if="summary" class="adm-panel">
     <div class="adm-panel-head">
       <span>③ 要不要导入当前后端</span>
@@ -439,59 +385,6 @@ onBeforeUnmount(clearThumbs)
   font-size: 12px;
 }
 
-.rst-preview {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.rst-preview figure {
-  margin: 0;
-  border: 1px solid var(--line, #efe4d8);
-  border-radius: 12px;
-  overflow: hidden;
-  background: #fff;
-}
-
-.rst-preview img,
-.rst-noimg {
-  display: block;
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
-  background: #f4ece2;
-  color: var(--faint, #a2948a);
-  font-size: 12px;
-}
-
-.rst-noimg {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.rst-preview figcaption {
-  padding: 6px 8px 8px;
-  font-size: 11.5px;
-  line-height: 1.5;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.rst-preview figcaption em {
-  font-style: normal;
-  color: var(--faint, #a2948a);
-}
-
-.rst-preview figcaption span {
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-
 .rst-modes {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -561,11 +454,6 @@ onBeforeUnmount(clearThumbs)
 
   .rst-row > span {
     width: auto;
-  }
-
-  .rst-preview {
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-    gap: 8px;
   }
 
   .rst-stats {

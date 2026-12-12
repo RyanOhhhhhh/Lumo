@@ -15,6 +15,14 @@
 
 ---
 
+## 0.15.2 — 2026-12-12
+
+- 「备份恢复」按 Ryan 的要求收窄成「只统计」：
+  - 扫描后只显示数字——用户 / 记录 / 照片 / 报告各多少条，照片在文件夹里找到几张、缺几张，外加每个用户的记录数（不带任何图片预览）
+  - 去掉了前 12 条的预览网格与看图的 blob 请求（`adminPreviewBlob` 调用、`thumbs` 状态、`clearThumbs`/`fillThumbs` 全部删除，配套 CSS 一起清掉），扫描更快、页面更简单
+- 路径不再自动填：进页面不再自动选中第一个快照；点「服务端扫到的快照」只把**数据库路径**填进去，照片文件夹留给 Ryan 自己选（去掉了 `guessMediaDir` 那套按 `…/照片` 猜目录的逻辑）
+- `vue-tsc` 0 错、`vite build` 通过
+
 ## 0.15.1 — 2026-12-12
 
 - 修「备份恢复」页白屏：`/api/admin/restore/sources` 返回的快照是对象数组（`{path,name,bytes,modified_at,media_dir}`），前端却按字符串用，`sources.files` 一非空就在渲染期抛 `TypeError: s.value.trim is not a function`，整个后台主区变空白。线上 0.15.0 一回车就复现（`lumo-data/backups` 里有快照），本地因为没配 `RESTORE_DIRS`、列表为空才没暴露
