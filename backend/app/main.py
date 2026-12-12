@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api import admin, auth, avatars, entries, geo, media, reports, settings as settings_api
+from .api import admin, auth, avatars, entries, geo, media, reports, restore, settings as settings_api
 from .bootstrap import ensure_admin
 from .config import get_settings
 from .db import init_db
@@ -53,6 +53,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(avatars.router)
     app.include_router(admin.router)
+    app.include_router(restore.router)
     app.include_router(entries.router)
     app.include_router(media.router)
     app.include_router(geo.router)

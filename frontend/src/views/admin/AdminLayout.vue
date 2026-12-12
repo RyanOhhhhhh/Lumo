@@ -16,7 +16,8 @@ const nav = [
   { name: 'admin-entries', label: '记录' },
   { name: 'admin-media', label: '照片' },
   { name: 'admin-reports', label: '报告' },
-  { name: 'admin-system', label: '系统' }
+  { name: 'admin-system', label: '系统' },
+  { name: 'admin-restore', label: '备份恢复' }
 ]
 
 onMounted(async () => {

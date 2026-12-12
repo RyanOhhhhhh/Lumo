@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.14.0'
+export const APP_VERSION = '0.15.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.15.0',
+    date: '2026-12-12',
+    items: [
+      '管理后台多了「备份恢复」：填上 NAS 上备份的数据库快照和照片文件夹，先复现看一眼（谁的数据、多少条、照片齐不齐），再决定合并进当前后端还是整体替换',
+      '灾备场景：服务器重装、库没了，用这份备份能把记录和照片原样恢复回来；恢复时照片按原图重算展示图与缩略图，缺原图的记录只恢复文字',
+      '不给普通用户开这个入口，只在管理后台，且对当前库只读——点了导入才写'
+    ]
+  },
   {
     version: '0.14.0',
     date: '2026-12-11',

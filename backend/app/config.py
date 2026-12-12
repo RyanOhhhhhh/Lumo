@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     app_name: str = "留光"
     # 与 frontend/package.json、backend/pyproject.toml、CHANGELOG.md 同步：
     # 功能里程碑进次位（0.4 → 0.5），小改动/修 bug 进第三位（0.4.1）
-    app_version: str = "0.14.0"
+    app_version: str = "0.15.0"
     database_url: str = f"sqlite:///{(DATA_DIR / 'liuguang.db').as_posix()}"
     media_root: Path = DATA_DIR / "media"
 
@@ -47,6 +47,9 @@ class Settings(BaseSettings):
         "https://localhost,capacitor://localhost"
     )
     max_upload_mb: int = 30
+
+    # 备份恢复：管理后台「备份恢复」默认在这几个目录里找 *.db（逗号分隔，空则用 <data>/backups、<data>/nas、<data>）
+    restore_dirs: str = ""
     thumb_size: int = 480
     display_max_size: int = 2560
 

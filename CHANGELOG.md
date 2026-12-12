@@ -15,6 +15,18 @@
 
 ---
 
+## 0.15.0 — 2026-12-12
+
+- 管理后台新增「备份恢复」（`/admin/restore`，`AdminRestoreView.vue`）——给灾备用的，不是日常功能
+  - 输入**服务器上**的备份库路径 + 照片文件夹路径，点「复现 / 扫描」：只读打开快照库，数出用户/记录/照片/报告条数、照片在文件夹里找到几张缺几张、列用户表和前 12 条预览（预览图带 token 取 blob 显示）
+  - 没问题再选「合并」或「替换」导入：合并按「同一用户 + 同一时间 + 同一内容」去重；替换要输入 `全部替换`，当前库非空还要额外勾 `force`
+  - 服务端 `RESTORE_DIRS` 配了备份根目录时，页面会列出扫到的快照文件，点一下填路径，并按 `…/留光/数据库/x.db → …/留光/照片` 猜照片目录
+- 后端新增 `backend/app/services/restore.py` + `backend/app/api/restore.py`（§5 第 22 条）
+  - 快照库 `mode=ro` 只读打开；导入是「读出来 → 在当前库重建」，照片只取原图重新 `images.render()` 生成 display/thumb 并写新 key
+  - 替换模式保留 `users` 表（管理员还能登录），只清 `entries`/`media`/`reports` 及其文件；导入的用户 `role` 强制为 `user`；软删记录跳过
+  - 预览接口按会话缓存 30 分钟；拒绝「当前正在用的库」当快照
+- `config.py` 新增 `restore_dirs`；`backend/tests/test_restore.py` 覆盖扫描计数、预览 404、合并去重、替换的 confirm/force 三道闸
+
 ## 0.14.0 — 2026-12-11
 
 - 记录可以改图了：`EntryDetailView.vue` 的编辑态变成缩略图网格

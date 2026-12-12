@@ -184,8 +184,60 @@ export interface AdminSystem {
   scheduler_enabled: boolean
 }
 
-export const adminApi = {
-  /** 用普通登录接口拿 token，然后必须过 /api/auth/me 的 role 检查 */
+export interface RestoreSources {
+  /** 服务端配置的备份根目录（`RESTORE_DIRS`），可能为空 */
+  roots: string[]
+  /** 扫到的快照库文件（绝对路径） */
+  files: string[]
+  current_db: string
+  current_media: string
+}
+
+export interface RestoreUserRow {
+  id: number
+  username: string | null
+  nickname: string
+  entry_count: number
+  first_at: string | null
+  last_at: string | null
+}
+
+export interface RestorePreviewEntry {
+  id: number
+  username: string | null
+  happened_at: string
+  content: string
+  place_name: string | null
+  mood: string | null
+  deleted: boolean
+  media: { id: number; sort: number; exists: boolean }[]
+}
+
+export interface RestoreSummary {
+  session_id: string
+  db_path: string
+  media_dir: string
+  counts: { users: number; entries: number; media: number; reports: number }
+  media_files: { found: number; missing: number }
+  users: RestoreUserRow[]
+  preview: RestorePreviewEntry[]
+  elapsed_ms: number
+}
+
+export interface RestoreImportResult {
+  mode: string
+  created_users: number
+  merged_users: number
+  imported_entries: number
+  skipped_entries: number
+  copied_media: number
+  missing_media: number
+  failed_media: string[]
+  imported_reports: number
+  elapsed_ms: number
+}
+
+export const adminApi = {  /** 用普通登录接口拿 token，然后必须过 /api/auth/me 的 role 检查 */
   async login(identifier: string, password: string) {
     const resp = await request<{ access_token: string; user: AdminMe }>('/api/auth/login', {
       method: 'POST',
@@ -291,7 +343,40 @@ export const adminApi = {
   },
   deleteReport: (id: number) => request<void>(`/api/admin/reports/${id}`, { method: 'DELETE' }),
 
-  system: () => request<AdminSystem>('/api/admin/system')
+  system: () => request<AdminSystem>('/api/admin/system'),
+
+  /** 备份恢复：可选的备份路径（服务端 RESTORE_DIRS 扫出来的） */
+  restoreSources: () => request<RestoreSources>('/api/admin/restore/sources'),
+  /** 只读打开备份库，数一遍、列预览，不改当前库 */
+  restoreScan: (dbPath: string, mediaDir: string) =>
+    request<RestoreSummary>('/api/admin/restore/scan', {
+      method: 'POST',
+      body: JSON.stringify({ db_path: dbPath, media_dir: mediaDir })
+    }),
+  restoreImport: (payload: {
+    db_path: string
+    media_dir: string
+    mode: 'merge' | 'replace'
+    force?: boolean
+    confirm?: string
+  }) =>
+    request<RestoreImportResult>('/api/admin/restore/import', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
+}
+
+/**
+ * 预览图要带 Authorization，`<img src>` 带不了请求头。
+ * 取回来转成 blob URL，调用方负责在卸载时 revoke。
+ */
+export async function adminPreviewBlob(sessionId: string, mediaId: number): Promise<string> {
+  const headers = new Headers()
+  const current = adminToken.get()
+  if (current) headers.set('Authorization', `Bearer ${current}`)
+  const resp = await fetch(`/api/admin/restore/preview/${sessionId}/${mediaId}`, { headers })
+  if (!resp.ok) throw new AdminError(resp.status, `预览失败（${resp.status}）`)
+  return URL.createObjectURL(await resp.blob())
 }
 
 /** 字节数 -> 「29.6 MB」 */

@@ -19,6 +19,7 @@ import AdminEntriesView from './views/admin/AdminEntriesView.vue'
 import AdminMediaView from './views/admin/AdminMediaView.vue'
 import AdminReportsView from './views/admin/AdminReportsView.vue'
 import AdminSystemView from './views/admin/AdminSystemView.vue'
+import AdminRestoreView from './views/admin/AdminRestoreView.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -55,7 +56,8 @@ export const router = createRouter({
         { path: 'entries', name: 'admin-entries', component: AdminEntriesView },
         { path: 'media', name: 'admin-media', component: AdminMediaView },
         { path: 'reports', name: 'admin-reports', component: AdminReportsView },
-        { path: 'system', name: 'admin-system', component: AdminSystemView }
+        { path: 'system', name: 'admin-system', component: AdminSystemView },
+        { path: 'restore', name: 'admin-restore', component: AdminRestoreView }
       ]
     },
 
