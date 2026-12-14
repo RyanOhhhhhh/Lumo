@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, currentTzOffset, toLocalIso } from '../api'
+import { api, currentTzOffset, toLocalIso, userKey } from '../api'
 import { readExifGps } from '../exif'
 import { loadPrefs, prefsSync } from '../settings'
 import MapPicker from '../components/MapPicker.vue'
@@ -253,8 +253,10 @@ function autoLocate() {
 
 /* ---------- 草稿：写了没发，回来还在 ---------- */
 
-const DRAFT_KEY = 'liuguang.compose.draft'
+const DRAFT_KEY = userKey('compose.draft')
 let draftTimer: number | undefined
+let draftReady = false
+let disposed = false
 
 interface Draft {
   content: string
@@ -297,7 +299,7 @@ function writeDraft() {
 }
 
 function scheduleDraft() {
-  if (!prefsSync().compose_draft) return
+  if (!draftReady || !prefsSync().compose_draft) return
   window.clearTimeout(draftTimer)
   draftTimer = window.setTimeout(writeDraft, 500)
 }
@@ -345,13 +347,17 @@ watch([content, happenedAt, lat, lng, placeName], scheduleDraft)
 
 onMounted(async () => {
   await loadPrefs()
+  if (disposed) return
   restoreDraft()
+  draftReady = true
   if (prefsSync().compose_auto_location && !hasCoord.value) autoLocate()
 })
 
 onBeforeUnmount(() => {
   // 离开这一页时立刻落一次，不等防抖
-  if (prefsSync().compose_draft) writeDraft()
+  disposed = true
+  window.clearTimeout(draftTimer)
+  if (draftReady && prefsSync().compose_draft) writeDraft()
   previews.value.forEach((url) => URL.revokeObjectURL(url))
 })
 </script>

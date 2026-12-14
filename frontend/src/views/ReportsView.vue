@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { ApiError, api, type Report } from '../api'
+import { ApiError, api, userKey, type Report } from '../api'
 import { renderMarkdown } from '../md'
 import { loadPrefs, dateTimeText, prefsSync } from '../settings'
 
@@ -23,10 +23,11 @@ const error = ref('')
 // 状态存在 localStorage，刷新后保持；默认关闭（照片默认不发给模型）。
 const advOpen = ref(false)
 // 勾选状态优先读本机上次的选择；一次都没选过时跟随设置里「把照片一起给 AI」。
-const storedPhotos = localStorage.getItem('liuguang.report.photos')
+const photoKey = userKey('report.photos')
+const storedPhotos = localStorage.getItem(photoKey)
 const includePhotos = ref(storedPhotos === '1')
 watch(includePhotos, (value) => {
-  localStorage.setItem('liuguang.report.photos', value ? '1' : '0')
+  localStorage.setItem(photoKey, value ? '1' : '0')
 })
 
 const kindMeta = computed(() => KINDS.find((k) => k.key === kind.value)!)

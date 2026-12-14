@@ -12,14 +12,13 @@
  */
 
 import { prefsSync } from './settings'
+import { userKey } from './api'
 
 export interface MapViewState {
   lat: number
   lng: number
   zoom: number
 }
-
-const STORAGE_KEY = 'liuguang.mapView'
 
 let cached: MapViewState | null = null
 let loaded = false
@@ -42,7 +41,7 @@ function mode(): 'persistent' | 'session' | 'off' {
 
 function readStore(store: Storage): MapViewState | null {
   try {
-    const raw = store.getItem(STORAGE_KEY)
+    const raw = store.getItem(userKey('mapView'))
     if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
     return isValid(parsed) ? parsed : null
@@ -81,7 +80,7 @@ export function writeMapView(state: MapViewState): void {
   if (current === 'off') return
   try {
     const store = current === 'persistent' ? localStorage : sessionStorage
-    store.setItem(STORAGE_KEY, JSON.stringify(cached))
+    store.setItem(userKey('mapView'), JSON.stringify(cached))
   } catch {
     /* 隐私模式下写不进去，内存里那份也够用 */
   }
@@ -92,12 +91,12 @@ export function clearMapView(): void {
   cached = null
   loaded = false
   try {
-    localStorage.removeItem(STORAGE_KEY)
+    localStorage.removeItem(userKey('mapView'))
   } catch {
     /* 忽略 */
   }
   try {
-    sessionStorage.removeItem(STORAGE_KEY)
+    sessionStorage.removeItem(userKey('mapView'))
   } catch {
     /* 忽略 */
   }

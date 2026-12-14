@@ -9,6 +9,7 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   api,
+  userKey,
   localTime,
   type HealthInfo,
   type ReportStats,
@@ -121,7 +122,7 @@ async function setPref<K extends keyof UserPrefs>(key: K, value: UserPrefs[K]) {
     prefs.value = await savePrefs({ [key]: value } as Partial<UserPrefs>)
     if (key === 'timeline_default_open') {
       // 换了默认展开方式，就把「上次手动展开的月份」清掉，否则看不出变化
-      localStorage.removeItem('liuguang.timeline.open')
+      localStorage.removeItem(userKey('timeline.open'))
     }
     if (key === 'map_remember_view') {
       // 换记忆范围时清掉旧视野，否则旧的 session 值会立刻被当成新范围的值
@@ -244,7 +245,7 @@ const span = computed(() => {
 
 /* ---------- 分组折叠：默认只摊开一组，其余点开再看 ---------- */
 
-const OPEN_KEY = 'liuguang.settings.open'
+const OPEN_KEY = userKey('settings.open')
 const openGroups = ref<string[]>(readOpenGroups())
 
 function readOpenGroups(): string[] {

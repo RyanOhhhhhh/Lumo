@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, localParts, type Entry, type MonthSummary } from '../api'
+import { api, localParts, userKey, type Entry, type MonthSummary } from '../api'
 import { clockText, loadPrefs, prefsSync } from '../settings'
 import { moodView } from '../mood'
 import { seedFromEntries } from '../galleryStore'
@@ -13,11 +13,11 @@ const summary = ref<MonthSummary[]>([])
 const error = ref('')
 
 /** 已展开的月份（"2026-11"），记在 localStorage 里，下次进来还是开着的 */
-const OPEN_STORE = 'liuguang.timeline.open'
+const OPEN_STORE = userKey('timeline.open')
 const expanded = ref<Set<string>>(new Set())
 
 /** 已展开的年份，没展开的年份连月份卡片都不渲染（省流量） */
-const YEAR_STORE = 'liuguang.timeline.years'
+const YEAR_STORE = userKey('timeline.years')
 const openedYears = ref<Set<number>>(new Set())
 
 function yearOpen(year: number): boolean {

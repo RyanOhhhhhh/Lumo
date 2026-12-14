@@ -1,5 +1,25 @@
 const TOKEN_KEY = 'liuguang.token'
 
+// 当前页面只使用自己的登录凭据。别的标签页切换账号时，旧页面不能借用新凭据发请求。
+let sessionToken = localStorage.getItem(TOKEN_KEY)
+let ownerId: number | null = null
+let onSessionEnd: (() => void) | undefined
+
+/** 只在 /me 确认身份后挂载私有页面。旧版无归属的草稿等数据不自动认领。 */
+export function userKey(name: string): string {
+  if (ownerId === null) throw new Error('账号尚未确认')
+  return `liuguang.user.${ownerId}.${name}`
+}
+
+export function watchSession(end: () => void): void {
+  onSessionEnd = end
+  const check = () => {
+    if (sessionToken !== localStorage.getItem(TOKEN_KEY)) endSession()
+  }
+  window.addEventListener('storage', check)
+  window.addEventListener('pageshow', check)
+}
+
 export interface AppliedLocation {
   lat: number
   lng: number
@@ -217,7 +237,7 @@ export interface Report {
 }
 
 /**
- * 极简内存缓存：切页面（路由卸载组件）时不丢，只有写操作才失效。
+ * 同一次登录中跨页面复用，写入记录或登录状态变化时失效。
  * 手机上每次回到时间轴都重拉接口 + 重下图片，是最费流量的行为。
  */
 const cache = new Map<string, { at: number; data: unknown }>()
@@ -228,18 +248,45 @@ function invalidateCache(): void {
 }
 
 async function cached<T>(key: string, loader: () => Promise<T>): Promise<T> {
+  const current = sessionToken
+  assertCurrent(current)
   const hit = cache.get(key)
   const now = Date.now()
   if (hit && now - hit.at < CACHE_TTL_MS) return hit.data as T
   const data = await loader()
+  assertCurrent(current)
   cache.set(key, { at: now, data })
   return data
 }
 
+function endSession() {
+  invalidateCache()
+  sessionToken = null
+  const end = onSessionEnd
+  onSessionEnd = undefined
+  end?.()
+  ownerId = null
+}
+
+function assertCurrent(current: string | null) {
+  if (current !== sessionToken || current !== localStorage.getItem(TOKEN_KEY)) {
+    throw new ApiError(401, '账号已切换，请重新打开页面')
+  }
+}
+
 export const token = {
-  get: () => localStorage.getItem(TOKEN_KEY),
-  set: (value: string) => localStorage.setItem(TOKEN_KEY, value),
-  clear: () => localStorage.removeItem(TOKEN_KEY)
+  get: () => sessionToken,
+  set(value: string) {
+    assertCurrent(sessionToken)
+    localStorage.setItem(TOKEN_KEY, value)
+    invalidateCache()
+    ownerId = null
+    sessionToken = value
+  },
+  clear() {
+    if (sessionToken === localStorage.getItem(TOKEN_KEY)) localStorage.removeItem(TOKEN_KEY)
+    endSession()
+  }
 }
 
 export class ApiError extends Error {
@@ -260,6 +307,7 @@ const UPLOAD_TIMEOUT_MS = 120_000
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   const current = token.get()
+  assertCurrent(current)
   if (current) headers.set('Authorization', `Bearer ${current}`)
   if (init.body && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json')
@@ -279,7 +327,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   } finally {
     clearTimeout(timer)
   }
-  if (resp.status === 401) {
+  assertCurrent(current)
+  if (resp.status === 401 && current) {
     token.clear()
   }
   if (!resp.ok) {
@@ -293,7 +342,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(resp.status, detail)
   }
   if (resp.status === 204) return undefined as T
-  return (await resp.json()) as T
+  const result = await resp.json()
+  assertCurrent(current)
+  return result as T
 }
 
 export const api = {
@@ -308,7 +359,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ username, password })
     }),
-  me: () => request<User>('/api/auth/me'),
+  async me() {
+    const user = await request<User>('/api/auth/me')
+    ownerId = user.id
+    return user
+  },
   /** 换头像：服务端会裁成 512 正方形 JPEG */
   uploadAvatar: (file: File) => {
     const form = new FormData()
@@ -422,10 +477,15 @@ export const api = {
   exportAll: async (format: 'json' | 'md' = 'json') => {
     const headers = new Headers()
     const current = token.get()
+    assertCurrent(current)
     if (current) headers.set('Authorization', `Bearer ${current}`)
     const resp = await fetch(`/api/settings/export?format=${format}`, { headers })
+    assertCurrent(current)
+    if (resp.status === 401 && current) token.clear()
     if (!resp.ok) throw new ApiError(resp.status, '导出失败，稍后再试')
-    return resp.text()
+    const data = await resp.text()
+    assertCurrent(current)
+    return data
   },
   /** 改昵称（账号名不可改） */
   updateMe: (nickname: string) =>

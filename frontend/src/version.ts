@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.15.2'
+export const APP_VERSION = '0.15.3'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.15.3',
+    date: '2026-12-14',
+    items: [
+      '修复共用设备切换账号后可能看到上一位用户的记录、地图和草稿的问题',
+      '草稿、地图视野、折叠状态和报告带图选项按账号保存。旧版未标明归属的草稿保留在本机，不会自动打开'
+    ]
+  },
   {
     version: '0.15.2',
     date: '2026-12-12',

@@ -1,37 +1,27 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { api, token, type User } from './api'
-import { resetPrefsCache } from './settings'
-import { resetGallery } from './galleryStore'
 
 const route = useRoute()
-const router = useRouter()
 const user = ref<User | null>(null)
+const accountError = ref(false)
 
 /** 登录页不要导航栏 */
 const bare = computed(() => Boolean(route.meta.bare))
 
 async function loadMe() {
-  if (!token.get()) {
-    user.value = null
-    return
-  }
+  if (!route.name || bare.value || !token.get()) return
+  accountError.value = false
   try {
     user.value = await api.me()
   } catch {
-    user.value = null
+    accountError.value = true
   }
 }
 
 function logout() {
   token.clear()
-  // 换账号后不能还沿用上一个人的偏好（发布后跳哪、地图记多久这些）
-  resetPrefsCache()
-  // 图库仓库里还留着上一个账号的照片，一并清掉
-  resetGallery()
-  user.value = null
-  router.push({ name: 'login' })
 }
 
 /** 头像：点一下选图，右键回默认 */
@@ -74,8 +64,7 @@ async function resetAvatar() {
   }
 }
 
-onMounted(loadMe)
-watch(() => route.fullPath, loadMe)
+watch([() => route.name, () => route.fullPath], loadMe, { immediate: true })
 </script>
 
 <template>
@@ -169,7 +158,9 @@ watch(() => route.fullPath, loadMe)
     </aside>
 
     <main class="main">
-      <router-view />
+      <router-view v-if="user" />
+      <p v-else-if="accountError">暂时无法确认账号，<button @click="loadMe">重试</button></p>
+      <p v-else>正在加载…</p>
     </main>
   </div>
 </template>
