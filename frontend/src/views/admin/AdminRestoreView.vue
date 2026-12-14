@@ -9,7 +9,7 @@
  * 安全边界都在后端：快照库只读打开、照片重新生成三份、合并去重、
  * 替换模式要输入「全部替换」且非空库要额外勾 force。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   adminApi,
   type RestoreImportResult,
@@ -30,6 +30,15 @@ const scanning = ref(false)
 const importing = ref(false)
 const error = ref('')
 const notice = ref('')
+
+// 导入只能使用刚统计过的路径，换路径后重新确认。
+watch([dbPath, mediaDir], () => {
+  summary.value = null
+  confirmText.value = ''
+  force.value = false
+  result.value = null
+  notice.value = ''
+})
 
 const canImport = computed(() => {
   if (!summary.value) return false
@@ -69,7 +78,11 @@ async function scan() {
   }
   scanning.value = true
   try {
-    summary.value = await adminApi.restoreScan(dbPath.value.trim(), mediaDir.value.trim())
+    const db = dbPath.value.trim()
+    const media = mediaDir.value.trim()
+    const scanned = await adminApi.restoreScan(db, media)
+    if (db !== dbPath.value.trim() || media !== mediaDir.value.trim()) return
+    summary.value = scanned
     notice.value = `统计完成：${summary.value.counts.entries} 条记录、${summary.value.counts.media} 张照片（用时 ${summary.value.elapsed_ms}ms）`
   } catch (err) {
     summary.value = null
@@ -84,7 +97,7 @@ async function runImport() {
   const total = summary.value.counts.entries
   const tip =
     mode.value === 'replace'
-      ? `替换模式：当前后端所有记录、照片、报告都会被清掉（账号保留），换成备份里的 ${total} 条。确定？`
+      ? `将用快照中的 ${total} 条记录替换当前库的记录、照片关联和报告，账号保留。确定继续？`
       : `合并模式：把备份里的 ${total} 条记录并进当前后端（重复的会跳过）。确定？`
   if (!window.confirm(tip)) return
 
@@ -124,7 +137,7 @@ loadSources()
         确认无误再导入；整个过程对当前库是只读的，点了导入才会写。
       </p>
     </div>
-    <button class="adm-btn" type="button" :disabled="scanning" @click="scan">
+    <button class="adm-btn" type="button" :disabled="scanning || importing" @click="scan">
       {{ scanning ? '读取中…' : '扫描 / 统计' }}
     </button>
   </header>
@@ -145,6 +158,7 @@ loadSources()
         <span>数据库快照</span>
         <input
           v-model="dbPath"
+          :disabled="importing"
           type="text"
           spellcheck="false"
           placeholder="/home/lumo/nas/.../留光/数据库/liuguang-2026-12-10.db"
@@ -154,6 +168,7 @@ loadSources()
         <span>照片文件夹</span>
         <input
           v-model="mediaDir"
+          :disabled="importing"
           type="text"
           spellcheck="false"
           placeholder="/home/lumo/nas/.../留光/照片"
@@ -172,6 +187,7 @@ loadSources()
         :key="file.path"
         type="button"
         class="rst-chip"
+        :disabled="importing"
         :title="`${file.path}（${Math.round(file.bytes / 1024)} KB）`"
         @click="pickFile(file)"
       >
@@ -237,13 +253,15 @@ loadSources()
       <label :class="{ on: mode === 'replace' }">
         <input v-model="mode" type="radio" value="replace" />
         <b>替换</b>
-        <span>清空当前所有记录/照片/报告（账号保留），换成备份里的。只适合重装后恢复。</span>
+        <span>用备份替换当前记录、照片关联和报告，保留账号。只适合重装后恢复。</span>
       </label>
     </div>
 
     <template v-if="mode === 'replace'">
       <p class="rst-warn">
-        替换会删掉现在库里的 {{ summary.counts.entries }} 条以外的全部内容，且不可撤销。
+        替换会覆盖当前库，请先备份。使用当前照片目录时保留原文件。
+        从独立目录恢复时，照片全部导入且数据库提交成功后才清理旧照片。
+        缺图仍会跳过，保留旧文件不代表能从新库找回旧记录。
         确认请在下面输入 <b>全部替换</b>。
       </p>
       <div class="rst-form">

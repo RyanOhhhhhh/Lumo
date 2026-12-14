@@ -12,6 +12,7 @@
   重复的跳过；全量替换会先删当前库的记录/照片，只在库是空的时候允许（或 force）。
 - 如果照片目录正好就是当前媒体目录（库没了、照片卷还在），不复制文件，
   直接把快照里的三份 key 认回来；缺哪份就按缺图计数。
+- 替换只在独立来源、照片完整且数据库提交成功后清理旧照片。
 - 头像、报告一起导；头像按 `avatars/{user_id}.jpg` 重新写。
 """
 
@@ -318,18 +319,20 @@ def import_snapshot(
     media_dir = media_dir.expanduser().resolve()
     if not media_dir.is_dir():
         raise ValueError(f"照片目录不存在：{media_dir}")
-    if media_dir == get_settings().media_root.resolve():
-        # 库丢了但照片卷还在：不复制，直接把已有的三份文件认回来
-        reuse_existing = True
-    else:
-        reuse_existing = False
+    live = get_settings().media_root.resolve()
+    # samefile 也能认出同一卷的不同挂载路径。目录嵌套时也不清理，以免误删来源。
+    reuse_existing = media_dir.samefile(live)
+    overlap = reuse_existing or live in media_dir.parents or media_dir in live.parents
+    old_keys: set[str] = set()
 
     entries_now = db.scalar(select(Entry.id).limit(1)) is not None
     if mode == "replace":
         if entries_now and not force:
             raise ValueError("当前库里已有记录，全量替换会先删掉它们；确认清空请带 force")
-        for m in db.scalars(select(Media)).all():
-            storage.remove_keys(m.original_key, m.display_key, m.thumb_key)
+        # 文件系统无法随 SQLite 回滚。这里只记录候选文件，不能先删再读。
+        if not overlap:
+            for row in db.execute(select(Media.original_key, Media.display_key, Media.thumb_key)):
+                old_keys.update(row)
         db.execute(delete(Report))
         db.execute(delete(Media))
         db.execute(delete(Entry))
@@ -526,6 +529,9 @@ def import_snapshot(
         imported_reports += 1
 
     db.commit()
+    # 独立来源的照片全部写入新 UUID；缺图或解码失败时保留旧文件供人工找回。
+    if old_keys and copied_media == len(snap.media) and not missing_media and not failed_media:
+        storage.remove_keys(*old_keys)
     return {
         "mode": mode,
         "created_users": created_users,

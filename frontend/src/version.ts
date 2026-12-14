@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.15.3'
+export const APP_VERSION = '0.15.4'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.15.4',
+    date: '2026-12-14',
+    items: [
+      '修复全量恢复可能误删原图的问题。使用当前照片目录时保留原文件，从独立目录恢复时延后清理旧照片',
+      '修改备份路径后需要重新统计和确认，避免导入与上次统计不符的备份'
+    ]
+  },
   {
     version: '0.15.3',
     date: '2026-12-14',

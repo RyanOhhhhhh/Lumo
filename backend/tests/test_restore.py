@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import get_settings
@@ -304,6 +305,66 @@ def test_reuse_existing_files_when_media_dir_is_live(
             "SELECT original_key FROM media WHERE entry_id = ?", (with_media[0]["id"],)
         ).fetchone()
     assert restored[0] == media["original_key"]
+
+    # 全量替换时，这三份文件既属于当前库，又是恢复要读取的唯一来源。
+    paths = [live / media[key] for key in ("original_key", "display_key", "thumb_key")]
+    before = [p.read_bytes() for p in paths]
+    replaced = client.post(
+        "/api/admin/restore/import",
+        json={"db_path": str(db_path), "media_dir": str(live), "mode": "replace",
+              "force": True, "confirm": "全部替换"},
+        headers=headers,
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["copied_media"] == 1
+    assert [p.read_bytes() for p in paths] == before
+    listing = client.get("/api/entries", headers={"Authorization": f"Bearer {token}"}).json()
+    photo = next(item["media"][0] for item in listing["items"] if item["media"])
+    assert client.get(photo["original_url"]).content == sample_jpeg
+
+
+def test_replace_keeps_old_files_until_commit(
+    client: TestClient, user_headers: dict, sample_jpeg: bytes, tmp_path: Path, db_session, monkeypatch
+) -> None:
+    from app.models import Media
+    from app.services import restore
+
+    entry = client.post("/api/entries", json={"content": "事务回滚"}, headers=user_headers).json()
+    uploaded = client.post(
+        f"/api/entries/{entry['id']}/media",
+        files={"file": ("photo.jpg", sample_jpeg, "image/jpeg")}, headers=user_headers,
+    ).json()
+    media = db_session.get(Media, uploaded["id"])
+    paths = [get_settings().media_root / key for key in
+             (media.original_key, media.display_key, media.thumb_key)]
+    before = [p.read_bytes() for p in paths]
+    source = tmp_path / "independent"
+    path, keys = _make_snapshot(tmp_path, username="rollbackuser", password="testpass", media_dir=source)
+    snap = restore.load(path)
+    snap.media = [item for item in snap.media if item["original_key"] == keys[0]]
+
+    def fail_commit():
+        raise RuntimeError("模拟提交失败")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db_session, "commit", fail_commit)
+        with pytest.raises(RuntimeError, match="模拟提交失败"):
+            restore.import_snapshot(db_session, snap, source, mode="replace", force=True)
+        db_session.rollback()
+    assert [p.read_bytes() for p in paths] == before
+    assert client.get(uploaded["original_url"]).content == sample_jpeg
+
+    report = restore.import_snapshot(db_session, snap, source, mode="replace", force=True)
+    assert report["copied_media"] == 1
+    assert all(not p.exists() for p in paths)
+    assert (source / keys[0]).is_file()
+
+    # 快照缺图时仍按原约定报告缺失，但不得清理替换前的本地照片。
+    photo = db_session.query(Media).one()
+    original = get_settings().media_root / photo.original_key
+    partial = restore.import_snapshot(db_session, restore.load(path), source, mode="replace", force=True)
+    assert partial["missing_media"] == 1
+    assert original.read_bytes() == (source / keys[0]).read_bytes()
 
 
 def test_replace_requires_confirm_and_clears(
