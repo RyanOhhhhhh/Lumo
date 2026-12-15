@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { publish, startPublication, type Publication } from '../publication'
+import { readPending, savePending, updatePending } from '../pending'
 import { api, ApiError, currentTzOffset, toLocalIso, userKey } from '../api'
 import { readExifGps } from '../exif'
 import { loadPrefs, prefsSync } from '../settings'
@@ -30,6 +31,9 @@ const pickerOpen = ref(false)
 
 const submitting = ref(false)
 const publication = ref<Publication | null>(null)
+const pendingKey = userKey('compose.pending')
+const restoring = ref(true)
+const persisted = ref(false)
 onBeforeRouteLeave(() => !submitting.value)
 const error = ref('')
 const saved = ref('')
@@ -192,8 +196,29 @@ function onPicked(value: { lat: number; lng: number }) {
   setLocation(value.lat, value.lng, 'map')
 }
 
+async function forgetPending() {
+  if (persisted.value && publication.value) {
+    await updatePending(pendingKey, publication.value, true)
+    persisted.value = false
+  }
+}
+
+async function cancelRetry() {
+  if (submitting.value || !publication.value) return
+  if (!window.confirm('停止这次上传并清除本机待发副本？服务器已经收到的记录和照片会保留。')) return
+  try {
+    await forgetPending()
+    clearDraft()
+    resetForm()
+    publication.value = null
+    saved.value = ''
+  } catch {
+    error.value = '清除失败，请稍后重试。'
+  }
+}
+
 async function submit() {
-  if (!canSubmit.value || submitting.value) return
+  if (!canSubmit.value || submitting.value || restoring.value) return
   submitting.value = true
   error.value = ''
   try {
@@ -208,8 +233,36 @@ async function submit() {
     }
     // 没选时间就不传 happened_at，后端按收到请求的时刻记账
     if (happenedAt.value) payload.happened_at = toLocalIso(happenedAt.value)
-    publication.value ??= startPublication(payload, files.value)
-    await publish(publication.value, api, clearDraft)
+    if (!publication.value) {
+      const state = startPublication(payload, files.value)
+      saved.value = ''
+      if (prefsSync().compose_draft) {
+        try {
+          persisted.value = await savePending(pendingKey, {
+            state, when: happenedAt.value, location: locSource.value
+          })
+          if (!persisted.value) {
+            error.value = '此账号还有一条待发记录，请先在原页面继续上传或停止重试。'
+            return
+          }
+        } catch {
+          // 存储不足或禁用 IndexedDB 时仍能在本页发布。
+          persisted.value = false
+        }
+      }
+      if (disposed) return
+      publication.value = state
+    }
+    const active = publication.value
+    const checkpoint = async () => {
+      if (disposed) throw new Error('页面已关闭')
+      if (persisted.value && !await updatePending(pendingKey, active)) {
+        throw new Error('其他页面已处理这条待发记录，请刷新。')
+      }
+    }
+    if (persisted.value && navigator.onLine === false) throw new Error('网络已断开，联网后请点击重试。')
+    await publish(active, api, clearDraft, checkpoint)
+    await forgetPending()
     if (disposed) return
     // 发布后去哪，看设置：默认回时间轴，也可以留在这一页接着写
     resetForm()
@@ -224,10 +277,13 @@ async function submit() {
     const reason = err instanceof Error ? err.message : '发布失败'
     const state = publication.value
     if (state?.entryId != null) {
-      error.value = `记录已保存，照片已上传 ${state.uploaded}/${state.photos.length}。点击继续上传，或稍后在详情页补图。${reason}`
+      error.value = `记录已保存，照片已上传 ${state.uploaded}/${state.photos.length}。${reason}`
     } else {
       // 明确拒绝时允许修改表单。网络中断时保留原请求，避免重复发布。
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) publication.value = null
+      if (err instanceof ApiError && [400, 422].includes(err.status)) {
+        await forgetPending().catch(() => {})
+        publication.value = null
+      }
       error.value = reason
     }
   } finally {
@@ -276,6 +332,7 @@ interface Draft {
   lat: number | null
   lng: number | null
   placeName: string
+  mood?: string
   locSource: LocSource | null
   savedAt: number
 }
@@ -288,13 +345,14 @@ function clearDraft() {
 
 /** 停止输入 500ms 后落一份草稿。图片是 File 对象，存不进 localStorage，只存文字与地点。 */
 function writeDraft() {
-  if (publication.value?.entryId != null || !prefsSync().compose_draft) return
+  if (persisted.value || publication.value?.entryId != null || !prefsSync().compose_draft) return
   const worthKeeping = Boolean(content.value.trim()) || hasCoord.value || Boolean(happenedAt.value)
   if (!worthKeeping) {
     localStorage.removeItem(DRAFT_KEY)
     return
   }
   const draft: Draft = {
+    mood: mood.value,
     content: content.value,
     happenedAt: happenedAt.value,
     lat: lat.value,
@@ -332,6 +390,7 @@ function restoreDraft() {
       return
     }
     content.value = draft.content ?? ''
+    mood.value = draft.mood ?? ''
     happenedAt.value = draft.happenedAt ?? ''
     lat.value = draft.lat ?? null
     lng.value = draft.lng ?? null
@@ -350,19 +409,38 @@ function restoreDraft() {
 
 function discardDraft() {
   clearDraft()
+  mood.value = ''
   content.value = ''
   happenedAt.value = ''
   clearLocation()
 }
 
-watch([content, happenedAt, lat, lng, placeName], scheduleDraft)
+watch([content, happenedAt, lat, lng, placeName, mood], scheduleDraft)
 
 onMounted(async () => {
   await loadPrefs()
   if (disposed) return
-  restoreDraft()
+  const pending = await readPending(pendingKey).catch(() => null)
+  if (disposed) return
+  if (pending) {
+    const { state, when, location } = pending
+    publication.value = state
+    persisted.value = true
+    content.value = String(state.payload.content ?? '')
+    happenedAt.value = when
+    lat.value = typeof state.payload.lat === 'number' ? state.payload.lat : null
+    lng.value = typeof state.payload.lng === 'number' ? state.payload.lng : null
+    placeName.value = String(state.payload.place_name ?? '')
+    mood.value = String(state.payload.mood ?? '')
+    locSource.value = location
+    files.value = state.photos.map(p => p.file)
+    previews.value = files.value.map(f => URL.createObjectURL(f))
+  } else {
+    restoreDraft()
+  }
   draftReady = true
-  if (prefsSync().compose_auto_location && !hasCoord.value) autoLocate()
+  restoring.value = false
+  if (!pending && prefsSync().compose_auto_location && !hasCoord.value) autoLocate()
 })
 
 onBeforeUnmount(() => {
@@ -386,14 +464,22 @@ onBeforeUnmount(() => {
           <button class="ghost" :disabled="submitting" @click="router.push({ name: 'timeline' })">
             {{ publication?.entryId ? '稍后补图' : '取消' }}
           </button>
-          <button class="primary" :disabled="!canSubmit || submitting" @click="submit">
+          <button class="primary" :disabled="!canSubmit || submitting || restoring" @click="submit">
             {{ submitting ? '发布中…' : publication?.entryId ? '继续上传' : publication ? '重试' : '发布' }}
           </button>
         </div>
       </div>
     </header>
 
-    <main class="body">
+    <main v-if="restoring" class="body">正在检查本机草稿…</main>
+    <main v-else class="body">
+      <div v-if="publication" class="draft-hint" role="status">
+        <span>
+          {{ persisted ? '待发内容已保存在本机，回来后可继续。' : '本次仅能在当前页重试。' }}
+          <template v-if="publication.photos.length">照片 {{ publication.uploaded }}/{{ publication.photos.length }}</template>
+        </span>
+        <button v-if="!submitting" class="mini plain" @click="cancelRetry">停止重试</button>
+      </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-else-if="saved" class="saved">{{ saved }}</p>
       <div class="gallery" :inert="!!publication || submitting">

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminApi, adminToken, type AdminMe } from '../../admin'
 import '../../admin.css'
@@ -9,6 +9,25 @@ const router = useRouter()
 const me = ref<AdminMe | null>(null)
 const error = ref('')
 const version = ref('')
+const warnings = ref(0)
+let timer: number | undefined
+let disposed = false
+
+async function refreshChecks() {
+  if (document.hidden || disposed) return
+  try {
+    warnings.value = (await adminApi.checks()).warnings.length
+    error.value = ''
+  } catch {
+    error.value = '暂时无法获取主机巡检信息，请检查网络或重新登录。'
+  }
+}
+
+onBeforeUnmount(() => {
+  disposed = true
+  window.clearInterval(timer)
+  document.removeEventListener('visibilitychange', refreshChecks)
+})
 
 const nav = [
   { name: 'admin-overview', label: '概览' },
@@ -28,6 +47,10 @@ onMounted(async () => {
   try {
     me.value = await adminApi.me()
     if (me.value.role !== 'admin') throw new Error('不是管理员')
+    if (disposed) return
+    void refreshChecks()
+    timer = window.setInterval(refreshChecks, 300_000)
+    document.addEventListener('visibilitychange', refreshChecks)
     const health = await fetch('/api/health').then((r) => r.json()).catch(() => null)
     version.value = health?.version ?? ''
   } catch {
@@ -71,6 +94,9 @@ function logout() {
 
     <main class="adm-main">
       <p v-if="error" class="adm-error">{{ error }}</p>
+      <p v-else-if="warnings && route.name !== 'admin-system'" class="adm-error">
+        有 {{ warnings }} 项巡检提醒。<router-link :to="{ name: 'admin-system' }">查看系统状态</router-link>
+      </p>
       <router-view v-if="me" />
     </main>
   </div>

@@ -107,8 +107,12 @@ class Snapshot:
 
 
 def _connect(db_path: Path) -> sqlite3.Connection:
-    """只读打开：URI 里的路径要转义 # 和 ?，否则会被当成 URL 片段。"""
-    uri = "file:" + db_path.as_posix().replace("#", "%23").replace("?", "%3F") + "?mode=ro"
+    """独立快照不创建 WAL/SHM 文件。未合并的日志可能有更新，不能忽略。"""
+    for suffix in ("-wal", "-journal"):
+        sidecar = Path(str(db_path) + suffix)
+        if sidecar.exists() and sidecar.stat().st_size:
+            raise ValueError("数据库仍有事务日志，请先使用 SQLite 备份生成独立快照")
+    uri = db_path.as_uri() + "?mode=ro&immutable=1"
     conn = sqlite3.connect(uri, uri=True)
     conn.row_factory = sqlite3.Row
     return conn
@@ -138,8 +142,13 @@ def load(db_path: Path) -> Snapshot:
     if db_path.suffix.lower() not in {".db", ".sqlite", ".sqlite3"}:
         raise ValueError("只认 .db / .sqlite / .sqlite3 结尾的快照文件")
 
-    conn = _connect(db_path)
     try:
+        conn = _connect(db_path)
+    except (OSError, sqlite3.DatabaseError) as exc:
+        raise ValueError("快照不可读，请检查文件和目录权限") from exc
+    try:
+        if conn.execute("PRAGMA quick_check").fetchall()[0][0] != "ok":
+            raise ValueError("数据库快照完整性检查失败")
         tables = {
             row["name"]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -243,7 +252,7 @@ def scan(db_path: Path, media_dir: Path) -> dict[str, Any]:
                     {
                         "id": int(m["id"]),
                         "sort": int(m.get("sort") or 0),
-                        "exists": (media_dir / str(m.get("original_key") or "")).is_file(),
+                        "exists": _media_src(media_dir, str(m.get("original_key") or "")) is not None,
                     }
                     for m in items
                 ],

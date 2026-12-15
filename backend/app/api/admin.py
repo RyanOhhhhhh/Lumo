@@ -21,9 +21,11 @@ from sqlalchemy.orm import Session, selectinload
 from ..config import get_settings
 from ..db import get_db
 from ..deps import require_admin
-from ..models import Entry, Media, Report, ReportRun, User, utcnow
+from ..models import Entry, Media, Report, ReportRun, SitePolicy, User, utcnow
 from ..schemas import (
     AdminDayCount,
+    AdminChecks,
+    RegistrationPolicy,
     AdminEntryPage,
     AdminEntryRow,
     AdminMediaPage,
@@ -43,7 +45,7 @@ from ..schemas import (
 )
 from ..serializers import entry_status, media_to_out, user_to_out
 from ..security import hash_password
-from ..services import storage, usernames
+from ..services import checks, storage, usernames
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -628,6 +630,22 @@ def _dir_stats(path: Path) -> tuple[int, int]:
             except OSError:
                 continue
     return files, total
+
+
+@router.get("/checks", response_model=AdminChecks)
+def status_checks(_: User = Depends(require_admin), db: Session = Depends(get_db)) -> AdminChecks:
+    return checks.inspect(db)
+
+
+@router.patch("/registration", response_model=RegistrationPolicy)
+def set_registration(
+    payload: RegistrationPolicy, _: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> RegistrationPolicy:
+    if payload.enabled and not get_settings().allow_registration:
+        raise HTTPException(403, "部署配置已禁止自助注册")
+    db.merge(SitePolicy(id=1, registration_open=payload.enabled))
+    db.commit()
+    return payload
 
 
 @router.get("/system", response_model=AdminSystem)

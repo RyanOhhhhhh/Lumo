@@ -601,6 +601,31 @@ class AdminTableRow(BaseModel):
     rows: int = 0
 
 
+class RegistrationPolicy(BaseModel):
+    enabled: bool
+
+
+class HostStatus(BaseModel):
+    checked_at: int
+    unhealthy_ports: list[int] = []
+    last_outage: int | None = None
+    last_sync: int | None = None
+    cert_end: int | None = None
+    recycle_installed: bool | None = None
+    timer_active: bool | None = None
+    sync_failed: bool = False
+    prune_warning: bool = False
+
+
+class AdminChecks(BaseModel):
+    registration_open: bool
+    registration_locked: bool
+    disk_free: int
+    disk_total: int
+    host: HostStatus | None
+    warnings: list[str]
+
+
 class AdminSystem(BaseModel):
     app_version: str
     python: str

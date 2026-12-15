@@ -22,7 +22,7 @@ from ..schemas import (
 )
 from ..security import create_access_token, hash_password, verify_password
 from ..serializers import user_to_out
-from ..services import auth_limits, avatars, usernames
+from ..services import auth_limits, avatars, checks, usernames
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -66,11 +66,15 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     )
 
 
+@router.get("/registration")
+def registration(db: Session = Depends(get_db)) -> dict[str, bool]:
+    return {"enabled": checks.registration_open(db)}
+
+
 @router.post("/register", response_model=TokenOut, status_code=status.HTTP_201_CREATED, responses=_RATE_LIMIT)
 def register(payload: RegisterRequest, request: Request, db: Session = Depends(get_db)) -> TokenOut:
     """自助注册：账号 + 密码，注册完直接登录。"""
-    settings = get_settings()
-    if not settings.allow_registration:
+    if not checks.registration_open(db):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "现在不开放注册")
 
     auth_limits.registrations.reserve(auth_limits.source(request))

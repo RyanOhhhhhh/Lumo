@@ -55,6 +55,7 @@ jobs:
           node --test tests/*.test.mjs
           node node_modules/vue-tsc/bin/vue-tsc.js --noEmit
           npm run build
+          node --test tests/browser/*.test.mjs
       - name: NAS 同步脚本回归测试
         run: |
           bash -n deploy/nas-sync.sh

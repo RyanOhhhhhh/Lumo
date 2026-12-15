@@ -366,6 +366,7 @@ async function request<T>(path: string, init: RequestInit = {}, timeoutMs?: numb
 }
 
 export const api = {
+  registration: () => request<{ enabled: boolean }>('/api/auth/registration', { cache: 'no-store' }),
   async login(identifier: string, password: string) {
     return request<{ access_token: string; user: User }>('/api/auth/login', {
       method: 'POST',

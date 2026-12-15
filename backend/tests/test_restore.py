@@ -136,6 +136,42 @@ def test_restore_visibility_and_report_metadata(tmp_path, db_session, legacy):
         assert report.source_latest_at == report.created_at == report.updated_at == datetime.fromisoformat(stamp)
 
 
+def test_readonly_wal_snapshot_and_session(client, admin_headers, tmp_path, monkeypatch):
+    from app.api import restore as endpoints
+    from app.services import restore
+
+    source = tmp_path / "media"
+    folder = tmp_path / ".nas-sync"
+    folder.mkdir()
+    path, _ = _make_snapshot(folder, username="readonly1", password="snapshot-test", media_dir=source)
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+    conn.close()
+    special = folder / "snapshot #100%.db"
+    path.rename(special)
+    monkeypatch.setattr(endpoints, "_current_db_path", lambda: tmp_path / "live.db")
+    monkeypatch.setattr(get_settings(), "restore_dirs", "")
+    files = client.get("/api/admin/restore/sources", headers=admin_headers).json()["files"]
+    row = next(row for row in files if row["path"] == str(special.resolve()))
+    assert row["local_snapshot"] and row["media_dir"] == str(get_settings().media_root)
+    body = {"db_path": str(special), "media_dir": str(source)}
+    response = client.post("/api/admin/restore/scan", headers=admin_headers, json=body)
+    assert response.status_code == 200, response.text
+    sid = response.json()["session_id"]
+    assert list(folder.iterdir()) == [special]
+    wrong = {**body, "session_id": sid, "media_dir": str(tmp_path)}
+    assert client.post("/api/admin/restore/import", headers=admin_headers, json=wrong).status_code == 409
+    special.touch()
+    with special.open("ab") as out:
+        out.write(b"x")
+    assert client.get(f"/api/admin/restore/preview/{sid}/200", headers=admin_headers).status_code == 409
+    assert client.post("/api/admin/restore/import", headers=admin_headers,
+                       json={**body, "session_id": sid}).status_code == 409
+    Path(str(special) + "-wal").write_bytes(b"active")
+    with pytest.raises(ValueError, match="事务日志"):
+        restore.load(special)
+
+
 def _jpeg() -> bytes:
     from io import BytesIO
 

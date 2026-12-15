@@ -341,7 +341,7 @@ write_compose() {
   api_img="ghcr.io/${IMAGE_OWNER}/lumo-api:${VERSION}"
   web_img="ghcr.io/${IMAGE_OWNER}/lumo-web:${VERSION}"
   # App 安装包目录：和 data 放在一起，容器里挂成 /srv/download 只读
-  mkdir -p "$DATA_DIR/apk"
+  mkdir -p "$DATA_DIR/apk" "$DATA_DIR/ops"
 
   if [ -n "$DOMAIN" ]; then
     # 8443 是给安卓 App 的备用入口：部分宽带运营商把入站 TCP 443 掐掉，
@@ -375,6 +375,7 @@ services:
       CORS_ORIGINS: "\${CORS_ORIGINS:-https://localhost,capacitor://localhost}"
     volumes:
       - ./state:/data
+      - ./ops:/run/lumo-ops:ro
     healthcheck:
       test:
         - CMD

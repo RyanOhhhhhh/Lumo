@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.17.0'
+export const APP_VERSION = '0.18.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,16 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.18.0',
+    date: '2026-12-15',
+    items: [
+      '打开自动存草稿后，发布中断时可在本机保留待发照片和上传进度。重新进入记录页后点击继续。',
+      '草稿会记住心情。停止重试只清除本机待发副本，不影响服务器上的记录。',
+      '管理员可以控制新账号注册，查看备份、磁盘、服务和证书提醒。',
+      '恢复页支持选择本机同步快照，扫描后快照有变化会提示重新扫描。'
+    ]
+  },
   {
     version: '0.17.0',
     date: '2026-12-15',

@@ -29,6 +29,13 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+class SitePolicy(Base):
+    """站点级注册规则。没有配置行时沿用部署配置。"""
+    __tablename__ = "site_policy"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    registration_open: Mapped[bool] = mapped_column(default=True)
+
+
 class User(Base):
     __tablename__ = "users"
 

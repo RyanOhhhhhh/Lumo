@@ -24,16 +24,19 @@ export async function publish(
     createEntry(payload: Record<string, unknown>, key: string): Promise<{ id: number }>
     uploadMedia(id: number, file: File, key: string): Promise<unknown>
   },
-  onCreated: () => void
+  onCreated: () => void,
+  checkpoint: () => Promise<void> = async () => {}
 ) {
   if (state.entryId === null) {
     const entry = await client.createEntry(state.payload, state.key)
     state.entryId = entry.id
     onCreated()
+    await checkpoint()
   }
   while (state.uploaded < state.photos.length) {
     const photo = state.photos[state.uploaded]
     await client.uploadMedia(state.entryId, photo.file, photo.key)
     state.uploaded++
+    await checkpoint()
   }
 }

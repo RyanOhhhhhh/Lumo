@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.17.0"
+    "version": "0.18.0"
   },
   "paths": {
     "/api/auth/login": {
@@ -42,6 +42,31 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/registration": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Registration",
+        "operationId": "registration_api_auth_registration_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "type": "object",
+                  "title": "Response Registration Api Auth Registration Get"
                 }
               }
             }
@@ -1229,6 +1254,78 @@
             }
           }
         }
+      }
+    },
+    "/api/admin/checks": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Status Checks",
+        "operationId": "status_checks_api_admin_checks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChecks"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/admin/registration": {
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Registration",
+        "operationId": "set_registration_api_admin_registration_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationPolicy"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/admin/system": {
@@ -2839,6 +2936,53 @@
   },
   "components": {
     "schemas": {
+      "AdminChecks": {
+        "properties": {
+          "registration_open": {
+            "type": "boolean",
+            "title": "Registration Open"
+          },
+          "registration_locked": {
+            "type": "boolean",
+            "title": "Registration Locked"
+          },
+          "disk_free": {
+            "type": "integer",
+            "title": "Disk Free"
+          },
+          "disk_total": {
+            "type": "integer",
+            "title": "Disk Total"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "registration_open",
+          "registration_locked",
+          "disk_free",
+          "disk_total",
+          "host",
+          "warnings"
+        ],
+        "title": "AdminChecks"
+      },
       "AdminDayCount": {
         "properties": {
           "day": {
@@ -4095,6 +4239,92 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HostStatus": {
+        "properties": {
+          "checked_at": {
+            "type": "integer",
+            "title": "Checked At"
+          },
+          "unhealthy_ports": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Unhealthy Ports",
+            "default": []
+          },
+          "last_outage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Outage"
+          },
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "cert_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cert End"
+          },
+          "recycle_installed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recycle Installed"
+          },
+          "timer_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timer Active"
+          },
+          "sync_failed": {
+            "type": "boolean",
+            "title": "Sync Failed",
+            "default": false
+          },
+          "prune_warning": {
+            "type": "boolean",
+            "title": "Prune Warning",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "checked_at"
+        ],
+        "title": "HostStatus"
+      },
       "ImportIn": {
         "properties": {
           "db_path": {
@@ -4108,6 +4338,17 @@
             "maxLength": 1024,
             "minLength": 1,
             "title": "Media Dir"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
           },
           "mode": {
             "type": "string",
@@ -4478,6 +4719,19 @@
         ],
         "title": "RegisterRequest",
         "description": "自助注册：只要账号 + 密码。\n\n账号规则（4–18 位，字母/数字/`.`/`_`/`-`，不许空格与换行）在\n`services/usernames.py` 里统一校验，接口据此返回中文句子，而不是 pydantic 那一串 422。"
+      },
+      "RegistrationPolicy": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "RegistrationPolicy"
       },
       "ReportGenerateIn": {
         "properties": {

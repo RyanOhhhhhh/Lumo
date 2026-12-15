@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, token } from '../api'
 import { loadPrefs, prefsSync } from '../settings'
@@ -12,6 +12,16 @@ const username = ref('')
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
+const registration = ref<boolean | null>(null)
+
+onMounted(async () => {
+  try {
+    registration.value = (await api.registration()).enabled
+  } catch {
+    // 兼容没有开关接口的旧服务，最终由注册接口决定。
+    registration.value = true
+  }
+})
 
 const USERNAME_MIN = 4
 const USERNAME_MAX = 18
@@ -96,7 +106,7 @@ async function submit() {
       <h1 class="brand">留光</h1>
       <p class="slogan">把日子留下来</p>
 
-      <div class="tabs" role="tablist">
+      <div v-if="registration" class="tabs" role="tablist">
         <button
           class="tab"
           :class="{ on: mode === 'login' }"
@@ -179,10 +189,11 @@ async function submit() {
         </button>
       </form>
 
-      <p v-if="mode === 'login'" class="hint">
+      <p v-if="registration === false" class="hint">新账号请联系管理员创建</p>
+      <p v-else-if="mode === 'login' && registration" class="hint">
         还没有账号？<button class="link" type="button" @click="switchMode('register')">去注册</button>
       </p>
-      <p v-else class="hint">
+      <p v-else-if="mode === 'register'" class="hint">
         注册后头像先是一张默认图，登录后在左下角可以换
       </p>
 

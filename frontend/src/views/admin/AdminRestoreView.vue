@@ -52,10 +52,11 @@ const dbSize = computed(() => {
   return path
 })
 
-/** 只把点中的快照路径填进输入框；照片目录留给 Ryan 自己选 */
+/** 切换来源时一并更新照片目录，避免沿用上一份快照的路径。 */
 function pickFile(file: RestoreSnapshot) {
   if (!file || typeof file.path !== 'string' || !file.path) return
   dbPath.value = file.path
+  mediaDir.value = file.media_dir || ''
 }
 
 async function loadSources() {
@@ -106,6 +107,7 @@ async function runImport() {
   notice.value = ''
   try {
     result.value = await adminApi.restoreImport({
+      session_id: summary.value.session_id,
       db_path: dbPath.value.trim(),
       media_dir: mediaDir.value.trim(),
       mode: mode.value,
@@ -191,11 +193,14 @@ loadSources()
         :title="`${file.path}（${Math.round(file.bytes / 1024)} KB）`"
         @click="pickFile(file)"
       >
-        {{ file.name }}
+        {{ file.local_snapshot ? '本机 · ' : '' }}{{ file.name }}
       </button>
     </div>
     <p v-else-if="sources" class="rst-hint">
       没在 <code>RESTORE_DIRS</code> 里扫到快照；直接手填路径也行。
+    </p>
+    <p v-if="sources?.files.some(f => f.local_snapshot && f.path === dbPath)" class="rst-hint">
+      这是同步到 NAS 前留在本机的数据库快照，照片取自当前媒体目录。已从本机删除的原图需要从 NAS 或回收站找回。
     </p>
   </div>
 

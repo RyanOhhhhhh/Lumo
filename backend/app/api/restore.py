@@ -38,6 +38,26 @@ class ScanSession:
     db_path: Path
     media_dir: Path
     created_at: float
+    fingerprint: tuple[int, int, int]
+    admin_id: int
+
+
+def _fingerprint(path: Path) -> tuple[int, int, int]:
+    try:
+        stat = path.stat()
+    except OSError as exc:
+        raise HTTPException(409, "快照不可用，请重新扫描") from exc
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def _session(sid: str, admin_id: int) -> ScanSession:
+    _prune_sessions()
+    session = _SESSIONS.get(sid)
+    if session is None or session.admin_id != admin_id:
+        raise HTTPException(404, "这次扫描已过期，重新扫一遍")
+    if _fingerprint(session.db_path) != session.fingerprint:
+        raise HTTPException(409, "快照已变化，请重新扫描")
+    return session
 
 
 def _current_db_path() -> Path:
@@ -70,6 +90,7 @@ class ScanIn(BaseModel):
 
 
 class ImportIn(ScanIn):
+    session_id: str | None = None
     mode: str = Field(default="merge", pattern="^(merge|replace)$")
     force: bool = False
     confirm: str = ""
@@ -80,10 +101,10 @@ def sources(_: User = Depends(require_admin)) -> dict:
     """候选快照：在配置的几个目录里找 *.db（最多两层深），顺带找同名目录里的「照片」。"""
     settings = get_settings()
     raw = settings.restore_dirs or ""
-    roots = [Path(p).expanduser() for p in raw.split(",") if p.strip()]
+    roots = [Path(p.strip()).expanduser() for p in raw.split(",") if p.strip()]
+    data_dir = _current_db_path().parent
     if not roots:
-        data_dir = Path(settings.database_url.replace("sqlite:///", "")).parent
-        roots = [data_dir / "backups", data_dir / "nas", data_dir]
+        roots = [data_dir / "backups", data_dir / "nas", data_dir / ".nas-sync", data_dir]
 
     found: list[dict] = []
     seen: set[Path] = set()
@@ -92,7 +113,7 @@ def sources(_: User = Depends(require_admin)) -> dict:
             continue
         for candidate in sorted(root.glob("*.db")) + sorted(root.glob("*/*.db")):
             path = candidate.resolve()
-            if path in seen or path == _current_db_path():
+            if path in seen or path == _current_db_path() or not path.is_file():
                 continue
             seen.add(path)
             # 照片目录：同级的「照片」，或上一级里的「照片」
@@ -101,6 +122,9 @@ def sources(_: User = Depends(require_admin)) -> dict:
                 if probe.is_dir():
                     media = probe
                     break
+            local_snapshot = path.parent == data_dir / ".nas-sync"
+            if local_snapshot:
+                media = settings.media_root
             try:
                 stat = path.stat()
             except OSError:
@@ -112,6 +136,7 @@ def sources(_: User = Depends(require_admin)) -> dict:
                     "bytes": stat.st_size,
                     "modified_at": int(stat.st_mtime),
                     "media_dir": str(media) if media else "",
+                    "local_snapshot": local_snapshot,
                 }
             )
 
@@ -125,8 +150,9 @@ def sources(_: User = Depends(require_admin)) -> dict:
 
 
 @router.post("/scan")
-def scan(body: ScanIn, _: User = Depends(require_admin)) -> dict:
+def scan(body: ScanIn, admin: User = Depends(require_admin)) -> dict:
     db, media = _check_paths(body.db_path, body.media_dir)
+    version = _fingerprint(db)
     try:
         summary = restore.scan(db, media)
     except ValueError as exc:
@@ -134,7 +160,9 @@ def scan(body: ScanIn, _: User = Depends(require_admin)) -> dict:
 
     _prune_sessions()
     sid = secrets.token_urlsafe(12)
-    _SESSIONS[sid] = ScanSession(db_path=db, media_dir=media, created_at=time.time())
+    if version != _fingerprint(db):
+        raise HTTPException(409, "快照在扫描期间发生变化，请重试")
+    _SESSIONS[sid] = ScanSession(db, media, time.time(), version, admin.id)
     return {"session_id": sid, **summary}
 
 
@@ -142,11 +170,9 @@ def scan(body: ScanIn, _: User = Depends(require_admin)) -> dict:
 def preview_media(
     session_id: str,
     media_id: int,
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ) -> FileResponse:
-    session = _SESSIONS.get(session_id)
-    if session is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "这次扫描已过期，重新扫一遍")
+    session = _session(session_id, admin.id)
     snap = restore.load(session.db_path)
     item = next((m for m in snap.media if int(m["id"]) == media_id), None)
     if item is None:
@@ -165,7 +191,7 @@ def preview_media(
 @router.post("/import")
 def run_import(
     body: ImportIn,
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> dict:
     if body.mode == "replace" and body.confirm.strip() != "全部替换":
@@ -174,8 +200,14 @@ def run_import(
             "全量替换要输入「全部替换」四个字确认",
         )
     path, media = _check_paths(body.db_path, body.media_dir)
+    # 老客户端没有 session_id，继续支持。新版核对用户、路径和实际读到的文件。
+    session = _session(body.session_id, admin.id) if body.session_id is not None else None
+    if session and (session.db_path != path or session.media_dir != media):
+        raise HTTPException(409, "导入路径和扫描结果不一致，请重新扫描")
     try:
         snap = restore.load(path)
+        if session and session.fingerprint != _fingerprint(path):
+            raise HTTPException(409, "快照已变化，请重新扫描")
         report = restore.import_snapshot(
             db, snap, media, mode=body.mode, force=body.force
         )

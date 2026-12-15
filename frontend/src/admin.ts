@@ -168,6 +168,25 @@ export interface AdminTableRow {
   rows: number
 }
 
+export interface AdminChecks {
+  registration_open: boolean
+  registration_locked: boolean
+  disk_free: number
+  disk_total: number
+  warnings: string[]
+  host: {
+    checked_at: number
+    last_outage: number | null
+    unhealthy_ports: number[]
+    cert_end: number | null
+    last_sync: number | null
+    recycle_installed: boolean | null
+    timer_active: boolean | null
+    sync_failed: boolean
+    prune_warning: boolean
+  } | null
+}
+
 export interface AdminSystem {
   app_version: string
   python: string
@@ -185,6 +204,7 @@ export interface AdminSystem {
 }
 
 export interface RestoreSnapshot {
+  local_snapshot?: boolean
   /** 快照库的绝对路径 */
   path: string
   /** 文件名，给按钮显示用 */
@@ -357,6 +377,11 @@ export const adminApi = {  /** 用普通登录接口拿 token，然后必须过 
   deleteReport: (id: number) => request<void>(`/api/admin/reports/${id}`, { method: 'DELETE' }),
 
   system: () => request<AdminSystem>('/api/admin/system'),
+  checks: () => request<AdminChecks>('/api/admin/checks', { cache: 'no-store' }),
+  setRegistration: (enabled: boolean) =>
+    request<{ enabled: boolean }>('/api/admin/registration', {
+      method: 'PATCH', body: JSON.stringify({ enabled })
+    }),
 
   /** 备份恢复：可选的备份路径（服务端 RESTORE_DIRS 扫出来的） */
   restoreSources: () => request<RestoreSources>('/api/admin/restore/sources'),
@@ -367,6 +392,7 @@ export const adminApi = {  /** 用普通登录接口拿 token，然后必须过 
       body: JSON.stringify({ db_path: dbPath, media_dir: mediaDir })
     }),
   restoreImport: (payload: {
+    session_id: string
     db_path: string
     media_dir: string
     mode: 'merge' | 'replace'

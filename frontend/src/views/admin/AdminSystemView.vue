@@ -1,16 +1,41 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { adminApi, formatBytes, formatUptime, type AdminSystem } from '../../admin'
+import { adminApi, formatBytes, formatUptime, type AdminSystem, type AdminChecks } from '../../admin'
 
 const data = ref<AdminSystem | null>(null)
 const loading = ref(true)
 const error = ref('')
+const checks = ref<AdminChecks | null>(null)
+const changing = ref(false)
+const policyError = ref('')
+
+function formatDate(stamp?: number | null) {
+  return stamp ? new Date(stamp * 1000).toLocaleString('zh-CN', { hour12: false }) : '未确认'
+}
+
+async function changeRegistration() {
+  if (changing.value || !checks.value || checks.value.registration_locked) return
+  const enable = !checks.value.registration_open
+  if (!window.confirm(enable ? '允许任何能访问网站的人自助注册？' : '关闭后仅管理员可创建账号，已有账号仍可登录。确定关闭？')) return
+  changing.value = true
+  policyError.value = ''
+  try {
+    const result = await adminApi.setRegistration(enable)
+    checks.value.registration_open = result.enabled
+  } catch (err) {
+    policyError.value = err instanceof Error ? err.message : '修改失败'
+  } finally {
+    changing.value = false
+  }
+}
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    data.value = await adminApi.system()
+    const [system, status] = await Promise.all([adminApi.system(), adminApi.checks()])
+    data.value = system
+    checks.value = status
   } catch (err) {
     error.value = err instanceof Error ? err.message : '加载失败'
   } finally {
@@ -25,15 +50,40 @@ onMounted(load)
   <header class="adm-head">
     <div>
       <h1>系统</h1>
-      <p>跑的是哪一版、库和图片占多大、各表多少行。</p>
+      <p>检查备份、磁盘和证书，管理新账号注册。</p>
     </div>
-    <button class="adm-btn" type="button" @click="load">刷新</button>
+    <button class="adm-btn" :disabled="changing || loading" type="button" @click="load">刷新</button>
   </header>
 
   <p v-if="error" class="adm-error">{{ error }}</p>
   <p v-else-if="loading" class="adm-empty">加载中…</p>
 
   <template v-else-if="data">
+    <section v-if="checks" class="adm-panel" style="margin-bottom: 16px">
+      <div class="adm-panel-head">
+        <span>主机巡检</span><span>{{ formatDate(checks.host?.checked_at) }}</span>
+      </div>
+      <p v-for="warning in checks.warnings" :key="warning" class="adm-error">{{ warning }}</p>
+      <dl class="adm-kv">
+        <dt>NAS 同步完成</dt><dd>{{ formatDate(checks.host?.last_sync) }}</dd>
+        <dt>30 天回收脚本</dt><dd>{{ checks.host?.recycle_installed ? '已核对版本' : '未确认' }}</dd>
+        <dt>HTTPS 证书到期</dt><dd>{{ formatDate(checks.host?.cert_end) }}</dd>
+        <dt v-if="checks.host?.last_outage">最近入口异常</dt>
+        <dd v-if="checks.host?.last_outage">{{ formatDate(checks.host.last_outage) }}</dd>
+        <dt>数据盘可用</dt><dd>{{ formatBytes(checks.disk_free) }} / {{ formatBytes(checks.disk_total) }}</dd>
+        <dt>自助注册</dt>
+        <dd>
+          {{ checks.registration_open ? '开放注册' : '仅管理员建号' }}
+          <button v-if="!checks.registration_locked" type="button" class="adm-btn"
+            :disabled="changing" @click="changeRegistration">
+            {{ checks.registration_open ? '关闭注册' : '开放注册' }}
+          </button>
+          <span v-else>（由部署配置关闭）</span>
+        </dd>
+      </dl>
+      <p v-if="policyError" class="adm-error">{{ policyError }}</p>
+      <p class="adm-note">同步时间来自主机任务日志。恢复前请在「备份恢复」中扫描原图是否齐全。</p>
+    </section>
     <div class="adm-cards">
       <div class="adm-card">
         <b>{{ data.app_version }}</b>
