@@ -19,12 +19,15 @@ def get_current_user(
 ) -> User:
     if credentials is None or not credentials.credentials:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "未登录")
-    user_id = decode_access_token(credentials.credentials)
-    if user_id is None:
+    identity = decode_access_token(credentials.credentials)
+    if identity is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "登录已过期，请重新登录")
+    user_id, version = identity
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号不可用")
+    if version != user.session_version:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "登录已失效，请重新登录")
     return user
 
 

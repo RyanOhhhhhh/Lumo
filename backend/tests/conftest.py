@@ -29,6 +29,15 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def isolated_limits(monkeypatch):
+    from app.services import auth_limits
+
+    for name in ("login_sources", "login_accounts", "registrations"):
+        old = getattr(auth_limits, name)
+        monkeypatch.setattr(auth_limits, name, auth_limits.Window(old.limit, old.seconds))
+
+
 @pytest.fixture(scope="session")
 def client() -> TestClient:
     with TestClient(app) as test_client:

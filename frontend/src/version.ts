@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.16.0'
+export const APP_VERSION = '0.17.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.17.0',
+    date: '2026-12-15',
+    items: [
+      '登录失败过多或注册过于频繁时，页面会提示需要等待多久。',
+      '修改密码后，所有设备都需要用新密码重新登录。',
+      '减少同时处理多张大图时的内存占用，精简图库查询，分批读取时间轴月份数据。'
+    ]
+  },
   {
     version: '0.16.0',
     date: '2026-12-15',

@@ -61,6 +61,8 @@ def _ensure_columns() -> None:
             conn.exec_driver_sql("ALTER TABLE users ADD COLUMN avatar_key VARCHAR(255)")
         if "prefs_json" not in columns:
             conn.exec_driver_sql("ALTER TABLE users ADD COLUMN prefs_json TEXT")
+        if "session_version" not in columns:
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN session_version VARCHAR(32)")
         conn.exec_driver_sql(
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"
         )

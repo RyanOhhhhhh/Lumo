@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -22,8 +22,7 @@ from ..schemas import (
 )
 from ..security import create_access_token, hash_password, verify_password
 from ..serializers import user_to_out
-from ..services import avatars
-from ..services import usernames
+from ..services import auth_limits, avatars, usernames
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -41,8 +40,12 @@ def _check_registration(username: str, password: str) -> None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"密码最多 {PASSWORD_MAX} 位")
 
 
-@router.post("/login", response_model=TokenOut)
-def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenOut:
+_RATE_LIMIT = {429: {"description": "操作太频繁，Retry-After 表示需要等待的秒数"}}
+
+
+@router.post("/login", response_model=TokenOut, responses=_RATE_LIMIT)
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)) -> TokenOut:
+    auth_limits.login_sources.reserve(auth_limits.source(request))
     account = payload.account
     user = None
     if account:
@@ -50,23 +53,27 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenOut:
         user = db.scalar(select(User).where(func.lower(User.username) == account.lower()))
         if user is None:
             user = db.scalar(select(User).where(func.lower(User.email) == account.lower()))
+    label = f"user:{user.id}" if user else f"unknown:{account.casefold()}"
+    attempt = auth_limits.login_accounts.reserve(label)
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号或密码不对")
     if not user.is_active:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "账号已停用，请联系管理员")
+    auth_limits.login_accounts.clear(attempt)
     return TokenOut(
-        access_token=create_access_token(user.id),
+        access_token=create_access_token(user.id, user.session_version),
         user=user_to_out(user),
     )
 
 
-@router.post("/register", response_model=TokenOut, status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenOut:
+@router.post("/register", response_model=TokenOut, status_code=status.HTTP_201_CREATED, responses=_RATE_LIMIT)
+def register(payload: RegisterRequest, request: Request, db: Session = Depends(get_db)) -> TokenOut:
     """自助注册：账号 + 密码，注册完直接登录。"""
     settings = get_settings()
     if not settings.allow_registration:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "现在不开放注册")
 
+    auth_limits.registrations.reserve(auth_limits.source(request))
     _check_registration(payload.username, payload.password)
 
     # 统一小写存（登录用 func.lower 比较，大小写不敏感），展示时也用这个
@@ -94,7 +101,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenOu
     db.refresh(user)
 
     return TokenOut(
-        access_token=create_access_token(user.id),
+        access_token=create_access_token(user.id, user.session_version),
         user=user_to_out(user),
     )
 
@@ -126,6 +133,7 @@ def change_password(
     if not verify_password(payload.old_password, user.password_hash):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "原密码不对")
     user.password_hash = hash_password(payload.new_password)
+    user.revoke_sessions()
     db.commit()
 
 

@@ -287,6 +287,8 @@ def patch_user(
         user.nickname = payload.nickname
     if payload.is_active is not None:
         user.is_active = payload.is_active
+        if not payload.is_active:
+            user.revoke_sessions()
     if payload.role is not None:
         if payload.role not in {"user", "admin"}:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "role 只能是 user 或 admin")
@@ -309,6 +311,7 @@ def reset_password(
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "用户不存在")
     user.password_hash = hash_password(payload.new_password)
+    user.revoke_sessions()
     db.commit()
 
 

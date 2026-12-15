@@ -41,6 +41,7 @@ def main(argv: list[str]) -> int:
             print(f"找不到账号：{account}")
             return 1
         user.password_hash = hash_password(password)
+        user.revoke_sessions()
         db.commit()
         print(f"已重置 {user.username or user.email} 的密码")
     return 0

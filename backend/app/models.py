@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from sqlalchemy import (
     DateTime,
@@ -38,6 +39,7 @@ class User(Base):
     )
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    session_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     nickname: Mapped[str] = mapped_column(String(64), default="")
     role: Mapped[str] = mapped_column(String(16), default="user")  # user | admin
     is_active: Mapped[bool] = mapped_column(default=True)
@@ -49,6 +51,9 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     entries: Mapped[list["Entry"]] = relationship(back_populates="user")
+
+    def revoke_sessions(self) -> None:
+        self.session_version = uuid4().hex
 
     @property
     def is_admin(self) -> bool:

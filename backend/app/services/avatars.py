@@ -17,7 +17,7 @@ from PIL import Image, ImageOps
 
 from ..config import get_settings
 from ..models import User
-from . import storage
+from . import images, storage
 
 JPEG_QUALITY = 88
 
@@ -29,6 +29,7 @@ def _max_px() -> int:
     return get_settings().avatar_max_px
 
 
+@images.serialized
 def process(data: bytes) -> bytes:
     """裁成正方形、缩到 512、压成 JPEG。认不出来的图抛 ValueError。"""
     try:

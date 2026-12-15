@@ -4,7 +4,7 @@
 # 把 N100 上的「原始照片」和「数据库每日快照」同步到局域网 NAS（SMB/CIFS）。
 # 设计约束（见 docs/决策记录.md §5 第 19、20 条）：
 #   - 只同步 original：display/thumb 能从原图重新渲染，同步三份会让相册重复三倍
-#   - 镜像删除：留光里删掉/换掉的图，NAS 上跟着删（NAS_PRUNE=0 可关回只增不删）
+#   - 镜像回收：移走的原图在独立的回收目录保留 30 天，NAS_PRUNE=0 时只增不删
 #   - 删除有保险：一次删太多（默认 >20 个且 >20%）只报警不删，防止库被旧快照覆盖时清空 NAS
 #   - 每天一次：由 systemd timer 触发；没新增就几乎不花时间（rsync 只比对清单）
 #
@@ -71,6 +71,10 @@ NAS_SUBDIR="${NAS_SUBDIR:-}"
 NAS_PHOTO_DIR="${NAS_PHOTO_DIR:-照片}"
 NAS_DB_DIR="${NAS_DB_DIR:-数据库}"
 
+command -v python3 >/dev/null || die "主机需要 python3"
+exec 9>"$STATE_DIR/.nas-sync.lock"
+flock -n 9 || die "已有同步任务运行中"
+
 CREED="$(mktemp)"
 trap 'rm -f "$CREED"' EXIT
 printf 'username=%s\npassword=%s\n' "$NAS_USER" "$NAS_PASS" >"$CREED"
@@ -118,7 +122,14 @@ if [[ "$MODE" == "check" ]]; then
 fi
 
 # ---------- 2. 远端目录 ----------
-mkdir -p "$NAS_ROOT/$NAS_PHOTO_DIR" "$NAS_ROOT/$NAS_DB_DIR"
+for subdir in "$NAS_PHOTO_DIR" "$NAS_DB_DIR"; do
+  [[ "$subdir" != */* && "$subdir" != "." && "$subdir" != ".." && "$subdir" != "留光回收站" ]] || die "NAS 目录名无效"
+  [[ ! -L "$NAS_ROOT/$subdir" ]] || die "NAS 目录不能是符号链接"
+done
+[[ "$NAS_PHOTO_DIR" != "$NAS_DB_DIR" ]] || die "照片与数据库目录不能相同"
+if [[ "$MODE" != "dry-run" ]]; then
+  mkdir -p "$NAS_ROOT/$NAS_PHOTO_DIR" "$NAS_ROOT/$NAS_DB_DIR"
+fi
 
 # ---------- 3. 数据库快照 ----------
 # 直接拷 .db 会拿到不一致的库（WAL 里还有数据），必须走 sqlite3 的 backup API。
@@ -133,10 +144,12 @@ import sys
 from pathlib import Path
 
 name = sys.argv[1]
-src = sqlite3.connect("/data/liuguang.db")
+src = sqlite3.connect("file:/data/liuguang.db?mode=ro", uri=True)
 dst = sqlite3.connect(str(Path("/data/.nas-sync") / name))
 with dst:
     src.backup(dst)
+if dst.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+    sys.exit("快照完整性检查失败")
 dst.close()
 src.close()
 print("snapshot ok")
@@ -159,11 +172,16 @@ fi
 # 清单从数据库取，不扫目录：库里没有记录的文件（删过的、失败的上传）不该进 NAS。
 LIST="$(mktemp)"
 trap 'cleanup; rm -f "$CREED" "$LIST"' EXIT
-docker run --rm -i -v "$STATE_DIR:/data" python:3.12-slim python - <<'PY' >"$LIST" || die "读取照片清单失败"
+python3 - "$SNAP_DIR/$SNAP_NAME" <<'PY' >"$LIST" || die "读取照片清单失败"
+import re
 import sqlite3
+import sys
+from pathlib import Path
 
-con = sqlite3.connect("/data/liuguang.db")
+con = sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True)
 for (key,) in con.execute("SELECT original_key FROM media ORDER BY id"):
+    if not re.fullmatch(r"[0-9]+/[a-f0-9]{32}\.[a-z0-9]{1,8}", key or ""):
+        sys.exit("快照包含非标准原图路径，暂停同步")
     print(key)
 con.close()
 PY
@@ -181,41 +199,95 @@ RSYNC_OPTS=(-a --files-from="$LIST" --ignore-existing --modify-window=2 --no-per
 if [[ "$MODE" == "dry-run" ]]; then
   log "将要传输（dry-run）："
   rsync "${RSYNC_OPTS[@]}" --dry-run --stats "$STATE_DIR/media/" "$NAS_ROOT/$NAS_PHOTO_DIR/" | sed 's/^/    /'
-  log "=== 完成（dry-run，未写 NAS）==="
-  exit 0
+else
+  log "开始 rsync"
+  rsync "${RSYNC_OPTS[@]}" --stats "$STATE_DIR/media/" "$NAS_ROOT/$NAS_PHOTO_DIR/" | sed 's/^/    /'
 fi
 
-log "开始 rsync"
-rsync "${RSYNC_OPTS[@]}" --stats "$STATE_DIR/media/" "$NAS_ROOT/$NAS_PHOTO_DIR/" | sed 's/^/    /'
-REMOTE_COUNT="$(find "$NAS_ROOT/$NAS_PHOTO_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')"
-log "NAS 上现有文件 $REMOTE_COUNT 个"
-
-# ---------- 6. 镜像删除 ----------
-# 留光里删掉/换掉的图，NAS 上也要跟着删，两边保持一致。
-# 清单只有「库里还活着的 media 行」，NAS 上有、清单里没有的就是该删的。
+# ---------- 6. 镜像回收 ----------
+# 保持单脚本安装。仅处理标准原图路径，回收批次有自己的清单，绝不递归删除。
 if [[ "$NAS_PRUNE" == "1" ]]; then
-  EXPECT="$(mktemp)"
-  ALL="$(mktemp)"
-  PRUNE="$(mktemp)"
-  trap 'cleanup; rm -f "$CREED" "$LIST" "$EXPECT" "$ALL" "$PRUNE"' EXIT
-  awk -F/ '{print $NF}' "$LIST" | sort -u >"$EXPECT"
-  find "$NAS_ROOT/$NAS_PHOTO_DIR" -type f -printf '%f\t%p\n' 2>/dev/null | sort >"$ALL"
-  awk -F'\t' 'NR==FNR{ok[$0]=1; next} !($1 in ok){print $2}' "$EXPECT" "$ALL" >"$PRUNE"
-  PRUNE_COUNT="$(wc -l <"$PRUNE" | tr -d ' ')"
-  if [[ "$PRUNE_COUNT" == "0" ]]; then
-    log "NAS 上没有多余文件，无需删除"
-  elif [[ "${NAS_PRUNE_FORCE:-0}" != "1" ]] && ((PRUNE_COUNT > PRUNE_LIMIT)) \
-    && awk -v a="$PRUNE_COUNT" -v b="$REMOTE_COUNT" -v r="$PRUNE_RATIO" 'BEGIN{exit !(a / b > r)}'; then
-    log "警告：这次要删 $PRUNE_COUNT/$REMOTE_COUNT 个文件，比例太高，先不删"
-    log "      确认库没出错、确实要删，再跑：NAS_PRUNE_FORCE=1 bash $0"
-    sed 's/^/    待删：/' "$PRUNE" | head -n 20
-  else
-    while IFS= read -r gone; do
-      rm -f -- "$gone" && log "删除 NAS 上多余文件：${gone#"$NAS_ROOT/$NAS_PHOTO_DIR/"}"
-    done <"$PRUNE"
-    find "$NAS_ROOT/$NAS_PHOTO_DIR" -mindepth 1 -type d -empty -delete 2>/dev/null || true
-    log "镜像删除完成：删掉 $PRUNE_COUNT 个"
-  fi
+  python3 - "$NAS_ROOT" "$NAS_PHOTO_DIR" "$LIST" "$MODE" "$PRUNE_LIMIT" "$PRUNE_RATIO" "${NAS_PRUNE_FORCE:-0}" <<'PY_RECYCLE' | tee -a "$LOG"
+import re
+import sys
+import time
+import uuid
+from pathlib import Path
+
+root_arg, directory, listing, mode, limit, ratio, force = sys.argv[1:]
+root = Path(root_arg).resolve(strict=True)
+photos = root / directory
+trash = root / "留光回收站"
+if (photos.parent != root or photos.name in ("", ".", "..", trash.name)
+        or photos.is_symlink() or trash.is_symlink()):
+    sys.exit("目录不安全，暂停回收")
+
+pattern = re.compile(r"[0-9]+/[a-f0-9]{32}\.[a-z0-9]{1,8}")
+expected = set(Path(listing).read_text(encoding="utf-8").splitlines())
+if not expected or not all(pattern.fullmatch(key) for key in expected):
+    sys.exit("原图清单无效，暂停回收")
+
+def managed(folder):
+    result = set()
+    for user in folder.iterdir():
+        if user.is_symlink() or not user.is_dir() or not user.name.isdecimal():
+            continue
+        for path in user.iterdir():
+            key = user.name + "/" + path.name
+            if pattern.fullmatch(key) and not path.is_symlink() and path.is_file():
+                result.add(key)
+    return result
+
+actual = managed(photos)
+gone = sorted(actual - expected)
+print(f"NAS 原图 {len(actual)} 张，待回收 {len(gone)} 张")
+if mode == "dry-run":
+    sys.exit(0)
+if mode != "sync" or expected - actual:
+    sys.exit("NAS 缺少快照中的原图，暂停回收及过期清理")
+if force != "1" and len(gone) > int(limit) and len(gone) > len(actual) * float(ratio):
+    print("超出安全阈值，跳过回收及过期清理")
+    sys.exit(0)
+
+now = int(time.time())
+if gone:
+    batch = trash / f"{now}-{uuid.uuid4().hex}"
+    batch.mkdir(parents=True, exist_ok=False)
+    for key in gone:
+        dest = batch / key
+        dest.parent.mkdir(exist_ok=True)
+        if dest.parent.is_symlink() or dest.exists() or dest.is_symlink():
+            sys.exit("回收目标异常，停止移动")
+        (photos / key).rename(dest)
+    # 中途失败的批次没有清单，只保留，绝不自动清理。
+    with (batch / "manifest.txt").open("x", encoding="utf-8") as manifest:
+        manifest.write("\n".join(gone) + "\n")
+    print(f"已移入留光回收站 {batch.name}，保留 30 天")
+
+if not trash.exists():
+    sys.exit(0)
+for batch in trash.iterdir():
+    match = re.fullmatch(r"([0-9]{10})-[a-f0-9]{32}", batch.name)
+    if not match or batch.is_symlink() or not batch.is_dir():
+        continue
+    if now - int(match[1]) < 30 * 86400:
+        continue
+    manifest = batch / "manifest.txt"
+    if manifest.is_symlink() or not manifest.is_file():
+        continue
+    recorded = set(manifest.read_text(encoding="utf-8").splitlines())
+    keys = (managed(batch) & recorded) - expected
+    for key in keys:
+        (batch / key).unlink()
+    for name in {key.split("/")[0] for key in keys}:
+        user = batch / name
+        if not any(user.iterdir()):
+            user.rmdir()
+    if set(batch.iterdir()) == {manifest}:
+        manifest.unlink()
+        batch.rmdir()
+    print(f"过期批次 {batch.name} 清理 {len(keys)} 张")
+PY_RECYCLE
 fi
 
-log "=== 完成 ==="
+log "=== 完成（$MODE）==="

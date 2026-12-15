@@ -9,6 +9,7 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   api,
+  token,
   userKey,
   localTime,
   type HealthInfo,
@@ -163,7 +164,7 @@ async function changePassword() {
     oldPassword.value = ''
     newPassword.value = ''
     confirmPassword.value = ''
-    flash('密码已更新，下次登录用新密码')
+    token.clear()
   } catch (err) {
     fail(err, '改密码失败')
   } finally {
@@ -504,7 +505,7 @@ const sumAppearance = computed(() => {
               </button>
             </div>
           </div>
-          <p class="hint">至少 6 位；改完不用重新登录。</p>
+          <p class="hint">至少 6 位。修改后所有设备都会退出，请用新密码重新登录。</p>
           </div>
         </section>
 

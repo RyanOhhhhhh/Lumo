@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.16.0"
+    "version": "0.17.0"
   },
   "paths": {
     "/api/auth/login": {
@@ -32,6 +32,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "操作太频繁，Retry-After 表示需要等待的秒数"
           },
           "422": {
             "description": "Validation Error",
@@ -74,6 +77,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "操作太频繁，Retry-After 表示需要等待的秒数"
           },
           "422": {
             "description": "Validation Error",
@@ -1599,7 +1605,7 @@
           "entries"
         ],
         "summary": "Timeline Summary",
-        "description": "时间轴首屏用：按月聚合，只给条数、最近一条时间和一张封面缩略图。\n\n按**记录自己的时区偏移**归月，不按服务器时区，否则月初月末的记录会串月。\n这里把记录的时间列全扫一遍再在 Python 里分组，只在首屏调一次；\n将来真到十万级再换 SQL 侧 strftime 聚合。",
+        "description": "时间轴首屏用：按月聚合，只给条数、最近一条时间和一张封面缩略图。\n\n按**记录自己的时区偏移**归月，不按服务器时区，否则月初月末的记录会串月。\n只取归月所需列并分批迭代，避免一次性把所有行保留在内存里。",
         "operationId": "timeline_summary_api_entries_summary_get",
         "responses": {
           "200": {

@@ -194,14 +194,14 @@ def timeline_summary(
     """时间轴首屏用：按月聚合，只给条数、最近一条时间和一张封面缩略图。
 
     按**记录自己的时区偏移**归月，不按服务器时区，否则月初月末的记录会串月。
-    这里把记录的时间列全扫一遍再在 Python 里分组，只在首屏调一次；
-    将来真到十万级再换 SQL 侧 strftime 聚合。
+    只取归月所需列并分批迭代，避免一次性把所有行保留在内存里。
     """
     rows = db.execute(
         select(Entry.id, Entry.happened_at, Entry.happened_tz_offset)
         .where(Entry.user_id == user.id, *visible_clause())
         .order_by(Entry.happened_at.desc(), Entry.id.desc())
-    ).all()
+        .execution_options(yield_per=256)
+    )
 
     months: dict[tuple[int, int], dict] = {}
     for entry_id, happened_at, offset in rows:

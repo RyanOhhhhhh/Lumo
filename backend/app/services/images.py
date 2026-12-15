@@ -10,8 +10,21 @@ import io
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import wraps
+from threading import RLock
 
 from PIL import Image, ImageOps
+
+# N100 上单进程只同时解码一张图。render 内部也会读 EXIF，允许同一线程重入。
+decode_lock = RLock()
+
+
+def serialized(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        with decode_lock:
+            return fn(*args, **kwargs)
+    return wrapped
 
 try:  # HEIC 支持是可选依赖，缺了也不影响 JPEG/PNG
     import pillow_heif
@@ -91,6 +104,7 @@ def _extract_gps(exif: Image.Exif) -> dict[str, float] | None:
     return {"lat": round(lat, 7), "lng": round(lng, 7)}
 
 
+@serialized
 def extract_exif(raw: bytes) -> dict:
     """返回 {captured_at(UTC naive), captured_tz_offset, gps, make, model} 或空 dict。"""
     try:
@@ -133,13 +147,13 @@ def exif_to_utc(info: dict, fallback_offset_minutes: int = 480) -> datetime | No
     return local - timedelta(minutes=offset)
 
 
+@serialized
 def render(raw: bytes, thumb_size: int = 480, display_max: int = 2560) -> RenderedImage:
     with Image.open(io.BytesIO(raw)) as im:
         fmt = (im.format or "JPEG").upper()
         im.load()
-        corrected = ImageOps.exif_transpose(im)
-
-        display = corrected.convert("RGB")
+        ImageOps.exif_transpose(im, in_place=True)
+        display = im if im.mode == "RGB" else im.convert("RGB")
         display.thumbnail((display_max, display_max), Image.LANCZOS)
         buf = io.BytesIO()
         display.save(buf, format="JPEG", quality=88, optimize=True, progressive=True)

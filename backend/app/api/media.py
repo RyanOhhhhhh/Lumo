@@ -14,7 +14,7 @@ import base64
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from ..db import SessionLocal, get_db
 from ..deps import get_current_user
@@ -53,8 +53,12 @@ def list_gallery(
     """图库：按图片 id 倒序（≈ 上传/拍摄顺序倒序），游标分页。"""
     query = (
         select(Media, Entry)
+        .options(
+            load_only(Media.id, Media.width, Media.height, Media.mime, Media.sort, Media.captured_at),
+            load_only(Entry.id, Entry.content, Entry.happened_at, Entry.happened_tz_offset, Entry.place_name),
+        )
         .join(Entry, Media.entry_id == Entry.id)
-        .where(Media.user_id == user.id, *_VISIBLE)
+        .where(Media.user_id == user.id, Entry.user_id == user.id, *_VISIBLE)
     )
     if cursor:
         query = query.where(Media.id < _decode_cursor(cursor))
@@ -64,7 +68,7 @@ def list_gallery(
     total = db.scalar(
         select(func.count(Media.id))
         .join(Entry, Media.entry_id == Entry.id)
-        .where(Media.user_id == user.id, *_VISIBLE)
+        .where(Media.user_id == user.id, Entry.user_id == user.id, *_VISIBLE)
     )
     return GalleryPage(
         items=[gallery_item_to_out(media, entry) for media, entry in items],
