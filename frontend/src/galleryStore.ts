@@ -7,12 +7,13 @@
  */
 import { reactive } from 'vue'
 
-import { api, type Entry, type GalleryItem } from './api'
+import { api, onCacheInvalidated, type Entry, type GalleryItem } from './api'
 
 /** 「加载过一次就别再加载」的时间窗：5 分钟内再进图库直接用内存里的 */
 const FRESH_MS = 5 * 60 * 1000
 
 const byId = new Map<number, GalleryItem>()
+let generation = 0
 
 export const gallery = reactive({
   status: 'idle' as 'idle' | 'loading' | 'ready',
@@ -58,7 +59,6 @@ export function seedFromEntries(entries: Entry[]): void {
   let changed = false
   for (const entry of entries) {
     for (const media of entry.media) {
-      if (byId.has(media.id)) continue
       const text = (entry.content || '').replace(/\s+/g, ' ').trim()
       byId.set(media.id, {
         ...media,
@@ -99,33 +99,45 @@ export async function ensureGallery(force = false): Promise<void> {
   if (gallery.status === 'loading') return
   const fresh = gallery.status === 'ready' && !force && Date.now() - gallery.loadedAt < FRESH_MS
   if (fresh) return
+  const started = ++generation
+  gallery.loadingMore = false
   gallery.status = 'loading'
   gallery.error = ''
   try {
-    absorb(await api.gallery(null))
+    const page = await api.gallery(null)
+    if (started !== generation) return
+    byId.clear()
+    absorb(page)
     gallery.status = 'ready'
     gallery.loadedAt = Date.now()
   } catch (err) {
+    if (started !== generation) return
     gallery.error = err instanceof Error ? err.message : '图库加载失败'
     gallery.status = 'idle'
   }
 }
 
 export async function loadMoreGallery(): Promise<void> {
-  if (gallery.loadingMore || !gallery.nextCursor) return
+  if (gallery.status !== 'ready' || gallery.loadingMore || !gallery.nextCursor) return
+  const started = generation
   gallery.loadingMore = true
   try {
-    absorb(await api.gallery(gallery.nextCursor))
+    const page = await api.gallery(gallery.nextCursor)
+    if (started !== generation) return
+    absorb(page)
     gallery.loadedAt = Date.now()
   } catch (err) {
+    if (started !== generation) return
     gallery.error = err instanceof Error ? err.message : '加载更多失败'
   } finally {
-    gallery.loadingMore = false
+    if (started === generation) gallery.loadingMore = false
   }
 }
 
 /** 退出登录时清空，别把上一个账号的照片留在内存里 */
 export function resetGallery(): void {
+  generation++
+  gallery.loadingMore = false
   byId.clear()
   gallery.status = 'idle'
   gallery.total = 0
@@ -134,3 +146,5 @@ export function resetGallery(): void {
   gallery.error = ''
   gallery.version += 1
 }
+
+onCacheInvalidated(resetGallery)

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { api, currentTzOffset, toLocalIso, userKey } from '../api'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { publish, startPublication, type Publication } from '../publication'
+import { api, ApiError, currentTzOffset, toLocalIso, userKey } from '../api'
 import { readExifGps } from '../exif'
 import { loadPrefs, prefsSync } from '../settings'
 import MapPicker from '../components/MapPicker.vue'
@@ -28,6 +29,8 @@ const locating = ref(false)
 const pickerOpen = ref(false)
 
 const submitting = ref(false)
+const publication = ref<Publication | null>(null)
+onBeforeRouteLeave(() => !submitting.value)
 const error = ref('')
 const saved = ref('')
 /** 有草稿被恢复时显示的小提示，存「几点存的那份」 */
@@ -92,6 +95,7 @@ function removeAt(index: number) {
 }
 
 function setLocation(nextLat: number, nextLng: number, source: LocSource) {
+  if (disposed || publication.value) return
   lat.value = Number(nextLat.toFixed(7))
   lng.value = Number(nextLng.toFixed(7))
   locSource.value = source
@@ -204,20 +208,28 @@ async function submit() {
     }
     // 没选时间就不传 happened_at，后端按收到请求的时刻记账
     if (happenedAt.value) payload.happened_at = toLocalIso(happenedAt.value)
-    const entry = await api.createEntry(payload)
-    for (const file of files.value) {
-      await api.uploadMedia(entry.id, file)
-    }
+    publication.value ??= startPublication(payload, files.value)
+    await publish(publication.value, api, clearDraft)
+    if (disposed) return
     // 发布后去哪，看设置：默认回时间轴，也可以留在这一页接着写
-    clearDraft()
+    resetForm()
+    publication.value = null
     if (prefsSync().compose_after_save === 'stay') {
-      resetForm()
       saved.value = '已发布，接着写下一条'
     } else {
+      submitting.value = false
       router.push({ name: 'timeline' })
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '发布失败'
+    const reason = err instanceof Error ? err.message : '发布失败'
+    const state = publication.value
+    if (state?.entryId != null) {
+      error.value = `记录已保存，照片已上传 ${state.uploaded}/${state.photos.length}。点击继续上传，或稍后在详情页补图。${reason}`
+    } else {
+      // 明确拒绝时允许修改表单。网络中断时保留原请求，避免重复发布。
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) publication.value = null
+      error.value = reason
+    }
   } finally {
     submitting.value = false
   }
@@ -276,7 +288,7 @@ function clearDraft() {
 
 /** 停止输入 500ms 后落一份草稿。图片是 File 对象，存不进 localStorage，只存文字与地点。 */
 function writeDraft() {
-  if (!prefsSync().compose_draft) return
+  if (publication.value?.entryId != null || !prefsSync().compose_draft) return
   const worthKeeping = Boolean(content.value.trim()) || hasCoord.value || Boolean(happenedAt.value)
   if (!worthKeeping) {
     localStorage.removeItem(DRAFT_KEY)
@@ -371,16 +383,20 @@ onBeforeUnmount(() => {
           <p>图片、文字，想记什么记什么</p>
         </div>
         <div class="head-actions">
-          <button class="ghost" @click="router.push({ name: 'timeline' })">取消</button>
+          <button class="ghost" :disabled="submitting" @click="router.push({ name: 'timeline' })">
+            {{ publication?.entryId ? '稍后补图' : '取消' }}
+          </button>
           <button class="primary" :disabled="!canSubmit || submitting" @click="submit">
-            {{ submitting ? '发布中…' : '发布' }}
+            {{ submitting ? '发布中…' : publication?.entryId ? '继续上传' : publication ? '重试' : '发布' }}
           </button>
         </div>
       </div>
     </header>
 
     <main class="body">
-      <div class="gallery">
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-else-if="saved" class="saved">{{ saved }}</p>
+      <div class="gallery" :inert="!!publication || submitting">
         <div v-for="(url, index) in previews" :key="url" class="thumb">
           <img :src="url" alt="" />
           <button class="remove" @click="removeAt(index)">×</button>
@@ -407,18 +423,19 @@ onBeforeUnmount(() => {
         </label>
       </div>
 
-      <p v-if="draftHint" class="draft-hint">
+      <p v-if="draftHint && !publication" class="draft-hint">
         {{ draftHint }}
         <button class="mini plain" @click="discardDraft">丢弃草稿</button>
       </p>
       <textarea
         v-model="content"
+        :readonly="!!publication || submitting"
         class="body-input"
         rows="9"
         placeholder="今天发生了什么？只发图也可以。"
       />
 
-      <div class="rows">
+      <div class="rows" :inert="!!publication || submitting">
         <div class="row">
           <span>时间</span>
           <div class="time-field">
@@ -467,9 +484,6 @@ onBeforeUnmount(() => {
           有照片时会自动用照片的拍摄地点；也可以不定位，只在时间轴上留一条纯文字记录。
         </p>
       </div>
-
-      <p v-if="error" class="error">{{ error }}</p>
-      <p v-else-if="saved" class="saved">{{ saved }}</p>
     </main>
 
     <MapPicker v-model="pickerOpen" :lat="lat" :lng="lng" @picked="onPicked" />

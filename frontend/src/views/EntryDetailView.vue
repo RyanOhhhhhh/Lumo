@@ -248,16 +248,19 @@ async function saveEdit() {
   saving.value = true
   saveError.value = ''
   try {
-    const payload: Record<string, unknown> = {
-      content: draftContent.value.trim(),
-      place_name: draftPlace.value.trim(),
-      mood: draftMood.value.trim(),
-      // 时间用这条记录自己的时区偏移，免得跨时区记录被改成 +8 之后位置变了
-      tz_offset_minutes: entry.value.happened_tz_offset,
+    const original = entry.value
+    const payload: Record<string, unknown> = {}
+    if (draftContent.value !== original.content) payload.content = draftContent.value.trim()
+    if (draftPlace.value !== (original.place_name ?? '')) payload.place_name = draftPlace.value.trim()
+    if (draftMood.value !== (original.mood ?? '')) payload.mood = draftMood.value.trim()
+    // 输入框只显示到分钟。没改时间就保留原有的秒、毫秒与时区。
+    const when = localTime(original.happened_at, original.happened_tz_offset).replace(' ', 'T')
+    if (draftWhen.value && draftWhen.value !== when) {
+      payload.happened_at = toLocalIso(draftWhen.value)
+      payload.tz_offset_minutes = original.happened_tz_offset
     }
-    if (draftWhen.value) payload.happened_at = toLocalIso(draftWhen.value)
-    const id = entry.value.id
-    await api.updateEntry(id, payload)
+    const id = original.id
+    if (Object.keys(payload).length) entry.value = await api.updateEntry(id, payload)
 
     // 图片：先把标了「将删除」的删掉，再逐张传新的。
     // 一边成功一边从草稿里去掉，中途失败时重试不会重复删/重复传。

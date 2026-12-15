@@ -29,6 +29,52 @@ async function setup(t) {
   return { ...client, storage, events, calls }
 }
 
+test('编辑使时间轴、地图、摘要和图库失效，编辑前发出的请求不能写回缓存', async t => {
+  const { api, token, calls, onCacheInvalidated } = await setup(t)
+  token.set('a')
+  let resets = 0
+  onCacheInvalidated(() => resets++)
+  const read = () => Promise.all([api.timeline(), api.mapPoints(), api.summary()])
+  await read()
+  const normal = globalThis.fetch
+  let resolve
+  globalThis.fetch = () => new Promise(done => { resolve = done })
+  const late = api.timeline(null, 42)
+  globalThis.fetch = normal
+  await api.updateEntry(1, { content: '更新' })
+  resolve(Response.json({ id: 99 }))
+  await assert.rejects(late, /记录有变化/)
+  assert.equal(resets, 1)
+  await read()
+  assert.equal(calls.length, 7)
+  assert.equal((await api.timeline(null, 42)).id, 1)
+})
+
+test('多图发布重试复用请求标识，已经成功的照片不再发送', async t => {
+  const { api, token } = await setup(t)
+  const { publish, startPublication } = await import('../src/publication.ts')
+  token.set('a')
+  const state = startPublication({}, [new File(['a'], 'a.jpg'), new File(['b'], 'b.jpg')])
+  const keys = []
+  let created = 0
+  globalThis.fetch = async (path, { headers }) => {
+    keys.push(headers.get('Idempotency-Key'))
+    if (keys.length === 1 || keys.length === 4) throw new Error('断网')
+    return Response.json({ id: 8 })
+  }
+  const retry = () => publish(state, api, () => created++)
+  await assert.rejects(retry, /断网/)
+  assert.equal(created, 0)
+  await assert.rejects(retry, /断网/)
+  assert.equal(state.uploaded, 1)
+  assert.equal(state.entryId, 8)
+  await retry()
+  assert.equal(created, 1)
+  assert.equal(state.uploaded, 2)
+  assert.deepEqual(keys, [state.key, state.key, state.photos[0].key, state.photos[1].key, state.photos[1].key])
+  assert.equal(new Set(keys).size, 3)
+})
+
 test('同一账号可复用缓存，换号后时间轴、摘要和地图重新加载', async t => {
   const { api, token, calls, storage } = await setup(t)
   const read = async () => (await Promise.all([api.timeline(), api.summary(), api.mapPoints()])).map(r => r.id)

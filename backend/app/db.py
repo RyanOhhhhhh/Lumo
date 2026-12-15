@@ -77,6 +77,16 @@ def _ensure_columns() -> None:
         if "last_edited_at" not in entry_columns:
             conn.exec_driver_sql("ALTER TABLE entries ADD COLUMN last_edited_at DATETIME")
 
+        # 老客户端省略请求标识，SQLite 唯一索引允许多行 NULL。
+        for table, scope in (("entries", "user_id"), ("media", "entry_id")):
+            names = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            if "request_key" not in names:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN request_key VARCHAR(36)")
+            conn.exec_driver_sql(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS ix_{table}_request_key "
+                f"ON {table}({scope}, request_key)"
+            )
+
         # reports 表是后加的，老库要补这几列（记录变没变，靠指纹判断要不要重写报告）
         report_columns = {
             row[1] for row in conn.exec_driver_sql("PRAGMA table_info(reports)")

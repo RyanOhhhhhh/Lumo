@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.15.4'
+export const APP_VERSION = '0.16.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,17 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.16.0',
+    date: '2026-12-15',
+    items: [
+      '多图发布中断时，可在当前页继续上传。重试不会重复创建记录或已传成功的照片。',
+      '编辑后同步刷新时间轴、地图和图库。没有改动时不增加编辑次数，原时间的秒数也会保留。',
+      '取消隐藏只恢复隐藏的记录。已删除的记录需由管理员恢复。',
+      '从备份导入时保留隐藏状态、零时区偏移和回顾状态。',
+      '生成 AI 回顾时会等待更久，避免模型还在处理时就报超时。'
+    ]
+  },
   {
     version: '0.15.4',
     date: '2026-12-14',

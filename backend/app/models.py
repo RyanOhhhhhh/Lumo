@@ -57,6 +57,7 @@ class User(Base):
 
 class Entry(Base):
     __tablename__ = "entries"
+    request_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
@@ -89,6 +90,7 @@ class Entry(Base):
 
 class Media(Base):
     __tablename__ = "media"
+    request_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)

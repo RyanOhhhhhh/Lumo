@@ -90,12 +90,16 @@ def test_delete_requires_correct_password(client: TestClient, account: dict, ent
     assert entry_id not in _ids(client.get("/api/entries?limit=100", headers=headers))
 
 
-def test_restore_deleted_entry(client: TestClient, account: dict, entry: dict):
+def test_restore_deleted_entry(client: TestClient, account: dict, entry: dict, admin_headers: dict):
     headers = account["headers"]
     entry_id = entry["id"]
     resp = client.post(f"/api/entries/{entry_id}/restore", headers=headers)
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["status"] == "normal"
+    assert resp.status_code == 404
+    assert client.get(f"/api/entries/{entry_id}", headers=headers).status_code == 404
+    restored = client.patch(
+        f"/api/admin/entries/{entry_id}", json={"deleted": False}, headers=admin_headers
+    )
+    assert restored.status_code == 200, restored.text
     assert client.get(f"/api/entries/{entry_id}", headers=headers).status_code == 200
 
 

@@ -242,9 +242,25 @@ export interface Report {
  */
 const cache = new Map<string, { at: number; data: unknown }>()
 const CACHE_TTL_MS = 120_000
+let revision = 0
+const cacheListeners = new Set<() => void>()
+
+export function onCacheInvalidated(listener: () => void) {
+  cacheListeners.add(listener)
+  return () => cacheListeners.delete(listener)
+}
 
 function invalidateCache(): void {
+  revision++
   cache.clear()
+  for (const listener of cacheListeners) listener()
+}
+
+async function readEntries<T>(pending: Promise<T>): Promise<T> {
+  const started = revision
+  const data = await pending
+  if (started !== revision) throw new ApiError(0, '记录有变化，请刷新后重试')
+  return data
 }
 
 async function cached<T>(key: string, loader: () => Promise<T>): Promise<T> {
@@ -253,8 +269,10 @@ async function cached<T>(key: string, loader: () => Promise<T>): Promise<T> {
   const hit = cache.get(key)
   const now = Date.now()
   if (hit && now - hit.at < CACHE_TTL_MS) return hit.data as T
+  const started = revision
   const data = await loader()
   assertCurrent(current)
+  if (started !== revision) throw new ApiError(0, '记录有变化，请刷新后重试')
   cache.set(key, { at: now, data })
   return data
 }
@@ -304,7 +322,7 @@ export class ApiError extends Error {
 const REQUEST_TIMEOUT_MS = 15_000
 const UPLOAD_TIMEOUT_MS = 120_000
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
   const headers = new Headers(init.headers)
   const current = token.get()
   assertCurrent(current)
@@ -313,7 +331,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json')
   }
 
-  const limit = init.body instanceof FormData ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+  const limit = timeoutMs ?? (init.body instanceof FormData ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), limit)
   let resp: Response
@@ -388,14 +406,20 @@ export const api = {
     return request<GalleryPage>(`/api/media?${params.toString()}`)
   },
   mapPoints: () => cached('map', () => request<MapPoints>('/api/entries/map')),
-  entry: (id: number) => request<Entry>(`/api/entries/${id}`),
-  createEntry: (payload: Record<string, unknown>) =>
-    request<Entry>('/api/entries', { method: 'POST', body: JSON.stringify(payload) }).then((entry) => {
+  entry: (id: number) => readEntries(request<Entry>(`/api/entries/${id}`)),
+  createEntry: (payload: Record<string, unknown>, key?: string) =>
+    request<Entry>('/api/entries', {
+      method: 'POST', body: JSON.stringify(payload),
+      headers: key ? { 'Idempotency-Key': key } : undefined
+    }).then((entry) => {
       invalidateCache()
       return entry
     }),
   updateEntry: (id: number, payload: Record<string, unknown>) =>
-    request<Entry>(`/api/entries/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+    request<Entry>(`/api/entries/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }).then((entry) => {
+      invalidateCache()
+      return entry
+    }),
   hideEntry: (id: number) =>
     request<Entry>(`/api/entries/${id}/hide`, { method: 'POST' }).then((entry) => {
       invalidateCache()
@@ -423,10 +447,13 @@ export const api = {
     form.append('file', file)
     return request<PhotoLocation>('/api/geo/photo', { method: 'POST', body: form })
   },
-  uploadMedia: (entryId: number, file: File) => {
+  uploadMedia: (entryId: number, file: File, key?: string) => {
     const form = new FormData()
     form.append('file', file)
-    return request<Media>(`/api/entries/${entryId}/media`, { method: 'POST', body: form }).then(
+    return request<Media>(`/api/entries/${entryId}/media`, {
+      method: 'POST', body: form,
+      headers: key ? { 'Idempotency-Key': key } : undefined
+    }).then(
       (media) => {
         invalidateCache()
         return media
@@ -459,7 +486,7 @@ export const api = {
         include_photos: includePhotos,
         anchor: anchor ?? null
       })
-    }),
+    }, 135_000), // 后端默认等待模型 120 秒，留出传输时间。
   deleteReport: (id: number) => request<void>(`/api/reports/${id}`, { method: 'DELETE' }),
 
   /** 设置：读全部偏好 */

@@ -8,9 +8,11 @@ from __future__ import annotations
 import base64
 import json
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from ..config import get_settings
@@ -97,9 +99,14 @@ def _own_entry(db: Session, user: User, entry_id: int) -> Entry:
 @router.post("", response_model=EntryOut, status_code=status.HTTP_201_CREATED)
 def create_entry(
     payload: EntryCreate,
+    idempotency_key: UUID | None = Header(None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> EntryOut:
+    key = str(idempotency_key) if idempotency_key else None
+    previous = select(Entry.id).where(Entry.user_id == user.id, Entry.request_key == key)
+    if key and (existing_id := db.scalar(previous)) is not None:
+        return entry_to_out(_own_entry(db, user, existing_id))
     if payload.happened_at is None:
         # 前端默认不填时间：记成「收到请求的那一刻」，
         # 偏移必须用客户端给的（拿 UTC 的 0 去存会让时间轴差 8 小时）
@@ -110,6 +117,7 @@ def create_entry(
     lat, lng, system = _normalize_coord(payload.lat, payload.lng, payload.coord_system)
     entry = Entry(
         user_id=user.id,
+        request_key=key,
         content=(payload.content or "").strip(),
         happened_at=happened_at,
         happened_tz_offset=offset,
@@ -120,7 +128,13 @@ def create_entry(
         mood=payload.mood,
     )
     db.add(entry)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if key and (existing_id := db.scalar(previous)) is not None:
+            return entry_to_out(_own_entry(db, user, existing_id))
+        raise
     db.refresh(entry)
     return entry_to_out(entry)
 
@@ -294,8 +308,6 @@ def patch_entry(
     db: Session = Depends(get_db),
 ) -> EntryOut:
     entry = _own_entry(db, user, entry_id)
-    # 只有真的带了要改的字段才记一次编辑，空 PATCH 不算
-    touched = bool(payload.model_dump(exclude_unset=True, exclude_none=True))
     if payload.content is not None:
         entry.content = payload.content.strip()
     if payload.happened_at is not None:
@@ -312,7 +324,8 @@ def patch_entry(
         entry.place_name = payload.place_name
     if payload.mood is not None:
         entry.mood = payload.mood
-    if touched:
+    # 比较规范化后的值，重复保存或重试不会多记一次编辑。
+    if db.is_modified(entry, include_collections=False):
         entry.edit_count = (entry.edit_count or 0) + 1
         entry.last_edited_at = utcnow()
     db.commit()
@@ -359,16 +372,18 @@ def restore_entry(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> EntryOut:
-    """取消隐藏 / 取消删除，回到正常状态。"""
+    """用户只能取消自己的隐藏，软删除由管理员恢复。"""
     entry = db.scalar(
         select(Entry)
         .options(selectinload(Entry.media))
-        .where(Entry.id == entry_id, Entry.user_id == user.id)
+        .where(
+            Entry.id == entry_id, Entry.user_id == user.id,
+            Entry.hidden_at.is_not(None), Entry.deleted_at.is_(None),
+        )
     )
-    if entry is None or (entry.hidden_at is None and entry.deleted_at is None):
+    if entry is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "记录不存在")
     entry.hidden_at = None
-    entry.deleted_at = None
     db.commit()
     db.refresh(entry)
     return entry_to_out(entry)
@@ -409,17 +424,24 @@ def list_media(
 def upload_media(
     entry_id: int,
     file: UploadFile = File(...),
+    idempotency_key: UUID | None = Header(None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MediaOut:
     entry = _own_entry(db, user, entry_id)
+    key = str(idempotency_key) if idempotency_key else None
+    previous = select(Media).where(
+        Media.entry_id == entry.id, Media.user_id == user.id, Media.request_key == key,
+    )
+    if key and (existing := db.scalar(previous)) is not None:
+        return media_to_out(existing)
     settings = get_settings()
-    data = file.file.read()
+    data = file.file.read(settings.max_upload_mb * 1024 * 1024 + 1)
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "空文件")
     if len(data) > settings.max_upload_mb * 1024 * 1024:
         raise HTTPException(
-            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            413,
             f"图片超过 {settings.max_upload_mb}MB",
         )
     try:
@@ -430,13 +452,10 @@ def upload_media(
     original_key = storage.new_key(user.id, rendered.original_ext)
     display_key = storage.new_key(user.id, ".jpg")
     thumb_key = storage.new_key(user.id, ".jpg")
-    storage.write_bytes(original_key, data)
-    storage.write_bytes(display_key, rendered.display)
-    storage.write_bytes(thumb_key, rendered.thumb)
-
     is_first_media = len(entry.media) == 0
     media = Media(
         user_id=user.id,
+        request_key=key,
         entry_id=entry.id,
         original_key=original_key,
         display_key=display_key,
@@ -465,7 +484,17 @@ def upload_media(
             lat=entry.lat, lng=entry.lng, place_name=entry.place_name
         )
 
-    db.commit()
+    try:
+        storage.write_bytes(original_key, data)
+        storage.write_bytes(display_key, rendered.display)
+        storage.write_bytes(thumb_key, rendered.thumb)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        storage.remove_keys(original_key, display_key, thumb_key)
+        if key and isinstance(exc, IntegrityError) and (existing := db.scalar(previous)) is not None:
+            return media_to_out(existing)
+        raise
     db.refresh(media)
     return media_to_out(media, applied)
 
@@ -481,6 +510,7 @@ def delete_media(
     media = next((m for m in entry.media if m.id == media_id), None)
     if media is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "图片不存在")
-    storage.remove_keys(media.original_key, media.display_key, media.thumb_key)
+    keys = (media.original_key, media.display_key, media.thumb_key)
     db.delete(media)
     db.commit()
+    storage.remove_keys(*keys)

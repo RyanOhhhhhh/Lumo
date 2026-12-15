@@ -99,6 +99,43 @@ def _make_snapshot(tmp: Path, *, username: str, password: str, media_dir: Path) 
     return db_path, keys
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+def test_restore_visibility_and_report_metadata(tmp_path, db_session, legacy):
+    from sqlalchemy import select
+    from app.models import Entry, Report, User
+    from app.services import restore
+
+    username = "snapshot" + uuid.uuid4().hex[:8]
+    source = tmp_path / "media"
+    path, _ = _make_snapshot(tmp_path, username=username, password="snapshot-test", media_dir=source)
+    stamp = "2024-03-03 12:34:56"
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.execute("UPDATE entries SET hidden_at=?, happened_tz_offset=0 WHERE id=100", (stamp,))
+        conn.execute("UPDATE entries SET deleted_at=? WHERE id=101", (stamp,))
+        if not legacy:
+            for field in ("status", "error", "source_fingerprint", "source_entry_count",
+                          "source_latest_at", "created_at", "updated_at"):
+                conn.execute(f"ALTER TABLE reports ADD COLUMN {field} TEXT")
+            conn.execute(
+                "UPDATE reports SET status='failed', error='timeout', source_fingerprint='abc', "
+                "source_entry_count=2, source_latest_at=?, created_at=?, updated_at=?",
+                (stamp, stamp, stamp),
+            )
+    conn.close()
+    restore.import_snapshot(db_session, restore.load(path), source, mode="merge")
+    uid = db_session.scalar(select(User.id).where(User.username == username))
+    entry = db_session.scalars(select(Entry).where(Entry.user_id == uid)).one()
+    assert entry.hidden_at == datetime.fromisoformat(stamp)
+    assert entry.happened_tz_offset == 0
+    report = db_session.scalars(select(Report).where(Report.user_id == uid)).one()
+    assert report.status == ("done" if legacy else "failed")
+    if not legacy:
+        assert report.error == "timeout" and report.source_fingerprint == "abc"
+        assert report.source_entry_count == 2
+        assert report.source_latest_at == report.created_at == report.updated_at == datetime.fromisoformat(stamp)
+
+
 def _jpeg() -> bytes:
     from io import BytesIO
 

@@ -124,6 +124,52 @@ def test_edit_count_and_last_edited_at(
     assert empty.status_code == 200
     assert empty.json()["edit_count"] == 2
 
+    same = client.patch(
+        f"/api/entries/{entry['id']}",
+        json={"content": " 改了一次 ", "place_name": "家里", "mood": "平静"},
+        headers=user_headers,
+    )
+    assert same.json()["edit_count"] == 2
+    assert same.json()["last_edited_at"] == second.json()["last_edited_at"]
+
+
+def test_photo_limits(client, user_headers, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "max_upload_mb", 1)
+    entry = _create(client, user_headers, content="图片大小")
+    for path in ("/api/geo/photo", f"/api/entries/{entry['id']}/media"):
+        resp = client.post(
+            path, headers=user_headers, files={"file": ("large.jpg", b"x" * (1024**2 + 1))}
+        )
+        assert resp.status_code == 413
+
+
+def test_retry_publish_scoped_and_hidden(client, user_headers, second_user, sample_jpeg):
+    from uuid import uuid4
+
+    key = {"Idempotency-Key": str(uuid4())}
+    payload = {"content": "多图重试"}
+
+    def publish(headers):
+        return client.post("/api/entries", headers=headers | key, json=payload)
+
+    entry_id = publish(user_headers).json()["id"]
+    assert publish(user_headers).json()["id"] == entry_id
+    other = {"Authorization": f"Bearer {second_user['token']}"}
+    assert publish(other).json()["id"] != entry_id
+    url = f"/api/entries/{entry_id}"
+    photo = {"file": ("photo.jpg", sample_jpeg, "image/jpeg")}
+    headers = user_headers | {"Idempotency-Key": str(uuid4())}
+    first = client.post(url + "/media", files=photo, headers=headers)
+    retry = client.post(url + "/media", files=photo, headers=headers)
+    assert first.status_code == retry.status_code == 201
+    assert first.json()["id"] == retry.json()["id"]
+    assert len(client.get(url, headers=user_headers).json()["media"]) == 1
+    assert client.post(url + "/hide", headers=user_headers).status_code == 200
+    assert publish(user_headers).status_code == 404
+    assert client.post(url + "/media", files=photo, headers=headers).status_code == 404
+
 
 def test_timeline_order_and_cursor(
     client: TestClient, user_headers: dict[str, str]

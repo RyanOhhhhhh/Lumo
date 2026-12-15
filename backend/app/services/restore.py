@@ -83,6 +83,13 @@ REPORT_FIELDS = (
     "prompt_version",
     "tokens_in",
     "tokens_out",
+    "status",
+    "error",
+    "source_fingerprint",
+    "source_entry_count",
+    "source_latest_at",
+    "created_at",
+    "updated_at",
 )
 
 REQUIRED_TABLES = ("users", "entries", "media")
@@ -412,11 +419,16 @@ def import_snapshot(
             continue
         existing_keys.add(key)
 
+        offset = row.get("happened_tz_offset")
+        hidden_at = _as_dt(row.get("hidden_at"))
+        if row.get("hidden_at") and hidden_at is None:
+            raise ValueError("无法识别快照中的隐藏时间，已停止导入")
         entry = Entry(
             user_id=new_uid,
             content=row.get("content") or "",
             happened_at=happened,
-            happened_tz_offset=int(row.get("happened_tz_offset") or 480),
+            happened_tz_offset=480 if offset in (None, "") else int(offset),
+            hidden_at=hidden_at,
             lat=row.get("lat"),
             lng=row.get("lng"),
             coord_system=str(row.get("coord_system") or "wgs84"),
@@ -524,6 +536,13 @@ def import_snapshot(
                 prompt_version=str(row.get("prompt_version") or "v1"),
                 tokens_in=int(row.get("tokens_in") or 0),
                 tokens_out=int(row.get("tokens_out") or 0),
+                status=row.get("status") or ("done" if row.get("content_md") else "failed"),
+                error=row.get("error"),
+                source_fingerprint=row.get("source_fingerprint") or "",
+                source_entry_count=int(row.get("source_entry_count") or 0),
+                source_latest_at=_as_dt(row.get("source_latest_at")),
+                created_at=_as_dt(row.get("created_at")),
+                updated_at=_as_dt(row.get("updated_at")),
             )
         )
         imported_reports += 1

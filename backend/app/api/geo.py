@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 
+from ..config import get_settings
 from ..deps import get_current_user
 from ..models import User
 from ..schemas import PhotoLocationOut, ReverseGeoOut
@@ -37,7 +38,11 @@ def photo_location(
     前端为什么需要它：HEIC（iPhone 默认格式）在浏览器里解不出 EXIF，
     只能把原图丢给后端读。JPEG 走前端本地解析，不用往返。
     """
-    data = file.file.read()
+    limit_mb = get_settings().max_upload_mb
+    limit = limit_mb * 1024 * 1024
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(413, f"图片超过 {limit_mb}MB")
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "空文件")
     try:

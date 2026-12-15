@@ -95,7 +95,7 @@ npm run dev      # http://127.0.0.1:5173，/api 自动代理到 8000
 ```
 
 打开 http://127.0.0.1:5173 ，用 `backend/.env` 里的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录（账号名或邮箱都行）。
-当前开发库的固定账号：`ryan` / `393939`。注册不开放，新账号由管理员建。
+管理员凭据仅用于初始化，请勿提交到仓库。自助注册由 `ALLOW_REGISTRATION` 控制。
 
 外网/局域网访问：前端 `host: true`、后端 `--host 0.0.0.0` 后，同 WiFi 用 `http://192.168.31.29:5173`，在外网经 ZeroTier 用 `http://10.10.10.7:5173`（防火墙规则 `留光 dev 5173 (ZeroTier)` 放行这两个网段）。详见 `docs/决策记录.md` 第 9.1 节。
 
@@ -123,7 +123,7 @@ DAILY_REPORT_MINUTE=1
 
 ```powershell
 cd backend
-.venv\Scripts\python.exe -m scripts.set_password ryan 新密码
+.venv\Scripts\python.exe -m scripts.set_password <账号或邮箱>  # 按提示输入新密码
 ```
 
 ## 测试
