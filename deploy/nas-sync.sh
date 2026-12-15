@@ -18,7 +18,7 @@
 set -euo pipefail
 
 CONF="${LUMO_NAS_CONF:-/etc/lumo-nas.conf}"
-LUMO_DATA="${LUMO_DATA:-/home/lumo/lumo-data}"
+LUMO_DATA="${LUMO_DATA:-/srv/lumo/lumo-data}"
 STATE_DIR="$LUMO_DATA/state"
 COMPOSE_FILE="$LUMO_DATA/compose.yml"
 LOG="${LUMO_NAS_LOG:-$LUMO_DATA/nas-sync.log}"
@@ -72,6 +72,7 @@ NAS_PHOTO_DIR="${NAS_PHOTO_DIR:-照片}"
 NAS_DB_DIR="${NAS_DB_DIR:-数据库}"
 
 command -v python3 >/dev/null || die "主机需要 python3"
+[[ -s "$STATE_DIR/liuguang.db" && -d "$STATE_DIR/media" ]] || die "同步源缺少数据库或媒体目录"
 exec 9>"$STATE_DIR/.nas-sync.lock"
 flock -n 9 || die "已有同步任务运行中"
 

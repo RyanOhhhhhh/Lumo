@@ -5,7 +5,7 @@
 #   sudo bash nas-sync-install.sh
 #
 # 它会做四件事：
-#   1. 把 /home/lumo/nas-sync.sh 复制成 /usr/local/bin/lumo-nas-sync（固定路径，不随家目录变）
+#   1. 把 /srv/lumo/scripts/nas-sync.sh 复制成 /usr/local/bin/lumo-nas-sync（固定路径，不随家目录变）
 #   2. 写 /etc/systemd/system/lumo-nas-sync.service（oneshot，跑上面那个脚本）
 #   3. 写 /etc/systemd/system/lumo-nas-sync.timer（每天 01:00，错过会补跑）
 #   4. enable + start timer，并立刻打印下次触发时间
@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-SRC_SCRIPT="${1:-/home/lumo/nas-sync.sh}"
+SRC_SCRIPT="${1:-/srv/lumo/scripts/nas-sync.sh}"
 DST_SCRIPT=/usr/local/bin/lumo-nas-sync
 SERVICE=/etc/systemd/system/lumo-nas-sync.service
 TIMER=/etc/systemd/system/lumo-nas-sync.timer

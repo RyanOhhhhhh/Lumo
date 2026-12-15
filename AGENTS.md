@@ -41,7 +41,7 @@
 - 沙箱：`npm` / `vite` / `esbuild` 在受限沙箱下 spawn 子进程会 `EPERM`，需要放行（danger-full-access）。
 - 中文文件（`.md`、`.vue` 里的中文、`CHANGELOG` 等）**只用编辑工具写**（write/edit）。用 PowerShell 重定向/`Set-Content` 会写成 GBK 或带 BOM：带 BOM 的 `.sh` 到 Linux 上会报 `set: command not found`，带 BOM 的 `.py` 会 `SyntaxError`。
 - PowerShell 没有 heredoc：commit 信息先写 `.tmp/commit-msg.txt`，再 `git commit -F`。
-- 访问 N100：`ssh -i "$env:USERPROFILE\.ssh\id_ed25519_n100" lumo@192.168.31.26`（无免密 sudo，需要密码；Windows 上没有 `n100` 别名）。远程跑脚本时 `scp` 上去再 `bash`，因为 PowerShell 会把引号吃掉。
+- 访问 N100：`ssh -i "$env:USERPROFILE\.ssh\id_ed25519_n100" lumo@192.168.31.26`（无 sudo）。系统维护使用 `ryan` 和 `id_ed25519_n100_ryan`。项目在 `/srv/lumo`，数据在 `/srv/lumo/lumo-data`。远程跑脚本时 `scp` 上去再 `bash`，因为 PowerShell 会把引号吃掉。
 
 ## 5. 常用命令
 
@@ -87,17 +87,17 @@ powershell -ExecutionPolicy Bypass -File deploy\build-apk.ps1 -Server https://n1
 4. 文档：`docs/决策记录.md` §10 加一条变更记录（产品规则/表结构/接口/选型变了还要改对应章节）。
 5. 提交并推 `main`，然后 `git tag vX.Y.Z && git push origin vX.Y.Z`。
 6. CI（`.github/workflows/publish.yml`）用 tag 出镜像：`ghcr.io/ryanohhhhhh/lumo-api` 与 `lumo-web`，多架构，打 `X.Y.Z` 和 `latest`。
-7. N100 上升级（Ryan 执行，需要 sudo 密码）：
+7. N100 上以 lumo 升级（ryan 可用 sudo -Hu lumo 执行）。NAS 和系统服务由 ryan 通过 sudo 管理：
    ```bash
-   sudo bash /home/lumo/lumo.sh --mode update --domain n100.tiantianyaoheshui.cn
+   bash /srv/lumo/lumo.sh --mode update --domain n100.tiantianyaoheshui.cn
    ```
    **`--domain` 不能省**：不带它会把 Caddyfile 重写成只认 IP 的版本，域名和证书一起丢（历史上真丢过一次）。
 8. 验证：`curl -s https://n100.tiantianyaoheshui.cn/api/health` 里的 `version` 应该是新版本。
 
-## 8. 当前状态（2026-12-14）
+## 8. 当前状态（2026-12-15）
 
-- 项目版本 **0.15.2**，线上 N100 也是 **0.15.2**（`https://n100.tiantianyaoheshui.cn`，Caddy 443 + 域名证书）。
-- 安卓 App **0.1.11**（versionName/versionCode 在 `android/app/build.gradle`，与项目版本号是两套）；下载页 `/download` 展示的是 N100 上 `lumo-data/apk/liuguang-latest.apk`。
+- 项目版本 **0.18.1**，线上 N100 也是 **0.18.1**（`https://n100.tiantianyaoheshui.cn`，Caddy 443 + 域名证书）。
+- 安卓 App **0.1.13**（versionName/versionCode 在 `android/app/build.gradle`，与项目版本号是两套）；下载页 `/download` 展示的是 N100 上 `lumo-data/apk/liuguang-latest.apk`。
 - 最近做完：管理后台「备份恢复」（扫描/导入，0.15.0→0.15.2）、图库分组色条、记录详情地图针脚、记录编辑时增删照片、NAS 每日同步脚本。
 - 正在等：实况照片（Android 动态照片）支持——方案已探明（见 `docs/工程交接.md` 第 10 节），**还没写代码**。
 

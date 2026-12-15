@@ -146,7 +146,7 @@ curl -fsSL https://raw.githubusercontent.com/RyanOhhhhhh/Lumo/main/deploy/lumo.s
 sudo bash lumo.sh
 
 # 或者直接指定
-sudo bash lumo.sh --mode install                 # 装到 /home/lumo/lumo-data，80 端口
+sudo bash lumo.sh --mode install                 # 装到 /srv/lumo/lumo-data，80 端口
 sudo bash lumo.sh --mode install --port 8080     # 换个端口
 sudo bash lumo.sh --mode install --domain lumo.example.com   # 开 HTTPS（需要 443 可用）
 sudo bash lumo.sh --mode install --domain lumo.example.com --tls-cert /path/fullchain.crt --tls-key /path/private.key
@@ -202,10 +202,10 @@ LUMO_NO_SUDO=1 bash lumo.sh --mode install --data-dir "$HOME/lumo-data"
 
 | 路径 | 内容 |
 |---|---|
-| `/home/lumo/lumo-data/.env` | 密钥与账号（600，首次安装自动生成随机 `JWT_SECRET` 与管理员密码） |
-| `/home/lumo/lumo-data/state/` | `liuguang.db` + `media/`（照片），容器挂到 `/data` |
-| `/home/lumo/lumo-data/backups/` | 备份包，默认保留最近 14 份 |
-| `/home/lumo/lumo-data/compose.yml`、`Caddyfile` | 脚本生成，改配置就重跑脚本 |
+| `/srv/lumo/lumo-data/.env` | 密钥与账号（600，首次安装自动生成随机 `JWT_SECRET` 与管理员密码） |
+| `/srv/lumo/lumo-data/state/` | `liuguang.db` + `media/`（照片），容器挂到 `/data` |
+| `/srv/lumo/lumo-data/backups/` | 备份包，默认保留最近 14 份 |
+| `/srv/lumo/lumo-data/compose.yml`、`Caddyfile` | 脚本生成，改配置就重跑脚本 |
 
 `--data-dir` 换到别的目录也行（compose 项目名会自动带目录名，同一台机器上试装不会顶掉正式站）。
 

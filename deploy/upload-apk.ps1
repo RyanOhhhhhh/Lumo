@@ -11,7 +11,7 @@ param(
   [Parameter(Mandatory = $true, Position = 0)][string]$SourceDir,
   [string]$HostName = 'lumo@192.168.31.26',
   [string]$KeyPath = "$env:USERPROFILE\.ssh\id_ed25519_n100",
-  [string]$RemoteDir = '/home/lumo/lumo-data/apk',
+  [string]$RemoteDir = '/srv/lumo/lumo-data/apk',
   [switch]$DryRun,
   # 目录里只有裸包（如 app-debug.apk）时，额外把它复制一份成 liuguang-latest.apk
   [switch]$AsLatest

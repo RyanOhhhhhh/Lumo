@@ -7,9 +7,9 @@
 # 恢复时把这两样拼回一个 state 目录，再用镜像里的 rebuild_derivatives 补齐派生图。
 #
 # 用法（N100 上，root）：
-#   sudo bash nas-restore.sh --to /home/lumo/lumo-restore            # 用最新的快照
-#   sudo bash nas-restore.sh --to /home/lumo/lumo-restore --date 2026-12-09
-#   sudo bash nas-restore.sh --to /home/lumo/lumo-restore --serve 8099
+#   sudo bash nas-restore.sh --to /srv/lumo/lumo-restore            # 用最新的快照
+#   sudo bash nas-restore.sh --to /srv/lumo/lumo-restore --date 2026-12-09
+#   sudo bash nas-restore.sh --to /srv/lumo/lumo-restore --serve 8099
 #
 # 结果：
 #   <to>/state/liuguang.db   恢复出来的库
@@ -22,7 +22,7 @@
 set -euo pipefail
 
 CONF="${LUMO_NAS_CONF:-/etc/lumo-nas.conf}"
-DATA_DIR="${LUMO_DATA_DIR:-/home/lumo/lumo-data}"
+DATA_DIR="${LUMO_DATA_DIR:-/srv/lumo/lumo-data}"
 IMAGE_OWNER="${LUMO_IMAGE_OWNER:-ryanohhhhhh}"
 TARGET=""
 WANT_DATE=""
@@ -42,7 +42,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ $EUID -eq 0 ]] || die "要用 root 跑：sudo bash $0 --to /home/lumo/lumo-restore"
+[[ $EUID -eq 0 ]] || die "要用 root 跑：sudo bash $0 --to /srv/lumo/lumo-restore"
 [[ -n "$TARGET" ]] || die "缺少 --to <目标目录>"
 [[ -f "$CONF" ]] || die "缺少 $CONF"
 

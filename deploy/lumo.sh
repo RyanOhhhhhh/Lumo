@@ -13,7 +13,7 @@
 # 常用参数：
 #   --mode install|update|backup|restore|uninstall   跳过菜单
 #   --version 0.12.0                       用哪个版本（默认 latest）
-#   --data-dir /home/lumo/lumo-data         数据与配置都放这里（默认，也是容器外唯一要备份的目录）
+#   --data-dir /srv/lumo/lumo-data         数据与配置都放这里（默认，也是容器外唯一要备份的目录）
 #   --port 80                              Caddy 对外端口
 #   --domain lumo.example.com              给了域名就开 HTTPS（需要 443 可用）
 #   --tls-cert /path/fullchain.crt         用手动上传的证书（DNSPod/腾讯云/阿里云下载的），
@@ -40,7 +40,11 @@ set -euo pipefail
 # ---------------------------------------------------------------- 默认值
 
 MODE=""
-DATA_DIR="/home/lumo/lumo-data"
+DATA_DIR="/srv/lumo/lumo-data"
+# 保留尚未迁移的旧部署，避免在另一目录创建空站。
+if [ ! -d "$DATA_DIR" ] && [ -f /home/lumo/lumo-data/.version ]; then
+  DATA_DIR="/home/lumo/lumo-data"
+fi
 PORT="80"
 DOMAIN=""
 VERSION="latest"
@@ -121,14 +125,14 @@ done
 DATA_DIR="${DATA_DIR%/}"
 
 # 脚本自己所在的目录：恢复时除了数据目录里的 backups/，也在这里找 lumo-backup-*.tar.gz
-# （用户会把备份包和脚本放在一起，比如 /home/lumo/lumo-backup-20261128-051823.tar.gz）
+# （用户会把备份包和脚本放在一起，比如 /srv/lumo/lumo-backup-20261128-051823.tar.gz）
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" >/dev/null 2>&1 && pwd)"
 
 # compose 项目名决定容器名（lumo-api-1 ...）。默认按数据目录取名：
 # 默认目录用 lumo，其它目录用 lumo-<目录名>，这样在同一台机器上试装不会顶掉正式站。
 resolve_project() {
   if [ -n "$PROJECT" ]; then return 0; fi
-  if [ "$DATA_DIR" = "/home/lumo/lumo-data" ]; then
+  if [ "$DATA_DIR" = "/srv/lumo/lumo-data" ] || [ "$DATA_DIR" = "/home/lumo/lumo-data" ]; then
     PROJECT="lumo"
   else
     local base
@@ -804,7 +808,7 @@ PY
   fi
   # state 里可能躺着早期搬库时带进来的 .env（属主是容器用户 10001、600，当前账号读不了），
   # 那是过期的秘密副本，不是要备份的东西——排除掉，否则整次备份会因它失败。
-  tar -czf "$archive" \
+  (umask 077; tar -czf "$archive" \
     --exclude='./liuguang.db' \
     --exclude='./liuguang.db-wal' \
     --exclude='./liuguang.db-shm' \
@@ -812,7 +816,7 @@ PY
     --exclude='./.env.bak-*' \
     -C "$STATE_DIR" . \
     -C "$snap_dir" db \
-    ${extra[@]+"${extra[@]}"}
+    ${extra[@]+"${extra[@]}"})
   rm -rf "$snap_dir"
 
   ok "备份完成：$archive（$(du -h "$archive" | cut -f1)）"
@@ -835,7 +839,7 @@ pick_restore_file() {
   local -A seen=()
   local d f
 
-  # 先看脚本所在目录（通常 /home/lumo），再看数据目录的 backups/
+  # 先看脚本所在目录（通常 /srv/lumo），再看数据目录的 backups/
   for d in "$SCRIPT_DIR" "$BACKUP_DIR"; do
     [ -d "$d" ] || continue
     while IFS= read -r f; do

@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.18.0'
+export const APP_VERSION = '0.18.1'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.18.1',
+    date: '2026-12-15',
+    items: ['调整服务器存储目录，完善备份和照片同步前的检查。']
+  },
   {
     version: '0.18.0',
     date: '2026-12-15',
