@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -31,13 +32,25 @@ internal fun Exception.needsLogin() = this is ApiFailure && (status == 401 || st
 @Composable
 internal fun JournalPage(
     home: Screen.Home, reader: JournalReader, expired: () -> Unit,
-    write: (() -> Unit)? = null, account: @Composable () -> Unit
+    write: (() -> Unit)? = null, outbox: Outbox? = null,
+    reconnect: () -> Unit = {}, synced: () -> Unit = {}, account: @Composable () -> Unit
 ) {
     var entries by remember(reader) { mutableStateOf<List<Entry>>(emptyList()) }
     var selection by remember(reader) { mutableStateOf<Entry?>(null) }
     var profile by remember(reader) { mutableStateOf(false) }
     var revision by remember(reader) { mutableIntStateOf(0) }
     var syncing by remember(reader) { mutableStateOf(true) }
+    var showQueue by remember(reader) { mutableStateOf(false) }
+    val rows = outbox?.rows?.collectAsStateWithLifecycle(initialValue = emptyList())?.value.orEmpty()
+    var previousKeys by remember(reader) { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(rows) {
+        val keys = rows.mapTo(mutableSetOf()) { it.id }
+        if ((previousKeys - keys).isNotEmpty()) {
+            revision++
+            if (!home.offline) synced()
+        }
+        previousKeys = keys
+    }
     var revisionLoaded by remember(reader) { mutableIntStateOf(0) }
     var message by remember(reader) { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
@@ -55,7 +68,8 @@ internal fun JournalPage(
         syncing = true
         message = null
         try {
-            if (revision == 0) entries = reader.local()
+            if (revision == 0 || home.offline) entries = reader.local()
+            if (home.offline) return@LaunchedEffect
             entries = reader.refresh()
             revisionLoaded++
         } catch (e: CancellationException) {
@@ -83,6 +97,7 @@ internal fun JournalPage(
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         when {
+            showQueue && outbox != null -> QueuePage(outbox, rows, { showQueue = false }, reconnect)
             profile -> {
                 BackHandler { profile = false }
                 Column(Modifier.safeDrawingPadding()) {
@@ -90,7 +105,7 @@ internal fun JournalPage(
                     Box(Modifier.weight(1f)) { account() }
                 }
             }
-            selected != null -> DetailPage(selected, reader, expired, { selection = null }) { item ->
+            selected != null -> DetailPage(selected, reader, expired, { selection = null }, home.offline) { item ->
                 val others = entries.filterNot { it.story.id == selected.story.id }
                 entries = if (item == null) others else (others + item).chronological()
                 if (item == null) {
@@ -115,17 +130,20 @@ internal fun JournalPage(
                     Text(if (entries.isEmpty() && syncing) "" else "  ${entries.size} 条", Modifier.weight(1f),
                         color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = 1)
                     if (entries.isNotEmpty()) TextButton({ choosing = true }) { Text("年月") }
-                    TextButton({ revision++ }, enabled = !syncing) { Text(if (syncing) "更新中" else "刷新") }
+                    if (home.offline) TextButton(reconnect) { Text("重连") }
+                    else TextButton({ revision++ }, enabled = !syncing) { Text(if (syncing) "更新中" else "刷新") }
                     FilledTonalButton({ profile = true }, colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = colors.primary.copy(alpha = .1f), contentColor = colors.primary),
                         contentPadding = PaddingValues(horizontal = 16.dp)) { Text("我的") }
                 }
+                QueueBanner(rows) { showQueue = true }
+                if (home.offline) Text("离线浏览 · 仅显示本机缓存", Modifier.padding(6.dp), color = colors.onSurfaceVariant)
                 if (syncing) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                 message?.let { Text(it, Modifier.padding(12.dp), color = colors.error) }
                 if (entries.isEmpty()) {
                     Spacer(Modifier.height(52.dp))
                     Lake(Modifier.widthIn(max = 520.dp).fillMaxWidth().aspectRatio(400f / 184))
-                    if (!syncing && message == null) Text("还没有记录", color = colors.onSurfaceVariant)
+                    if (!syncing && message == null) Text(if (home.offline) "还没有已缓存的记录" else "还没有记录", color = colors.onSurfaceVariant)
                     if (!syncing && message != null) TextButton({ revision++ }) { Text("重试") }
                 } else {
                     Timeline(grouped, reader, revisionLoaded, list, closedYears, closedMonths) { selection = it }

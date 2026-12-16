@@ -35,13 +35,14 @@ import coil.request.ImageRequest
 @Composable
 internal fun DetailPage(
     initial: Entry, reader: JournalReader, expired: () -> Unit, back: () -> Unit,
-    changed: (Entry?) -> Unit
+    offline: Boolean = false, changed: (Entry?) -> Unit
 ) {
     var current by remember { mutableStateOf<RemoteEntry?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var viewer by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(initial.story.id, attempt) {
+        if (offline) return@LaunchedEffect
         error = null
         try {
             val updated = reader.detail(initial.story.id)
@@ -89,6 +90,9 @@ internal fun DetailPage(
             if (s.content.isNotBlank()) item {
                 SelectionContainer { Text(s.content, fontSize = 18.sp, lineHeight = 31.sp) }
             }
+            if (offline && entry.photos.isNotEmpty()) item {
+                Text("离线时仅显示已缓存的缩略图", fontSize = 13.sp, color = colors.onSurfaceVariant)
+            }
             if (error != null) item {
                 TextButton({ attempt++ }) { Text("$error · 重试") }
             }
@@ -101,6 +105,7 @@ internal fun DetailPage(
                     val bytes by produceState<ByteArray?>(null, reader, photo.id) { value = reader.thumbnail(photo.id) }
                     if (bytes != null) AsyncImage(bytes, null, reader.images,
                         Modifier.matchParentSize(), contentScale = ContentScale.Fit)
+                    else if (offline) Text("此照片尚未缓存", color = colors.onSurfaceVariant)
                     if (signed != null) LargePhoto(reader, photo, signed, false, "查看照片 ${i+1}")
                 }
             }

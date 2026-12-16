@@ -40,6 +40,8 @@ internal data class Draft(
     val publishable get() = text.isNotBlank() || photos.isNotEmpty()
     val hasChanges get() = publishable || mood != null || time != null || place != null
 
+    fun forQueue(): Draft = if (started) this else copy(time = time ?: LocalDateTime.now().withNano(0)).start()
+
     fun start(zone: ZoneId = ZoneId.systemDefault()): Draft {
         require(publishable)
         if (started) return this

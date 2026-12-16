@@ -10,8 +10,25 @@ import java.io.File
 
 internal class Editor(
     private val context: Context, val user: Long, private val api: LumoApi, private val token: String,
-    parent: CoroutineScope, private val expired: () -> Unit
+    parent: CoroutineScope, val outbox: Outbox = Outbox(context, user), private val expired: () -> Unit
 ) {
+    var offline by mutableStateOf(false)
+    private val preferences = context.getSharedPreferences("$HOST-$user-editor", Context.MODE_PRIVATE)
+
+    private fun loadPrefs(): ComposePrefs {
+        if (!offline) try {
+            val result = api.preferences(token)
+            preferences.edit().putBoolean("drafts", result.drafts).putBoolean("photo", result.photoInfo)
+                .putBoolean("locate", result.locate).putBoolean("stay", result.stay).apply()
+            return result
+        } catch (e: java.io.IOException) {
+            if (e.needsLogin()) throw e
+        }
+        return ComposePrefs(
+            preferences.getBoolean("drafts", false), preferences.getBoolean("photo", false),
+            preferences.getBoolean("locate", false), preferences.getBoolean("stay", false)
+        )
+    }
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     private val storeLock = Mutex()
     private var saving: Job? = null
@@ -49,9 +66,10 @@ internal class Editor(
         scope.launch {
             try {
                 notice = null
-                prefs = withContext(Dispatchers.IO) { api.preferences(token) }
+                prefs = withContext(Dispatchers.IO) { loadPrefs() }
                 files = DraftFiles(context, user, prefs.drafts)
                 draft = if (prefs.drafts) withContext(Dispatchers.IO) { files.load() } else Draft()
+                if (draft.started && outbox.contains(draft.key)) clean()
                 loaded = true
                 notice = if (draft.started) "上次发布未完成，请继续上传"
                     else if (draft.hasChanges) "已恢复本机草稿" else null
@@ -114,7 +132,7 @@ internal class Editor(
         if (!editable) return
         stopLocation()
         edit(draft.copy(place = place))
-        if (place == null) return
+        if (place == null || offline) return
         lookingUp = true
         resolving = scope.launch {
             try {
@@ -236,25 +254,31 @@ internal class Editor(
         notice = null
         scope.launch {
             try {
-                publish(draft, directory, api, token) { next ->
-                    draft = next
-                    save(next)
+                val original = draft
+                val ready = original.forQueue()
+                save(ready)
+                draft = ready
+                try {
+                    outbox.enqueue(ready, directory)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!outbox.contains(ready.key)) {
+                        save(original)
+                        draft = original
+                        throw e
+                    }
                 }
                 clean()
                 published++
                 visible = prefs.stay
-                if (visible) notice = "已发布，可以继续记录"
+                if (visible) notice = "已存入本机，联网后自动同步"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 notice = when {
-                    e.needsLogin() -> { expired(); "登录已失效" }
                     e is PhotoIssue -> e.reason
-                    e is DraftIssue -> "无法保存上传进度，请检查手机存储空间"
-                    e is ApiFailure && e.status == 413 -> "照片超过服务器大小限制"
-                    e is ApiFailure && e.status == 400 -> "服务器无法读取这张照片"
-                    e is ApiFailure && e.status == 404 -> "记录已不可见，请停止重试"
-                    else -> explain(e) + "，重试会跳过已上传的照片"
+                    else -> "未能保存到同步队列，请检查手机存储空间后重试"
                 }
             } finally {
                 sending = false

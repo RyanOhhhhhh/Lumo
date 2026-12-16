@@ -76,6 +76,7 @@ internal fun EditorPage(editor: Editor, actions: MediaActions) {
                     Text(when {
                         editor.sending -> "处理中…"
                         draft.started -> "继续发布"
+                        editor.offline -> "离线保存"
                         else -> "发布"
                     })
                 }
@@ -142,9 +143,9 @@ internal fun EditorPage(editor: Editor, actions: MediaActions) {
                 }
                 Text(when {
                     editor.importing -> "正在准备照片…"
-                    !editor.prefs.drafts -> "已关闭自动保存，离开前请先发布。"
+                    !editor.prefs.drafts -> "未开启草稿保存。发布后会保留待同步副本，直到上传完成。"
                     draft.started -> "中断后可以回来继续，已经传好的照片会跳过。"
-                    else -> "草稿自动保存在这台手机上。"
+                    else -> "草稿自动保存在本机。发布后会在有网络时自动上传。"
                 }, color = colors.onSurfaceVariant, fontSize = 12.sp)
                 if (draft.hasChanges && !waiting) TextButton({ discard = true }, Modifier.align(Alignment.CenterHorizontally)) {
                     Text(if (draft.started) "停止重试" else "放弃草稿", color = colors.error)
@@ -187,7 +188,7 @@ private fun ColumnScope.TimeSection(editor: Editor) {
         TextButton({ set(LocalDateTime.now().withNano(0)) }, enabled = editor.editable) { Text("现在") }
         if (draft.time != null) TextButton({ set(null) }, enabled = editor.editable) { Text("清除") }
     }
-    Text(draft.time?.format(dateFormat) ?: "发布时刻", Modifier.fillMaxWidth()
+    Text(draft.time?.format(dateFormat) ?: "点发布时的手机时间", Modifier.fillMaxWidth()
         .clickable(enabled = editor.editable) { chooseDate(context, draft.time, ::set) }
         .padding(bottom = 14.dp, top = 5.dp), color = MaterialTheme.colorScheme.primary)
     val suggestion = draft.photos.firstNotNullOfOrNull { it.taken }

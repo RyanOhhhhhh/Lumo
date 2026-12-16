@@ -20,6 +20,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 class EditorDeviceTest {
     @get:Rule val compose = createComposeRule()
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val database = androidx.room.Room.inMemoryDatabaseBuilder(context, OutboxDb::class.java).build()
+    private val dao = database.pending()
+    private val queue = Outbox(context, -91, dao) { _, _, _ -> }
+    @org.junit.After fun release() = database.close()
     private val calls = CopyOnWriteArrayList<String>()
     private var body = ""
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
@@ -27,6 +31,8 @@ class EditorDeviceTest {
         val path = req.url.encodedPath
         calls.add(path)
         val json = when (path) {
+            "/api/auth/me" -> """{"id":-91,"nickname":"测试","is_active":true}"""
+            "/api/entries/42" -> """{"id":42,"content":"新记录","happened_at":"2026-12-16T08:00:00","happened_tz_offset":480,"media":[]}"""
             "/api/settings" -> """{"compose_draft":true,"compose_use_photo_exif":true}"""
             "/api/geo/reverse" -> """{"place_name":"湖边公园"}"""
             "/api/entries" -> {
@@ -125,9 +131,8 @@ class EditorDeviceTest {
                 chain.proceed(request)
             })
         }.build()
-        fun create() = Editor(context, -94, LumoApi(transport = flaky), "test", scope) { error("auth") }
-        val first = create()
-        val second = create()
+        val api = LumoApi(transport = flaky)
+        val first = Editor(context, -91, api, "test", scope, queue) { error("auth") }
         val staging = context.cacheDir.resolve("camera").apply { mkdirs() }
         val image = sample().copyTo(staging.resolve("resume.jpg"), overwrite = true)
         val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".camera", image)
@@ -137,25 +142,29 @@ class EditorDeviceTest {
             compose.runOnIdle { first.importPhotos(listOf(uri, uri)) }
             compose.waitUntil(8000) { first.draft.photos.size == 2 && !first.importing }
             compose.runOnIdle { first.send(); first.send() }
-            compose.waitUntil(8000) { !first.sending && first.draft.uploaded == 1 }
-            compose.runOnIdle { first.close(); second.open() }
-            compose.waitUntil(5000) { second.loaded }
-            assertEquals(first.draft, second.draft)
-            compose.runOnIdle { second.send() }
-            compose.waitUntil(8000) { second.published == 1 }
+            compose.waitUntil(8000) { !first.sending && first.published == 1 }
+            val row = dao.all(-91).single()
+            assertEquals(Phase.RETRY, runBlocking { queue.deliver(row.id, api, "test", { true }) {} })
+            assertEquals(1, dao.all(-91).single().draft().uploaded)
+            compose.runOnIdle { first.close() }
+            val reopened = Outbox(context, -91, dao) { _, _, _ -> }
+            assertNull(runBlocking { reopened.deliver(row.id, api, "test", { true }) {} })
+            assertTrue(dao.all(-91).isEmpty())
+            assertTrue(row.draft().photos.none { it.file(queue.directory).exists() })
             assertEquals(1, calls.count { it == "/api/entries" })
             assertEquals(3, attempts.size)
             assertNotEquals(attempts[0], attempts[1])
             assertEquals(attempts[1], attempts[2])
         } finally {
             image.delete()
-            compose.runOnIdle { first.close(); second.close() }
+            compose.runOnIdle { first.close() }
             scope.cancel()
         }
     }
 
     @Test fun writeWithPhotoAndMood() {
-        val editor = Editor(context, -91, LumoApi(transport = transport), "test", scope) { error("auth") }
+        val api = LumoApi(transport = transport)
+        val editor = Editor(context, -91, api, "test", scope, queue) { error("auth") }
         val photo = sample()
         try {
             compose.runOnIdle { editor.open() }
@@ -180,11 +189,13 @@ class EditorDeviceTest {
             preview("editor")
             compose.onNodeWithText("发布").performClick()
             compose.waitUntil(8000) { editor.published == 1 }
+            val pending = dao.all(-91).single()
+            assertNull(runBlocking { queue.deliver(pending.id, api, "test", { true }) {} })
             val posted = JSONObject(body)
             assertEquals("傍晚在湖边散步。", posted.getString("content"))
             assertEquals(30.2, posted.getDouble("lat"), 0.00001)
             assertEquals("2026-11-20T16:30", posted.getString("happened_at"))
-            assertEquals(listOf("/api/settings","/api/geo/reverse","/api/entries","/api/entries/42/media"), calls)
+            assertEquals(listOf("/api/settings","/api/geo/reverse","/api/auth/me","/api/entries","/api/entries/42/media","/api/entries/42"), calls)
             assertFalse(files.load().hasChanges)
         } finally {
             compose.runOnIdle { editor.close() }

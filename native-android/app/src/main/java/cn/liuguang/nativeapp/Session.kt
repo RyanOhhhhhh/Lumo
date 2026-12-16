@@ -6,8 +6,8 @@ import javax.net.ssl.SSLException
 internal sealed interface Screen {
     data class SignIn(val error: String? = null) : Screen
     data object Checking : Screen
-    data class Locked(val reason: String) : Screen
-    data class Home(val member: Member, val totals: Totals?, val warning: String?) : Screen
+    data class Locked(val reason: String, val canUnlock: Boolean = false) : Screen
+    data class Home(val member: Member, val totals: Totals?, val warning: String?, val offline: Boolean = false) : Screen
 }
 
 internal fun explain(error: Exception): String = when (error) {
@@ -23,7 +23,13 @@ internal fun explain(error: Exception): String = when (error) {
 }
 
 // Called serially on the IO dispatcher. A transport failure never discards a saved session.
-internal class Session(private val api: LumoApi, private val tokens: Tokens) {
+internal class Session(private val api: LumoApi, private val tokens: Tokens, private val identity: OfflineIdentity? = null) {
+    fun offline(): Screen {
+        val token = runCatching { tokens.read() }.getOrNull()
+        val user = token?.let { identity?.member(it) } ?: return Screen.Locked("请联网重新验证账号")
+        return Screen.Home(user, null, "离线中，联网后更新概览", offline = true)
+    }
+
     fun restore(): Screen {
         val token = try {
             tokens.read()
@@ -48,7 +54,10 @@ internal class Session(private val api: LumoApi, private val tokens: Tokens) {
             api.me(token)
         } catch (e: Exception) {
             if (e.revoked()) return logout("登录已失效，请重新登录")
-            return if (fresh) Screen.SignIn(explain(e)) else Screen.Locked(explain(e))
+            val unavailable = e is IOException && (e !is ApiFailure || e.status >= 500) && e !is SSLException
+            return if (fresh) Screen.SignIn(explain(e)) else Screen.Locked(
+                explain(e), unavailable && identity?.member(token) != null
+            )
         }
         if (fresh) {
             try {
@@ -58,6 +67,7 @@ internal class Session(private val api: LumoApi, private val tokens: Tokens) {
             }
         }
         return try {
+            identity?.bind(token, member)
             Screen.Home(member, api.stats(token), null)
         } catch (e: Exception) {
             if (e.revoked()) logout("登录已失效，请重新登录")
@@ -69,6 +79,7 @@ internal class Session(private val api: LumoApi, private val tokens: Tokens) {
 
     fun logout(message: String? = null): Screen = try {
         tokens.clear()
+        identity?.clear()
         Screen.SignIn(message)
     } catch (_: Exception) {
         Screen.Locked("清除登录信息失败，请再试一次")

@@ -28,7 +28,8 @@ import androidx.compose.ui.unit.sp
 @Composable
 internal fun LumoPage(
     screen: Screen, busy: Boolean, version: String?, check: () -> Unit,
-    login: (String, String) -> Unit, refresh: () -> Unit, logout: () -> Unit
+    login: (String, String) -> Unit, refresh: () -> Unit, logout: () -> Unit,
+    unlock: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
@@ -64,6 +65,11 @@ internal fun LumoPage(
                     is Screen.Locked -> {
                         Heading("连接暂时中断", screen.reason)
                         Action("重新验证", refresh)
+                        if (screen.canUnlock && unlock != null) {
+                            OutlinedButton(unlock, Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                                Text("解锁本机记录")
+                            }
+                        }
                         TextButton(onClick = logout) { Text("退出登录") }
                     }
                     is Screen.Home -> Overview(screen, refresh, logout)

@@ -3,7 +3,14 @@ package cn.liuguang.nativeapp
 import android.app.Application
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -17,11 +24,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val model by viewModels<LumoModel>()
+    private lateinit var prompt: BiometricPrompt
+
+    private fun unlock() {
+        val methods = BiometricManager.Authenticators.BIOMETRIC_WEAK or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (BiometricManager.from(this).canAuthenticate(methods) != BiometricManager.BIOMETRIC_SUCCESS) {
+            Toast.makeText(this, "请先在系统设置中启用锁屏验证，或联网登录", Toast.LENGTH_LONG).show()
+            return
+        }
+        model.unlockPending = true
+        prompt.authenticate(BiometricPrompt.PromptInfo.Builder()
+            .setTitle("解锁留光").setSubtitle("查看此账号在手机上保存的记录")
+            .setAllowedAuthenticators(methods).build())
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    model.unlockPending = false
+                    model.unlockOffline()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    model.unlockPending = false
+                }
+            })
         enableEdgeToEdge()
         setContent {
             LumoTheme {
@@ -30,11 +62,18 @@ class MainActivity : ComponentActivity() {
                 val home = model.screen as? Screen.Home
                 val reader = model.reader
                 if (home != null && reader != null && editor != null) {
+                    LaunchedEffect(home.offline, editor) {
+                        if (home.offline) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                            while (isActive) {
+                                delay(15000)
+                                model.checkOffline(home)
+                            }
+                        }
+                    }
                     LaunchedEffect(editor, editor.published) {
                         if (editor.published > 0) {
                             editor.acknowledge()
-                            if (!editor.prefs.stay) Toast.makeText(applicationContext, "已发布", Toast.LENGTH_SHORT).show()
-                            model.refreshTotals(editor.user)
+                            if (!editor.prefs.stay) Toast.makeText(applicationContext, "已保存，等待同步", Toast.LENGTH_SHORT).show()
                         }
                     }
                     val result = model.pending
@@ -56,13 +95,14 @@ class MainActivity : ComponentActivity() {
                         model.pending = null
                     }
                     if (editor.visible) EditorPage(editor, actions)
-                    else JournalPage(home, reader, model::expired, editor::open) {
+                    else JournalPage(home, reader, model::expired, editor::open, editor.outbox,
+                        reconnect = model::refresh, synced = { model.refreshTotals(editor.user) }) {
                         LumoPage(home, model.busy, model.connection,
                             model::check, model::login, model::refresh, model::logout)
                     }
                 } else {
                     LumoPage(model.screen, model.busy, model.connection,
-                        model::check, model::login, model::refresh, model::logout)
+                        model::check, model::login, model::refresh, model::logout, ::unlock)
                 }
             }
         }
@@ -77,7 +117,8 @@ class MainActivity : ComponentActivity() {
 internal class LumoModel(app: Application) : AndroidViewModel(app) {
     private val api = LumoApi()
     private val tokens = TokenStore(app)
-    private val session = Session(api, tokens)
+    private val identity = OfflineIdentity(app)
+    private val session = Session(api, tokens, identity)
     var reader: JournalReader? = null
         private set
     var editor by mutableStateOf<Editor?>(null)
@@ -91,8 +132,11 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
     var connection by mutableStateOf<String?>(null)
         private set
     private var checking = false
+    var unlockPending = false
 
     fun resume() {
+        // A system credential activity may return through onStart before the prompt callback.
+        if (unlockPending && screen is Screen.Locked) return
         if (screen !is Screen.SignIn) refresh()
         check()
     }
@@ -111,6 +155,22 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
 
     fun login(account: String, password: String) = run { session.signIn(account, password) }
     fun refresh() = run(lock = true) { session.restore() }
+    fun unlockOffline() {
+        if ((screen as? Screen.Locked)?.canUnlock == true) run(lock = true) { session.offline() }
+    }
+
+    suspend fun checkOffline(home: Screen.Home) {
+        if (busy || screen !== home || !home.offline) return
+        val reconnect = withContext(Dispatchers.IO) {
+            val token = runCatching { tokens.read() }.getOrNull()
+            if (token == null || identity.member(token)?.id != home.member.id) return@withContext true
+            try {
+                api.me(token)
+                true
+            } catch (e: Exception) { e.needsLogin() }
+        }
+        if (reconnect && screen === home) refresh()
+    }
     fun logout() = run(lock = true) { session.logout() }
     fun expired() = run(lock = true) { session.logout("登录已失效，请重新登录") }
 
@@ -155,7 +215,18 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
                 try {
                     val token = withContext(Dispatchers.IO) { requireNotNull(tokens.read()) }
                     if (editor == null) {
-                        editor = Editor(getApplication(), result.member.id, api, token, viewModelScope, ::expired)
+                        editor = Editor(getApplication(), result.member.id, api, token, viewModelScope, expired = ::expired)
+                    }
+                    editor?.offline = result.offline
+                    val queue = requireNotNull(editor).outbox
+                    if (!result.offline) viewModelScope.launch {
+                        try {
+                            queue.resume()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            Toast.makeText(getApplication(), "未能恢复后台同步，请在队列中重试", Toast.LENGTH_LONG).show()
+                        }
                     }
                     reader = JournalReader(getApplication(), result.member.id, api, token)
                     result
