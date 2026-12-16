@@ -9,6 +9,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import java.io.File
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
@@ -51,12 +54,47 @@ internal class LumoApi(
         if (body != null) {
             request.post(body.toString().toRequestBody("application/json".toMediaType()))
         }
-        return client.newCall(request.build()).execute().use { response ->
+        return execute(request.build())
+    }
+
+    private fun execute(request: Request, transport: OkHttpClient = client): JSONObject =
+        transport.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw ApiFailure(response.code, response.header("Retry-After")?.toIntOrNull())
             }
             JSONObject(response.body!!.string())
         }
+
+    private val uploads = client.newBuilder().callTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(90, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build()
+
+    fun preferences(token: String): ComposePrefs {
+        val prefs = call("/settings", token)
+        return ComposePrefs(
+            prefs.optBoolean("compose_draft", true), prefs.optBoolean("compose_use_photo_exif", true),
+            prefs.optBoolean("compose_auto_location", false), prefs.optString("compose_after_save") == "stay"
+        )
+    }
+
+    fun reverse(token: String, point: Point): String? {
+        val data = call("/geo/reverse?lat=${point.lat}&lng=${point.lng}", token)
+        return if (data.isNull("place_name")) null else data.getString("place_name").ifBlank { null }
+    }
+
+    private fun write(path: String, token: String, key: String) =
+        Request.Builder().url(base + path).header("Authorization", "Bearer $token")
+            .header("Idempotency-Key", key)
+
+    fun create(token: String, draft: Draft): Long {
+        val json = draft.payload().toString().toRequestBody("application/json".toMediaType())
+        return execute(write("/entries", token, draft.key).post(json).build()).getLong("id")
+    }
+
+    fun upload(token: String, entry: Long, file: File, photo: Attachment) {
+        val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("file", photo.key, file.asRequestBody(photo.mime.toMediaType())).build()
+        val request = write("/entries/$entry/media", token, photo.key).post(form).build()
+        execute(request, uploads).getLong("id")
     }
 
     fun journal(token: String, active: () -> Unit = {}): List<RemoteEntry> {

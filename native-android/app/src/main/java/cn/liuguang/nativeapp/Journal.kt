@@ -55,7 +55,7 @@ internal fun parseEntry(json: JSONObject): RemoteEntry {
     return RemoteEntry(Entry(story, photos.sortedBy { it.position }), links)
 }
 
-private val moods = mapOf(
+internal val moods = mapOf(
     "happy" to "😄 开心", "content" to "😊 满足", "excited" to "🤩 期待", "surprised" to "😲 惊喜",
     "moved" to "🥹 感动", "calm" to "😌 平静", "relaxed" to "🌿 放松", "focused" to "🎯 专注",
     "tired" to "😪 疲惫", "down" to "😔 有点丧", "annoyed" to "😤 烦躁", "angry" to "😠 生气",

@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 
 private val Day = lightColorScheme(
     primary = Color(0xFFB74E2C), onPrimary = Color.White,
+    secondaryContainer = Color(0xFFF9E5D7), onSecondaryContainer = Color(0xFF843B25),
     background = Color(0xFFFFF9F1), onBackground = Color(0xFF392D29),
     surface = Color(0xFFFFFDFA), onSurface = Color(0xFF392D29),
     onSurfaceVariant = Color(0xFF78675D), outlineVariant = Color(0xFFEADFD2),
@@ -24,6 +25,7 @@ private val Day = lightColorScheme(
 )
 private val Night = darkColorScheme(
     primary = Color(0xFFFFA47E), onPrimary = Color(0xFF50210F),
+    secondaryContainer = Color(0xFF58372B), onSecondaryContainer = Color(0xFFFFD7BF),
     background = Color(0xFF231E1B), onBackground = Color(0xFFFFF4E9),
     surface = Color(0xFF332B26), onSurface = Color(0xFFFFF4E9),
     onSurfaceVariant = Color(0xFFD3BFB0), outlineVariant = Color(0xFF57463D),

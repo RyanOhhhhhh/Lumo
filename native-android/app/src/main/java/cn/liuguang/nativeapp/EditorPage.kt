@@ -1,0 +1,247 @@
+package cn.liuguang.nativeapp
+
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val dateFormat = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  HH:mm", Locale.CHINA)
+
+private fun chooseDate(context: Context, current: LocalDateTime?, done: (LocalDateTime) -> Unit) {
+    val time = current ?: LocalDateTime.now()
+    DatePickerDialog(context, { _, year, month, day ->
+        TimePickerDialog(context, { _, hour, minute ->
+            done(LocalDateTime.of(year, month + 1, day, hour, minute))
+        }, time.hour, time.minute, true).show()
+    }, time.year, time.monthValue - 1, time.dayOfMonth).show()
+}
+
+@Composable
+internal fun EditorPage(editor: Editor, actions: MediaActions) {
+    val colors = MaterialTheme.colorScheme
+    val draft = editor.draft
+    val enabled = editor.editable
+    val waiting = editor.importing || editor.sending
+    var discard by remember { mutableStateOf(false) }
+    var mood by remember { mutableStateOf(false) }
+    fun leave() {
+        if (waiting) return
+        if (!editor.prefs.drafts && draft.hasChanges) discard = true else editor.leave()
+    }
+    BackHandler { leave() }
+    if (discard) AlertDialog(
+        onDismissRequest = { discard = false },
+        title = { Text(if (draft.started) "停止重试？" else "放弃这份草稿？") },
+        text = { Text(if (draft.started) "将清除本机待发副本。服务器已收到的记录和照片会保留。"
+            else "文字和所选照片的本机副本会清除，手机相册不受影响。") },
+        confirmButton = { TextButton({ discard = false; editor.discard() }) { Text("确认放弃", color = colors.error) } },
+        dismissButton = { TextButton({ discard = false }) { Text("取消") } }
+    )
+    if (mood) MoodPicker(draft.mood, { mood = false }) {
+        editor.edit(editor.draft.copy(mood = it))
+        mood = false
+    }
+    Surface(Modifier.fillMaxSize(), color = colors.background) {
+        Column(Modifier.safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.widthIn(max = 660.dp).fillMaxWidth().padding(8.dp, 6.dp, 16.dp, 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ leave() }, enabled = !waiting) { Text("返回") }
+                Text("记一笔", Modifier.weight(1f).padding(start = 6.dp), fontWeight = FontWeight.Bold, fontSize = 21.sp)
+                Button(editor::send, enabled = editor.loaded && !waiting && draft.publishable) {
+                    Text(when {
+                        editor.sending -> "处理中…"
+                        draft.started -> "继续发布"
+                        else -> "发布"
+                    })
+                }
+            }
+            if (waiting || editor.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            editor.notice?.let { Text(it, Modifier.padding(16.dp, 6.dp), color = colors.primary, fontSize = 14.sp) }
+            if (!editor.loaded) {
+                if (!editor.loading) TextButton(editor::open) { Text("重试") }
+                return@Column
+            }
+            if (draft.started) {
+                val progress = when {
+                    draft.entryId == null -> "正在确认这条记录"
+                    draft.photos.isEmpty() -> "记录已保存"
+                    else -> "照片已上传 ${draft.uploaded} / ${draft.photos.size}"
+                }
+                Text(progress, Modifier.padding(12.dp), color = colors.onSurfaceVariant)
+            }
+            Column(
+                Modifier.widthIn(max = 660.dp).fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                    .padding(16.dp, 10.dp, 16.dp, 30.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Surface(color = colors.surface, shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, colors.outlineVariant)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        BasicTextField(
+                            value = draft.text, onValueChange = { editor.edit(editor.draft.copy(text = it)) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp)
+                                .semantics { contentDescription = "记录正文" },
+                            readOnly = !enabled, textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = colors.onSurface, fontSize = 18.sp, lineHeight = 29.sp
+                            ), maxLines = 12, cursorBrush = SolidColor(colors.primary),
+                            decorationBox = { field ->
+                                Box {
+                                    if (draft.text.isEmpty()) Text("今天想留下什么？",
+                                        fontSize = 18.sp, color = colors.onSurfaceVariant)
+                                    field()
+                                }
+                            }
+                        )
+                        if (draft.photos.isNotEmpty()) {
+                            PhotoStrip(editor)
+                            if (enabled && draft.photos.size > 1) {
+                                Text("共 ${draft.photos.size} 张 · 点照片设为首图", fontSize = 12.sp,
+                                    color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
+                            }
+                        }
+                        HorizontalDivider(color = colors.outlineVariant)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(actions.take, enabled = enabled) { Text("拍照") }
+                            TextButton(actions.pick, enabled = enabled) { Text("选照片") }
+                            Spacer(Modifier.weight(1f))
+                            TextButton({ mood = true }, enabled = enabled) { Text(draft.mood?.moodLabel() ?: "选心情") }
+                        }
+                    }
+                }
+                Surface(color = colors.surface, shape = RoundedCornerShape(20.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        TimeSection(editor)
+                        HorizontalDivider(color = colors.outlineVariant)
+                        LocationSection(editor, actions.locate)
+                    }
+                }
+                Text(when {
+                    editor.importing -> "正在准备照片…"
+                    !editor.prefs.drafts -> "已关闭自动保存，离开前请先发布。"
+                    draft.started -> "中断后可以回来继续，已经传好的照片会跳过。"
+                    else -> "草稿自动保存在这台手机上。"
+                }, color = colors.onSurfaceVariant, fontSize = 12.sp)
+                if (draft.hasChanges && !waiting) TextButton({ discard = true }, Modifier.align(Alignment.CenterHorizontally)) {
+                    Text(if (draft.started) "停止重试" else "放弃草稿", color = colors.error)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoStrip(editor: Editor) {
+    LazyRow(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        itemsIndexed(editor.draft.photos, key = { _, photo -> photo.key }) { i, photo ->
+            Box(Modifier.size(106.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.outlineVariant)) {
+                AsyncImage(photo.file(editor.directory), "已选照片 ${i+1}", Modifier.fillMaxSize()
+                    .clickable(enabled = editor.editable && i > 0, onClickLabel = "设为首图") {
+                        val before = editor.draft
+                        editor.edit(before.copy(photos = listOf(photo) + (before.photos - photo)))
+                    }, contentScale = ContentScale.Crop)
+                if (editor.editable) IconButton({ editor.remove(photo) },
+                    Modifier.align(Alignment.TopEnd).semantics { contentDescription = "移除第 ${i+1} 张" }) {
+                    Box(Modifier.size(28.dp).background(Color.Black.copy(.55f), CircleShape), contentAlignment = Alignment.Center) {
+                        Text("×", color = Color.White, fontSize = 20.sp)
+                    }
+                }
+                if (editor.draft.uploaded > i) Text("已上传", Modifier.align(Alignment.BottomStart)
+                    .background(Color.Black.copy(.55f)).padding(4.dp), color = Color.White, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.TimeSection(editor: Editor) {
+    val draft = editor.draft
+    val context = LocalContext.current
+    fun set(value: LocalDateTime?) = editor.edit(editor.draft.copy(time = value))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("时间", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+        TextButton({ set(LocalDateTime.now().withNano(0)) }, enabled = editor.editable) { Text("现在") }
+        if (draft.time != null) TextButton({ set(null) }, enabled = editor.editable) { Text("清除") }
+    }
+    Text(draft.time?.format(dateFormat) ?: "发布时刻", Modifier.fillMaxWidth()
+        .clickable(enabled = editor.editable) { chooseDate(context, draft.time, ::set) }
+        .padding(bottom = 14.dp, top = 5.dp), color = MaterialTheme.colorScheme.primary)
+    val suggestion = draft.photos.firstNotNullOfOrNull { it.taken }
+    if (editor.editable && editor.prefs.photoInfo && suggestion != null && draft.time != suggestion) {
+        TextButton({ set(suggestion) }) { Text("用拍摄时间  " + suggestion.format(dateFormat)) }
+    }
+}
+
+@Composable
+private fun LocationSection(editor: Editor, locate: () -> Unit) {
+    val draft = editor.draft
+    val place = draft.place
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("地点", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+        TextButton(locate, enabled = editor.editable && !editor.finding) {
+            Text(if (editor.finding) "定位中…" else "用当前位置")
+        }
+        if (place != null) TextButton({ editor.select(null) }, enabled = editor.editable) {
+            Text(if (draft.photos.isEmpty()) "清除" else "恢复默认")
+        }
+    }
+    if (place != null) {
+        val source = if (place.photoKey != null) "照片位置" else "当前定位"
+        val name = if (editor.lookingUp) "正在解析地点…" else place.label ?: "地点未解析"
+        Text("$source · $name", Modifier.padding(bottom = 8.dp), color = colors.onSurfaceVariant)
+    } else {
+        Text(if (draft.photos.isEmpty()) "不定位也可以发布" else "未指定地点时，服务器会采用首张照片自带的定位（如有）。",
+            Modifier.padding(bottom = 9.dp), color = colors.onSurfaceVariant, fontSize = 13.sp)
+    }
+    if (editor.editable && draft.photos.any { it.gps != null }) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            itemsIndexed(draft.photos) { i, photo ->
+                photo.gps?.let { gps ->
+                    FilterChip(selected = place?.photoKey == photo.key,
+                        onClick = { editor.select(Place(gps, photo.key)) }, label = { Text("照片 ${i+1} 的位置") })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoodPicker(current: String?, dismiss: () -> Unit, select: (String?) -> Unit) {
+    AlertDialog(onDismissRequest = dismiss, title = { Text("此刻的心情") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            moods.keys.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { key ->
+                        FilterChip(current == key, { select(key) }, { Text(key.moodLabel()) }, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }, confirmButton = { TextButton({ select(null) }) { Text("不选心情") } },
+        dismissButton = { TextButton(dismiss) { Text("取消") } })
+}

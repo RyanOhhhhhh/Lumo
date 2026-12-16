@@ -29,7 +29,10 @@ internal val clockFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm
 internal fun Exception.needsLogin() = this is ApiFailure && (status == 401 || status == 403)
 
 @Composable
-internal fun JournalPage(home: Screen.Home, reader: JournalReader, expired: () -> Unit, account: @Composable () -> Unit) {
+internal fun JournalPage(
+    home: Screen.Home, reader: JournalReader, expired: () -> Unit,
+    write: (() -> Unit)? = null, account: @Composable () -> Unit
+) {
     var entries by remember(reader) { mutableStateOf<List<Entry>>(emptyList()) }
     var selection by remember(reader) { mutableStateOf<Entry?>(null) }
     var profile by remember(reader) { mutableStateOf(false) }
@@ -95,7 +98,8 @@ internal fun JournalPage(home: Screen.Home, reader: JournalReader, expired: () -
                     message = "这条记录已不可见"
                 }
             }
-            else -> Column(Modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            else -> Box(Modifier.safeDrawingPadding()) {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (choosing) {
                     MonthPicker(grouped, { choosing = false }) { month ->
                         choosing = false
@@ -126,6 +130,12 @@ internal fun JournalPage(home: Screen.Home, reader: JournalReader, expired: () -
                 } else {
                     Timeline(grouped, reader, revisionLoaded, list, closedYears, closedMonths) { selection = it }
                 }
+                }
+                if (write != null) ExtendedFloatingActionButton(
+                    onClick = write, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+                    containerColor = colors.primary, contentColor = colors.onPrimary,
+                    icon = { Text("＋", fontSize = 22.sp) }, text = { Text("记一笔", fontSize = 16.sp) }
+                )
             }
         }
     }
@@ -177,7 +187,7 @@ private fun Timeline(
 ) {
     val colors = MaterialTheme.colorScheme
     LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth(), state = state,
-        contentPadding = PaddingValues(start = 16.dp, end = 18.dp, bottom = 36.dp)) {
+        contentPadding = PaddingValues(start = 16.dp, end = 18.dp, bottom = 104.dp)) {
         grouped.forEach { (year, byMonth) ->
             item("year-$year") {
                 Row(Modifier.fillMaxWidth().clickable { years.toggle(year) }.padding(6.dp, 10.dp),
