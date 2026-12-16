@@ -23,8 +23,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             LumoTheme {
-                LumoPage(model.screen, model.busy, model.connection,
-                    model::check, model::login, model::refresh, model::logout)
+                val home = model.screen as? Screen.Home
+                val reader = model.reader
+                if (home != null && reader != null) {
+                    JournalPage(home, reader, model::expired) {
+                        LumoPage(home, model.busy, model.connection,
+                            model::check, model::login, model::refresh, model::logout)
+                    }
+                } else {
+                    LumoPage(model.screen, model.busy, model.connection,
+                        model::check, model::login, model::refresh, model::logout)
+                }
             }
         }
     }
@@ -37,7 +46,10 @@ class MainActivity : ComponentActivity() {
 
 internal class LumoModel(app: Application) : AndroidViewModel(app) {
     private val api = LumoApi()
-    private val session = Session(api, TokenStore(app))
+    private val tokens = TokenStore(app)
+    private val session = Session(api, tokens)
+    var reader: JournalReader? = null
+        private set
 
     var screen by mutableStateOf<Screen>(Screen.Checking)
         private set
@@ -67,13 +79,32 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
     fun login(account: String, password: String) = run { session.signIn(account, password) }
     fun refresh() = run(lock = true) { session.restore() }
     fun logout() = run(lock = true) { session.logout() }
+    fun expired() = run(lock = true) { session.logout("登录已失效，请重新登录") }
+
+    override fun onCleared() {
+        reader?.close()
+    }
 
     private fun run(lock: Boolean = false, action: () -> Screen) {
         if (busy) return
         busy = true
         if (lock) screen = Screen.Checking
         viewModelScope.launch {
-            screen = withContext(Dispatchers.IO) { action() }
+            val old = reader
+            reader = null
+            val result = withContext(Dispatchers.IO) {
+                old?.close()
+                action()
+            }
+            screen = if (result is Screen.Home) {
+                try {
+                    val token = withContext(Dispatchers.IO) { requireNotNull(tokens.read()) }
+                    reader = JournalReader(getApplication(), result.member.id, api, token)
+                    result
+                } catch (_: Exception) {
+                    Screen.Locked("本机记录无法打开，请重试")
+                }
+            } else result
             busy = false
         }
     }

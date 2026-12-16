@@ -1,0 +1,88 @@
+package cn.liuguang.nativeapp
+
+import android.content.Context
+import coil.ImageLoader
+import coil.request.CachePolicy
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.Closeable
+
+internal class JournalReader(
+    context: Context, userId: Long, private val api: LumoApi, private val token: String,
+    private val db: JournalDb = JournalDb.open(context, userId)
+) : Closeable {
+    private val dao = db.journal()
+    private val updates = Mutex()
+    private val loads = Array(12) { Mutex() }
+    @Volatile private var links = emptyMap<Long, Links>()
+    val images = ImageLoader.Builder(context)
+        .okHttpClient(api.client)
+        .diskCachePolicy(CachePolicy.DISABLED)
+        .build()
+
+    suspend fun local() = withContext(Dispatchers.IO) { dao.entries() }
+
+    suspend fun refresh() = withContext(Dispatchers.IO) {
+        updates.withLock {
+            val remote = api.journal(token) { ensureActive() }
+            ensureActive()
+            dao.replace(remote.map { it.entry })
+            links = buildMap { remote.forEach { putAll(it.links) } }
+            dao.entries()
+        }
+    }
+
+    suspend fun detail(id: Long): RemoteEntry = withContext(Dispatchers.IO) {
+        updates.withLock {
+            try {
+                val result = api.detail(token, id)
+                ensureActive()
+                dao.update(id, result.entry)
+                links = links + result.links
+                result
+            } catch (error: ApiFailure) {
+                if (error.status == 404) dao.update(id, null)
+                throw error
+            }
+        }
+    }
+
+    suspend fun thumbnail(id: Long): ByteArray? = withContext(Dispatchers.IO) {
+        loads[(id % loads.size).toInt()].withLock {
+            try {
+                dao.thumbnail(id)?.let { return@withLock it }
+                val link = links[id] ?: return@withLock null
+                val bytes = api.thumb(id, link.thumb)
+                ensureActive()
+                dao.saveIfVisible(Thumbnail(id, bytes))
+                bytes
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    suspend fun fillThumbnails(): Boolean = withContext(Dispatchers.IO) {
+        val missing = links.keys - dao.cachedIds().toSet()
+        var failures = 0
+        missing.chunked(3).forEach { batch ->
+            val fetched = batch.map { async { thumbnail(it) != null } }.awaitAll()
+            failures += fetched.count { !it }
+            // Stop after two batches' worth of missing photos if connectivity drops.
+            if (failures >= 6) return@withContext false
+        }
+        failures == 0
+    }
+
+    fun imageUrl(photo: Photo, urls: Links, original: Boolean): String =
+        if (original) api.mediaUrl(photo.id, "original", urls.original)
+        else api.mediaUrl(photo.id, "display", urls.display)
+
+    override fun close() {
+        images.shutdown()
+        db.close()
+    }
+}

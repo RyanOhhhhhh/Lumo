@@ -5,6 +5,7 @@ import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,8 +35,9 @@ internal object HomeDns : Dns {
 internal class LumoApi(
     private val base: String = SERVER,
     dns: Dns = HomeDns,
+    transport: OkHttpClient = OkHttpClient(),
 ) {
-    private val client = OkHttpClient.Builder()
+    val client = transport.newBuilder()
         .dns(dns)
         .connectTimeout(4, TimeUnit.SECONDS)
         .callTimeout(16, TimeUnit.SECONDS)
@@ -54,6 +56,50 @@ internal class LumoApi(
                 throw ApiFailure(response.code, response.header("Retry-After")?.toIntOrNull())
             }
             JSONObject(response.body!!.string())
+        }
+    }
+
+    fun journal(token: String, active: () -> Unit = {}): List<RemoteEntry> {
+        val entries = linkedMapOf<Long, RemoteEntry>()
+        val cursors = mutableSetOf<String>()
+        var cursor: String? = null
+        do {
+            active()
+            val url = "$base/entries".toHttpUrl().newBuilder().addQueryParameter("limit", "80")
+            cursor?.let { url.addQueryParameter("cursor", it) }
+            val page = call("/entries?" + url.build().encodedQuery, token)
+            val items = page.getJSONArray("items")
+            for (index in 0 until items.length()) {
+                val entry = parseEntry(items.getJSONObject(index))
+                entries[entry.entry.story.id] = entry
+            }
+            cursor = if (page.isNull("next_cursor")) null else page.getString("next_cursor")
+            check(cursor == null || (cursor.isNotBlank() && cursors.add(cursor)))
+            if (cursor == null && !page.isNull("total")) check(page.getInt("total") == entries.size)
+        } while (cursor != null)
+        return entries.values.toList()
+    }
+
+    fun detail(token: String, id: Long) = parseEntry(call("/entries/$id", token)).also {
+        require(it.entry.story.id == id)
+    }
+
+    fun mediaUrl(id: Long, variant: String, relative: String): String {
+        val server = base.toHttpUrl()
+        val path = "/api/media/$id/file"
+        require(relative.startsWith("$path?"))
+        val url = requireNotNull(server.resolve(relative))
+        require(url.encodedPath == path && url.queryParameterValues("v") == listOf(variant))
+        return url.toString()
+    }
+
+    fun thumb(id: Long, relative: String): ByteArray {
+        val url = mediaUrl(id, "thumb", relative)
+        return client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            if (!response.isSuccessful) throw ApiFailure(response.code)
+            val body = requireNotNull(response.body)
+            require(body.contentType()?.type == "image" && !body.source().request(1024 * 1024))
+            body.bytes()
         }
     }
 

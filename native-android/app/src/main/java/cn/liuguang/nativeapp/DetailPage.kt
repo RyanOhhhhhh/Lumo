@@ -1,0 +1,177 @@
+package cn.liuguang.nativeapp
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.platform.LocalContext
+import coil.request.ImageRequest
+
+@Composable
+internal fun DetailPage(
+    initial: Entry, reader: JournalReader, expired: () -> Unit, back: () -> Unit,
+    changed: (Entry?) -> Unit
+) {
+    var current by remember { mutableStateOf<RemoteEntry?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var viewer by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(initial.story.id, attempt) {
+        error = null
+        try {
+            val updated = reader.detail(initial.story.id)
+            current = updated
+            changed(updated.entry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            when {
+                e.needsLogin() -> expired()
+                e is ApiFailure && e.status == 404 -> changed(null)
+                else -> error = "暂时无法更新，正在显示本机记录"
+            }
+        }
+    }
+    val data = current
+    val entry = data?.entry ?: initial
+    val s = entry.story
+    val colors = MaterialTheme.colorScheme
+    val scroll = rememberLazyListState()
+    val index = viewer
+    BackHandler { if (viewer != null) viewer = null else back() }
+    if (index != null && data != null) {
+        PhotoViewer(data, reader, index) { viewer = null }
+        return
+    }
+    Column(Modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.widthIn(max = 660.dp).fillMaxWidth().padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            TextButton(back) { Text("‹  返回时光") }
+            Spacer(Modifier.weight(1f))
+            if (s.edits > 0) Text("已编辑 ${s.edits} 次", fontSize = 12.sp, color = colors.onSurfaceVariant)
+        }
+        LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth(), state = scroll,
+            contentPadding = PaddingValues(20.dp, 10.dp, 20.dp, 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            item {
+                Text(entry.localTime.format(DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日", Locale.CHINA)),
+                    fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text(listOfNotNull(entry.localTime.format(DateTimeFormatter.ofPattern("EEEE  HH:mm", Locale.CHINA)),
+                    s.mood?.moodLabel()).joinToString("    "), color = colors.primary,
+                    modifier = Modifier.padding(top = 8.dp), fontSize = 14.sp)
+            }
+            s.place?.let { item { Text(it, color = colors.onSurfaceVariant, fontSize = 14.sp) } }
+            if (s.content.isNotBlank()) item {
+                SelectionContainer { Text(s.content, fontSize = 18.sp, lineHeight = 31.sp) }
+            }
+            if (error != null) item {
+                TextButton({ attempt++ }) { Text("$error · 重试") }
+            }
+            itemsIndexed(entry.photos, key = { _, photo -> photo.id }) { i, photo ->
+                val signed = data?.links?.get(photo.id)
+                val ratio = (photo.width.toFloat() / photo.height.coerceAtLeast(1)).coerceIn(.55f, 2.2f)
+                Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(18.dp))
+                    .background(colors.outlineVariant.copy(.35f)).clickable(enabled = signed != null) { viewer = i },
+                    contentAlignment = Alignment.Center) {
+                    val bytes by produceState<ByteArray?>(null, reader, photo.id) { value = reader.thumbnail(photo.id) }
+                    if (bytes != null) AsyncImage(bytes, null, reader.images,
+                        Modifier.matchParentSize(), contentScale = ContentScale.Fit)
+                    if (signed != null) LargePhoto(reader, photo, signed, false, "查看照片 ${i+1}")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, original: Boolean, label: String) {
+    val context = LocalContext.current
+    var retry by remember { mutableIntStateOf(0) }
+    var failed by remember(urls, original, retry) { mutableStateOf(false) }
+    var loading by remember(urls, original, retry) { mutableStateOf(true) }
+    val request = remember(urls, original, retry) {
+        val url = runCatching { reader.imageUrl(photo, urls, original) }.getOrNull()
+        ImageRequest.Builder(context).data(url).apply {
+            if (original) size(4096, 4096)
+        }.build()
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (!failed) key(retry) {
+            AsyncImage(request, label, reader.images, Modifier.fillMaxSize(),
+                onSuccess = { loading = false }, onError = { failed = true }, contentScale = ContentScale.Fit)
+        }
+        if (failed) FilledTonalButton({ retry++ }) { Text("加载失败，点此重试") }
+        else if (loading) CircularProgressIndicator(Modifier.size(26.dp))
+    }
+}
+
+@Composable
+private fun PhotoViewer(data: RemoteEntry, reader: JournalReader, start: Int, close: () -> Unit) {
+    val photos = data.entry.photos
+    val pager = rememberPagerState(initialPage = start, pageCount = { photos.size })
+    var original by remember(pager.currentPage) { mutableStateOf(false) }
+    var scale by remember(pager.currentPage) { mutableFloatStateOf(1f) }
+    var offset by remember(pager.currentPage) { mutableStateOf(Offset.Zero) }
+    Column(Modifier.fillMaxSize().background(Color(0xFF191615)).safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(close) { Text("关闭", color = Color.White) }
+            Spacer(Modifier.weight(1f))
+            Text("${pager.currentPage + 1} / ${photos.size}", color = Color.White)
+            Spacer(Modifier.weight(1f))
+            TextButton({ original = !original }) { Text(if (original) "看展示图" else "查看原图", color = Color.White) }
+        }
+        HorizontalPager(pager, Modifier.weight(1f), userScrollEnabled = scale <= 1f) { page ->
+            val photo = photos[page]
+            val current = page == pager.currentPage
+            val zoom = rememberTransformableState { factor, pan, _ ->
+                scale = (scale * factor).coerceIn(1f, 5f)
+                offset = if (scale == 1f) Offset.Zero else offset + pan
+            }
+            Box(Modifier.fillMaxSize().clipToBounds()
+                .pointerInput(page) {
+                    detectTapGestures(onDoubleTap = {
+                        scale = if (scale > 1f) 1f else 2.5f
+                        offset = Offset.Zero
+                    })
+                }
+                .transformable(state = zoom, canPan = { scale > 1f })
+                .graphicsLayer {
+                    if (current) {
+                        scaleX = scale
+                        scaleY = scale
+                        val dx = size.width * (scale - 1f) / 2
+                        val dy = size.height * (scale - 1f) / 2
+                        translationX = offset.x.coerceIn(-dx, dx)
+                        translationY = offset.y.coerceIn(-dy, dy)
+                    }
+                }) {
+                LargePhoto(reader, photo, data.links.getValue(photo.id), current && original, "照片 ${page + 1}")
+            }
+        }
+    }
+}

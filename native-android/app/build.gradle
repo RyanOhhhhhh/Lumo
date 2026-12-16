@@ -2,6 +2,7 @@ plugins {
     id 'com.android.application' version '8.13.0'
     id 'org.jetbrains.kotlin.android' version '2.2.20'
     id 'org.jetbrains.kotlin.plugin.compose' version '2.2.20'
+    id 'com.google.devtools.ksp' version '2.2.20-2.0.3'
 }
 
 // Windows Java reads test-worker @argfiles using the system code page.
@@ -18,8 +19,8 @@ android {
         applicationId 'cn.liuguang.nativeapp'
         minSdk 26
         targetSdk 36
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 2
+        versionName '0.2.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildFeatures {
@@ -34,6 +35,9 @@ android {
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
 
 dependencies {
+    implementation 'androidx.room:room-runtime:2.8.3'
+    ksp 'androidx.room:room-compiler:2.8.3'
+    implementation 'io.coil-kt:coil-compose:2.7.0'
     implementation platform('androidx.compose:compose-bom:2025.10.01')
     implementation 'androidx.activity:activity-compose:1.11.0'
     implementation 'androidx.compose.material3:material3'
@@ -49,3 +53,5 @@ dependencies {
     androidTestImplementation 'androidx.test:runner:1.7.0'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
 }
+
+ksp { arg('room.schemaLocation', "$projectDir/schemas".toString()) }
