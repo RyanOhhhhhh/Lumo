@@ -15,7 +15,7 @@ async function openPage(t, path, handle) {
   t.after(async () => { await page.close(); assert.deepEqual(errors, []) })
   page.setDefaultTimeout(7000)
   await page.addInitScript(() => {
-    if (['/new', '/reports'].includes(location.pathname) && !localStorage.getItem('liuguang.token')) {
+    if (['/new', '/reports', '/map', '/entry/3'].includes(location.pathname) && !localStorage.getItem('liuguang.token')) {
       localStorage.setItem('liuguang.token', 'fixture')
     }
     if (location.pathname.startsWith('/admin')) localStorage.setItem('liuguang.admin.token', 'fixture')
@@ -138,4 +138,23 @@ test('总结默认一篇，往期按需加载、逐篇展开，切换周期和�
   await page.getByText('删除', { exact: true }).click()
   await page.getByText('记录第19天').waitFor()
   assert.equal(await page.locator('.past').count(), 0)
+})
+
+test('同地点的纯文字不遮挡照片，也不计入地图聚合', async t => {
+  const base = { lat: 30, lng: 114, happened_tz_offset: 480, place_name: '湖边' }
+  const photo = { ...base, id: 2, happened_at: '2026-12-12T03:00:00', thumb_url: '/mark.svg', media_count: 1 }
+  const text = { ...base, id: 3, happened_at: '2026-12-13T03:00:00', thumb_url: null, media_count: 0 }
+  const page = await openPage(t, '/map', path => {
+    if (path === '/api/entries/map') return { json: { items: [text, photo], total: 2 } }
+    if (path === '/api/entries/2') return { json: { ...photo, media: [{ id: 9, thumb_url: '/mark.svg', display_url: '/mark.svg' }] } }
+    if (path === '/api/entries/3') return { json: { ...text, media: [], content: '散步' } }
+  })
+  await page.locator('.lg-photo img').waitFor()
+  assert.equal(await page.locator('.count').innerText(), '1 条记录')
+  assert.equal(await page.locator('.lg-badge, .lg-pin').count(), 0)
+  await page.locator('.lg-photo img').click()
+  await page.locator('.detail .lg-photo img').waitFor()
+  await page.goto('http://localhost/entry/3')
+  await page.getByText('湖边').waitFor()
+  assert.equal(await page.locator('.detail .map-wrap').count(), 0)
 })

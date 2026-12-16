@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.19.0"
+    "version": "0.19.1"
   },
   "paths": {
     "/api/auth/login": {
@@ -1733,7 +1733,7 @@
           "entries"
         ],
         "summary": "Map Points",
-        "description": "地图视图用：只返回有坐标的记录，省掉正文和多余字段。\n\n注意这个路由必须排在 /{entry_id} 前面，否则 \"map\" 会被当成 id 解析。",
+        "description": "地图视图用：只返回带坐标且有照片的记录，省掉正文和多余字段。\n\n注意这个路由必须排在 /{entry_id} 前面，否则 \"map\" 会被当成 id 解析。",
         "operationId": "map_points_api_entries_map_get",
         "security": [
           {

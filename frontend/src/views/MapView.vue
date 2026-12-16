@@ -10,7 +10,8 @@ import { loadPrefs } from '../settings'
 
 const router = useRouter()
 const container = ref<HTMLDivElement | null>(null)
-const pins = ref<MapPin[]>([])
+type PhotoPin = MapPin & { thumb_url: string }
+const pins = ref<PhotoPin[]>([])
 const loading = ref(false)
 const error = ref('')
 
@@ -38,13 +39,13 @@ function thumbSize(): number {
 }
 
 interface Cluster {
-  pin: MapPin
-  members: MapPin[]
+  pin: PhotoPin
+  members: PhotoPin[]
   point: L.Point
 }
 
 /** 缩小时屏幕上挨在一起的记录合成一个，只留最新的那条当代表 */
-function clusterPins(list: MapPin[], size: number): Cluster[] {
+function clusterPins(list: PhotoPin[], size: number): Cluster[] {
   if (!map) return []
   const threshold = size * 1.15
   const sorted = [...list].sort(
@@ -61,15 +62,7 @@ function clusterPins(list: MapPin[], size: number): Cluster[] {
   return clusters
 }
 
-function photoIcon(pin: MapPin, size: number, count: number): L.DivIcon {
-  if (!pin.thumb_url) {
-    return L.divIcon({
-      className: 'lg-pin',
-      html: '<i></i>',
-      iconSize: [18, 18],
-      iconAnchor: [9, 9]
-    })
-  }
+function photoIcon(pin: PhotoPin, size: number, count: number): L.DivIcon {
   // 用 DOM 节点而不是拼 HTML 字符串：App 壳（Capacitor）靠改写 <img src> 的 setter
   // 把 '/api/...' 换成服务器绝对地址，而 innerHTML 解析不经过 setter，
   // 拼字符串的话这里会一直去请求壳自己的 origin（https://localhost）→ 全部破图。
@@ -175,7 +168,8 @@ async function load() {
   error.value = ''
   try {
     const result = await api.mapPoints()
-    pins.value = result.items
+    // 旧接口可能包含纯文字记录，先过滤再计算取景范围和聚合数量。
+    pins.value = result.items.filter((pin): pin is PhotoPin => Boolean(pin.thumb_url))
     draw()
     if (!restoredView) fitView()
   } catch (err) {
@@ -246,7 +240,7 @@ onBeforeUnmount(() => {
     <header class="page-head">
       <div>
         <h1>地图</h1>
-        <p>按定位看自己去过的地方，点照片看记录</p>
+        <p>点照片，回看那天的记录</p>
       </div>
       <div class="head-actions">
         <span v-if="pins.length" class="count">{{ pins.length }} 条记录</span>
@@ -262,7 +256,7 @@ onBeforeUnmount(() => {
       <p v-if="error" class="error">{{ error }}</p>
 
       <div v-if="!loading && !error && !pins.length" class="empty-tip">
-        还没有带定位的记录。发布时选一下位置，这里就会多一张照片。
+        还没有带地点的照片记录。添加照片和地点后，就能在这里看到。
       </div>
     </div>
   </div>
@@ -384,26 +378,6 @@ onBeforeUnmount(() => {
 
 <style>
 /* Leaflet 注入的 DOM 不受 scoped 约束，这几个类必须放全局 */
-.lg-pin {
-  background: none;
-  border: none;
-}
-.lg-pin i {
-  display: block;
-  width: 16px;
-  height: 16px;
-  margin: 2px;
-  border-radius: 50%;
-  background: var(--accent, var(--ink));
-  border: 3px solid #fff;
-  box-shadow: 0 2px 8px rgba(60, 40, 20, 0.4);
-  cursor: pointer;
-  transition: transform 0.15s ease;
-}
-.lg-pin i:hover {
-  transform: scale(1.18);
-}
-
 /* 地图相册的照片针：白边 + 阴影，放大纸片感 */
 .lg-photo {
   background: none;

@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.19.0'
+export const APP_VERSION = '0.19.1'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.19.1',
+    date: '2026-12-16',
+    items: ['地图只显示同时有照片和地点的记录。纯文字记录仍在时间轴中，地点文字照常保留。']
+  },
   {
     version: '0.19.0',
     date: '2026-12-16',

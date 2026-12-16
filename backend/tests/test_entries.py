@@ -221,38 +221,53 @@ def test_soft_delete_requires_password(
     assert client.get(f"/api/entries/{entry['id']}", headers=user_headers).status_code == 404
 
 
-def test_map_returns_only_own_located_entries(
-    client: TestClient, user_headers: dict[str, str], second_user: dict
+def test_map_requires_photo_and_location_before_limit(
+    client: TestClient, user_headers: dict[str, str], second_user: dict, sample_jpeg: bytes, request
 ) -> None:
-    located = _create(
-        client,
-        user_headers,
-        content="有定位",
-        lat=39.9,
-        lng=116.4,
-        place_name="北京",
-        happened_at="2024-06-01T09:00:00+08:00",
-    )
-    _create(client, user_headers, content="没有定位", happened_at="2024-06-02T09:00:00+08:00")
+    def upload(entry, headers):
+        response = client.post(
+            f"/api/entries/{entry['id']}/media",
+            files={"file": ("map.jpg", sample_jpeg, "image/jpeg")},
+            headers=headers,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
 
-    other_headers = {"Authorization": f"Bearer {second_user['token']}"}
-    other_entry = _create(
-        client,
-        other_headers,
-        content="别人的定位",
-        lat=31.2,
-        lng=121.5,
-        happened_at="2024-06-03T09:00:00+08:00",
-    )
+    def located(day, headers):
+        return _create(client, headers, content="路过", lat=39.9, lng=116.4, place_name="北京",
+                       happened_at=f"2024-06-0{day}T09:00:00+08:00")
 
-    resp = client.get("/api/entries/map", headers=user_headers)
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    ids = [item["id"] for item in body["items"]]
-    assert located["id"] in ids
-    assert other_entry["id"] not in ids
-    assert all(item["lat"] is not None and item["lng"] is not None for item in body["items"])
-    assert body["total"] == len(body["items"])
+    photo = located(1, user_headers)
+    photo_id = upload(photo, user_headers)
+    text = located(2, user_headers)
+    no_place = _create(client, user_headers, content="无定位", happened_at="2024-06-03T09:00:00+08:00")
+    upload(no_place, user_headers)
+    other = {"Authorization": f"Bearer {second_user['token']}"}
+    other_entry = located(4, other)
+    upload(other_entry, other)
+    # 账号由整组测试共用，结束后隐藏本用例的记录，避免污染图库计数。
+    for entry, headers in [(photo, user_headers), (text, user_headers), (no_place, user_headers), (other_entry, other)]:
+        request.addfinalizer(
+            lambda e=entry, h=headers: client.post(f"/api/entries/{e['id']}/hide", headers=h).raise_for_status()
+        )
+
+    period = "start=2024-06-01&end=2024-06-05"
+
+    def pins():
+        resp = client.get(f"/api/entries/map?{period}&limit=1", headers=user_headers)
+        assert resp.status_code == 200, resp.text
+        result = resp.json()
+        assert result["total"] == len(result["items"])
+        return result["items"]
+
+    assert [p["id"] for p in pins()] == [photo["id"]]
+    assert pins()[0]["thumb_url"]
+    assert client.delete(f"/api/entries/{photo['id']}/media/{photo_id}", headers=user_headers).status_code == 204
+    assert pins() == []
+    timeline = client.get(f"/api/entries?{period}", headers=user_headers).json()["items"]
+    assert {photo["id"], text["id"]} <= {e["id"] for e in timeline}
+    upload(text, user_headers)
+    assert [p["id"] for p in pins()] == [text["id"]]
 
 
 def test_user_cannot_read_others_entry(

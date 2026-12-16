@@ -60,10 +60,6 @@ async function load() {
   try {
     entry.value = await api.entry(id)
     seedFromEntries([entry.value])
-    if (entry.value.lat !== null && entry.value.lng !== null) {
-      // 等 DOM 里出现地图容器再初始化
-      requestAnimationFrame(() => initMap())
-    }
   } catch (err) {
     error.value = err instanceof Error ? err.message : '加载失败'
   } finally {
@@ -71,10 +67,20 @@ async function load() {
   }
 }
 
-function initMap() {
-  if (!mapEl.value || !entry.value || map) return
-  const [lat, lng] = toDisplay(entry.value.lat as number, entry.value.lng as number)
-  map = L.map(mapEl.value, {
+const mapPhoto = computed(() => {
+  const item = entry.value
+  const thumb = item?.media[0]?.thumb_url
+  if (item?.lat == null || item.lng == null || !thumb) return null
+  return { lat: item.lat, lng: item.lng, thumb }
+})
+
+// 保存编辑后，最后一张被删、补上第一张或更换封面时都需要同步小地图。
+watch([mapEl, mapPhoto], ([el, photo]) => {
+  map?.remove()
+  map = null
+  if (!el || !photo) return
+  const [lat, lng] = toDisplay(photo.lat, photo.lng)
+  map = L.map(el, {
     center: [lat, lng],
     zoom: 15,
     zoomSnap: 0.25,
@@ -83,26 +89,19 @@ function initMap() {
     scrollWheelZoom: false
   })
   L.tileLayer(TILE_URL, TILE_OPTIONS).addTo(map)
-  const thumb = entry.value.media[0]?.thumb_url
   // 别用 html: '<img src="...">' 拼字符串：壳（Capacitor）只改写属性赋值 / fetch / XHR.open，
   // innerHTML 里的相对地址会落到 https://localhost，App 里必破图（见决策记录 §5 第 13 条）。
-  let icon: L.DivIcon
-  if (thumb) {
-    const img = document.createElement('img')
-    img.src = thumb
-    img.alt = ''
-    img.width = 64
-    img.height = 64
-    img.draggable = false
-    icon = L.divIcon({ className: 'lg-photo', html: img, iconSize: [64, 64], iconAnchor: [32, 32] })
-  } else {
-    const dot = document.createElement('i')
-    icon = L.divIcon({ className: 'lg-pin', html: dot, iconSize: [18, 18], iconAnchor: [9, 9] })
-  }
+  const img = document.createElement('img')
+  img.src = photo.thumb
+  img.alt = ''
+  img.width = 64
+  img.height = 64
+  img.draggable = false
+  const icon = L.divIcon({ className: 'lg-photo', html: img, iconSize: [64, 64], iconAnchor: [32, 32] })
   L.marker([lat, lng], { icon }).addTo(map)
   // 从详情里点地图等于「去地图页看」
   map.on('click', () => router.push({ name: 'map' }))
-}
+}, { flush: 'post' })
 
 onMounted(load)
 watch(() => route.params.id, load)
@@ -414,9 +413,9 @@ onMounted(() => window.addEventListener('keydown', onKey))
         </p>
       </template>
 
-      <div v-if="entry.lat !== null && entry.lng !== null" class="map-wrap">
+      <div v-if="mapPhoto" class="map-wrap">
         <div ref="mapEl" class="map"></div>
-        <span class="map-tip">点地图看全部地点</span>
+        <span class="map-tip">点地图看全部照片地点</span>
       </div>
     </main>
 
@@ -792,19 +791,6 @@ onMounted(() => window.addEventListener('keydown', onKey))
   border-radius: 14px;
   border: 3px solid #fff;
   box-shadow: 0 6px 18px rgba(60, 40, 20, 0.38);
-}
-.lg-pin {
-  background: none;
-  border: none;
-}
-.lg-pin i {
-  display: block;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--accent, #7a5230);
-  border: 3px solid #fff;
-  box-shadow: 0 2px 8px rgba(40, 25, 12, 0.45);
 }
 .map-tip {
   position: absolute;

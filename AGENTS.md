@@ -96,8 +96,8 @@ powershell -ExecutionPolicy Bypass -File deploy\build-apk.ps1 -Server https://n1
 
 ## 8. 当前状态（2026-12-16）
 
-- 项目版本 **0.19.0**，线上 N100 版本以 `/api/health` 为准（`https://n100.tiantianyaoheshui.cn`，Caddy 443 + 域名证书）。
-- 安卓 App **0.1.14**（versionName/versionCode 在 `android/app/build.gradle`，与项目版本号是两套）；下载页 `/download` 展示的是 N100 上 `lumo-data/apk/liuguang-latest.apk`。
+- 项目版本 **0.19.1**，线上 N100 版本以 `/api/health` 为准（`https://n100.tiantianyaoheshui.cn`，Caddy 443 + 域名证书）。
+- 安卓 App **0.1.15**（versionName/versionCode 在 `android/app/build.gradle`，与项目版本号是两套）；下载页 `/download` 展示的是 N100 上 `lumo-data/apk/liuguang-latest.apk`。
 - 最近做完：管理后台「备份恢复」（扫描/导入，0.15.0→0.15.2）、图库分组色条、记录详情地图针脚、记录编辑时增删照片、NAS 每日同步脚本。
 - 正在等：实况照片（Android 动态照片）支持——方案已探明（见 `docs/工程交接.md` 第 10 节），**还没写代码**。
 

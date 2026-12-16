@@ -254,16 +254,17 @@ def map_points(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MapPoints:
-    """地图视图用：只返回有坐标的记录，省掉正文和多余字段。
+    """地图视图用：只返回带坐标且有照片的记录，省掉正文和多余字段。
 
     注意这个路由必须排在 /{entry_id} 前面，否则 "map" 会被当成 id 解析。
     """
     query = (
         select(Entry)
-        .options(selectinload(Entry.media))
+        .options(selectinload(Entry.media.and_(Media.kind == "image")))
         .where(
             Entry.user_id == user.id,
             *visible_clause(),
+            Entry.media.any(Media.kind == "image"),
             Entry.lat.is_not(None),
             Entry.lng.is_not(None),
         )
@@ -282,11 +283,12 @@ def map_points(
             happened_tz_offset=entry.happened_tz_offset,
             place_name=entry.place_name,
             content=entry.content[:120],
-            thumb_url=signed_url(entry.media[0].id, "thumb") if entry.media else None,
-            display_url=signed_url(entry.media[0].id, "display") if entry.media else None,
+            thumb_url=signed_url(entry.media[0].id, "thumb"),
+            display_url=signed_url(entry.media[0].id, "display"),
             media_count=len(entry.media),
         )
         for entry in rows
+        if entry.media  # 两次查询之间可能刚好删掉了最后一张照片
     ]
     return MapPoints(items=items, total=len(items))
 
