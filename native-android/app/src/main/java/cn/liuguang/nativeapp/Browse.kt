@@ -8,7 +8,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,14 +38,36 @@ private fun Cover(photo: Photo, reader: JournalReader, revision: Int, label: Str
 }
 
 @Composable
-internal fun PhotoWall(photos: List<Pair<Entry, Photo>>, reader: JournalReader, revision: Int,
+internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int,
                        state: LazyGridState, open: (Entry) -> Unit) {
     if (photos.isEmpty()) Text("还没有照片", Modifier.padding(28.dp))
+    val days = remember(photos) { photos.groupBy { it.localTime.toLocalDate() } }
+    val palette = listOf(Color(0xffc26743), Color(0xff308777), Color(0xff7666ad), Color(0xffb78328))
     LazyVerticalGrid(GridCells.Adaptive(106.dp), state = state, contentPadding = PaddingValues(10.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        items(photos, key = { it.second.id }) { (entry, photo) ->
-            Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(9.dp)).clickable { open(entry) }) {
-                Cover(photo, reader, revision, "${entry.localTime.toLocalDate()} 的照片")
+        days.forEach { (date, records) ->
+            item("day-$date", span = { GridItemSpan(maxLineSpan) }) {
+                Row(Modifier.padding(6.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(date.format(DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日")), Modifier.weight(1f))
+                    Text("${records.size} 条 · ${records.sumOf { it.photos.size }} 张",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            records.forEachIndexed { index, entry ->
+                val tint = palette[index % palette.size]
+                val count = entry.photos.size
+                items(count, key = { entry.photos[it].id }) { i ->
+                    Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(9.dp)).clickable { open(entry) }) {
+                        Cover(entry.photos[i], reader, revision, "$date 的照片")
+                        if (count > 1) {
+                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(tint))
+                            Text("${i+1}/$count", Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                                .background(Color.Black.copy(.68f), RoundedCornerShape(8.dp))
+                                .border(1.5.dp, tint, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp),
+                                color = Color.White, fontSize = 11.sp)
+                        }
+                    }
+                }
             }
         }
     }
@@ -94,13 +121,15 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
         val h = maxHeight.value.toDouble()
         fun fit() = camera.fit(pins, max(w-90, 1.0), max(h-130, 1.0))
         LaunchedEffect(camera) { if (camera.zoom == 0.0) fit() }
-        val world = camera.world
-        val left = camera.x*world - w/2
-        val top = camera.y*world - h/2
-        val z = floor(camera.zoom).toInt()
-        val count = 1 shl z
-        val tile = world / count
-        var failed by remember(z, offline) { mutableStateOf(false) }
+        val density = LocalDensity.current.density
+        var frame by remember(camera) { mutableStateOf(camera.frame()) }
+        LaunchedEffect(camera) {
+            snapshotFlow { camera.frame() }.collectLatest {
+                if (frame.zoom > 0) delay(85)
+                frame = it
+            }
+        }
+        var failed by remember(frame, offline) { mutableStateOf(false) }
         Box(Modifier.fillMaxSize().pointerInput(w, h) {
             detectTransformGestures { center, pan, scale, _ ->
                 val old = camera.world
@@ -110,30 +139,18 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
                 camera.y = (camera.y + (center.y/density-h/2)*factor - pan.y/density/camera.world).coerceIn(0.0, 1.0)
             }
         }) {
-            if (!offline && z > 0) {
-                for (x in max(0, floor(left/tile).toInt())..min(count-1, floor((left+w)/tile).toInt()))
-                    for (y in max(0, floor(top/tile).toInt())..min(count-1, floor((top+h)/tile).toInt())) {
-                        key(x,y,z) {
-                            val url = "https://webrd0${1+(x+y)%4}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=$x&y=$y&z=$z"
-                            AsyncImage(model = url, contentDescription = null, imageLoader = reader.images,
-                                modifier = Modifier.absoluteOffset((x*tile-left).dp, (y*tile-top).dp)
-                                    .wrapContentSize(Alignment.TopStart, unbounded = true).requiredSize((tile+.5).dp),
-                                contentScale = ContentScale.FillBounds, onError = { failed = true })
-                        }
-                    }
+            if (!offline && frame.zoom > 0) {
+                MapTiles(camera, frame, w, h, density, reader) { failed = true }
             }
-            val visible = pins.filter { it.x*world-left in -22.0..w+22 && it.y*world-top in -22.0..h+22 }
-            val clusters = mutableListOf<MutableList<Pin>>()
-            for (pin in visible) {
-                val near = clusters.firstOrNull {
-                    abs(it.first().x-pin.x)*world < 56 && abs(it.first().y-pin.y)*world < 56
-                }
-                if (near == null) clusters.add(mutableListOf(pin)) else near.add(pin)
-            }
+            val clusters = remember(pins, frame, w, h) { groups(pins, frame, w, h) }
             clusters.forEach { nearby ->
                 val pin = nearby.first()
+                key(pin.entry.story.id) {
                 Surface(onClick = { if (nearby.size == 1) open(pin.entry) else group = nearby },
-                    modifier = Modifier.absoluteOffset((pin.x*world-left-24).dp, (pin.y*world-top-24).dp).size(48.dp),
+                    modifier = Modifier.size(48.dp).graphicsLayer {
+                        translationX = (((pin.x-camera.x)*camera.world+w/2-24)*density).toFloat()
+                        translationY = (((pin.y-camera.y)*camera.world+h/2-24)*density).toFloat()
+                    },
                     shape = RoundedCornerShape(13.dp), border = BorderStroke(2.dp, Color.White), shadowElevation = 4.dp) {
                     Box {
                         Cover(pin.entry.photos.first(), reader, revision, pin.entry.story.place ?: "足迹照片")
@@ -141,6 +158,7 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
                             .background(MaterialTheme.colorScheme.primary).padding(horizontal = 5.dp),
                             color = MaterialTheme.colorScheme.onPrimary, fontSize = 12.sp)
                     }
+                }
                 }
             }
         }

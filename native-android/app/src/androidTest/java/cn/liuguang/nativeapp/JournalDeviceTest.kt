@@ -157,6 +157,10 @@ class JournalDeviceTest {
             waitFor("早晨的第一缕光")
             compose.onNodeWithText("照片").performClick()
             compose.onNodeWithText("  2 张").assertExists()
+            compose.onNodeWithText("2026 年 12 月 1 日").assertExists()
+            compose.onNodeWithText("1/2").assertExists()
+            compose.onNodeWithText("2/2").assertExists()
+            preview("wall")
             compose.onAllNodesWithContentDescription("2026-12-01 的照片").assertCountEquals(2)
             compose.onNodeWithText("足迹").performClick()
             compose.onNodeWithText("  1 条").assertExists()
@@ -204,7 +208,11 @@ class JournalDeviceTest {
             compose.setContent { LumoTheme { JournalPage(home, reader, { error("unexpected 401") }) {} } }
             compose.waitUntil(8000) { calls.count { it == "thumb" } >= 2 }
             compose.onNodeWithText("07:42").assertExists()
+            compose.onNodeWithText("风小了，走路回家。").assertDoesNotExist()
             preview("timeline")
+            compose.onNodeWithText("展开往期 · 1 条").performScrollTo().performClick()
+            compose.onNodeWithText("收起往期").performClick()
+            compose.onNodeWithText("展开往期 · 1 条").performScrollTo().performClick()
             compose.onNodeWithText("12 月").performClick()
             compose.onNodeWithText("早晨的第一缕光").assertDoesNotExist()
             compose.onNodeWithText("12 月").performClick()

@@ -137,6 +137,19 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
     fun resume() {
         // A system credential activity may return through onStart before the prompt callback.
         if (unlockPending && screen is Screen.Locked) return
+        val home = screen as? Screen.Home
+        if (home != null && !home.offline) {
+            // Keep the current composition and reader during same-session verification.
+            viewModelScope.launch {
+                val verified = withContext(Dispatchers.IO) {
+                    val token = runCatching { tokens.read() }.getOrNull()
+                    if (token == null || identity.member(token)?.id != home.member.id) false
+                    else try { api.me(token).id == home.member.id } catch (_: Exception) { false }
+                }
+                if (!verified && (screen as? Screen.Home)?.member?.id == home.member.id && !busy) refresh()
+            }
+            return
+        }
         if (screen !is Screen.SignIn) refresh()
         check()
     }

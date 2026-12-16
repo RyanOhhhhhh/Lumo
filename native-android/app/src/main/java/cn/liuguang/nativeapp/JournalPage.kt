@@ -57,7 +57,9 @@ internal fun JournalPage(
     var tab by remember(reader) { mutableIntStateOf(0) }
     val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val camera = remember(reader) { MapCamera() }
-    val photos = remember(entries) { entries.flatMap { entry -> entry.photos.map { entry to it } } }
+    val photos = remember(entries) { entries.filter { it.photos.isNotEmpty() } }
+    val photoCount = remember(photos) { photos.sumOf { it.photos.size } }
+    var history by remember(reader) { mutableStateOf(false) }
     val pins = remember(entries) { entries.mapNotNull { it.pin() } }
     val scope = rememberCoroutineScope()
     var choosing by remember(reader) { mutableStateOf(false) }
@@ -123,6 +125,7 @@ internal fun JournalPage(
                 if (choosing) {
                     MonthPicker(grouped, { choosing = false }) { month ->
                         choosing = false
+                        history = true
                         closedYears.remove(month.year)
                         closedMonths.remove(month)
                         val target = monthIndex(grouped, closedYears, closedMonths, month)
@@ -133,7 +136,7 @@ internal fun JournalPage(
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(listOf("时光", "照片墙", "地图")[tab], fontWeight = FontWeight.Bold, fontSize = 25.sp)
                     Text(if (entries.isEmpty() && syncing) "" else when (tab) {
-                        1 -> "  ${photos.size} 张"
+                        1 -> "  $photoCount 张"
                         2 -> "  ${pins.size} 条"
                         else -> "  ${entries.size} 条"
                     }, Modifier.weight(1f),
@@ -161,7 +164,23 @@ internal fun JournalPage(
                     Lake(Modifier.widthIn(max = 520.dp).fillMaxWidth().aspectRatio(400f / 184))
                     if (!syncing && message == null) Text(if (home.offline) "还没有已缓存的记录" else "还没有记录", color = colors.onSurfaceVariant)
                     if (!syncing && message != null) TextButton({ revision++ }) { Text("重试") }
+                } else if (!history) {
+                    val newest = entries.first()
+                    LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth(),
+                        contentPadding = PaddingValues(16.dp, 10.dp, 16.dp, 108.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        item { Text(newest.localTime.format(DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEE", Locale.CHINA)),
+                            fontWeight = FontWeight.Bold, color = colors.primary) }
+                        item { StoryCard(newest, reader, revisionLoaded, Modifier.fillMaxWidth()) { selection = newest } }
+                        if (entries.size > 1) item {
+                            OutlinedButton({ history = true; closedMonths.clear(); closedYears.clear()
+                                scope.launch { list.scrollToItem(0) } }, Modifier.fillMaxWidth()) {
+                                Text("展开往期 · ${entries.size - 1} 条")
+                            }
+                        }
+                    }
                 } else {
+                    TextButton({ history = false }) { Text("收起往期") }
                     Timeline(grouped, reader, revisionLoaded, list, closedYears, closedMonths) { selection = it }
                 }
                 }
