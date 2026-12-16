@@ -162,6 +162,22 @@ class EditorDeviceTest {
         }
     }
 
+    @Test fun appendPhotosNeverCreatesAnEntry() {
+        val image = sample().copyTo(context.cacheDir.resolve("camera").apply { mkdirs() }.resolve("append.jpg"), overwrite = true)
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".camera", image)
+        val entry = parseEntry(JSONObject("""{"id":42,"content":"已有记录","happened_at":"2026-12-16T08:00:00","happened_tz_offset":480,"media":[]}""")).entry
+        try {
+            runBlocking {
+                queue.append(entry, listOf(uri,uri))
+                val pending = dao.all(-91).single()
+                assertEquals(42L,pending.draft().entryId)
+                assertEquals(1,pending.draft().photos.size)
+                assertNull(queue.deliver(pending.id,LumoApi(transport=transport),"fixture",{true}) {})
+            }
+            assertEquals(listOf("/api/auth/me","/api/entries/42/media","/api/entries/42"),calls)
+        } finally { image.delete() }
+    }
+
     @Test fun writeWithPhotoAndMood() {
         val api = LumoApi(transport = transport)
         val editor = Editor(context, -91, api, "test", scope, queue) { error("auth") }

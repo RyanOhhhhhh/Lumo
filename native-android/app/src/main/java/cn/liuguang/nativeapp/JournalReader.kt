@@ -13,6 +13,7 @@ internal class JournalReader(
     private val db: JournalDb = JournalDb.open(context, userId)
 ) : Closeable {
     private val dao = db.journal()
+    private val orders = PhotoOrders(context, userId)
     private val updates = Mutex()
     private val loads = Array(12) { Mutex() }
     @Volatile private var links = emptyMap<Long, Links>()
@@ -21,7 +22,7 @@ internal class JournalReader(
         .diskCachePolicy(CachePolicy.DISABLED)
         .build()
 
-    suspend fun local() = withContext(Dispatchers.IO) { dao.entries() }
+    suspend fun local() = withContext(Dispatchers.IO) { dao.entries().map(orders::applyTo) }
 
     suspend fun reports(kind: String, before: Long?) = withContext(Dispatchers.IO) { api.reports(token, kind, before) }
     suspend fun generate(kind: String, anchor: java.time.LocalDate, force: Boolean) =
@@ -66,7 +67,7 @@ internal class JournalReader(
             val result = api.restoreHidden(token, id)
             dao.update(id, result.entry)
             links = links + result.links
-            result.entry
+            orders.applyTo(result.entry)
         }
     }
 
@@ -76,7 +77,33 @@ internal class JournalReader(
             ensureActive()
             dao.replace(remote.map { it.entry })
             links = buildMap { remote.forEach { putAll(it.links) } }
-            dao.entries()
+            dao.entries().map(orders::applyTo)
+        }
+    }
+
+    suspend fun reorder(entry: Entry, ids: List<Long>) = withContext(Dispatchers.IO) {
+        updates.withLock {
+            require(ids.size == entry.photos.size && ids.toSet() == entry.photos.map { it.id }.toSet())
+            orders.save(entry.story.id, ids)
+            orders.applyTo(entry)
+        }
+    }
+
+    suspend fun removePhoto(original: Entry, photo: Photo) = withContext(Dispatchers.IO) {
+        updates.withLock {
+            val id = original.story.id
+            val fresh = api.detail(token, id)
+            if (fresh.entry.photos.map { it.id }.toSet() != original.photos.map { it.id }.toSet()) throw EditConflict()
+            check(photo.storyId == id && fresh.entry.photos.any { it.id == photo.id })
+            if (fresh.entry.photos.size == 1 && fresh.entry.story.content.isBlank())
+                throw PhotoIssue("请先添加正文，不能删除纯照片记录的最后一张照片")
+            ensureActive()
+            api.removePhoto(token, id, photo.id)
+            val updated = fresh.copy(entry = fresh.entry.copy(photos = fresh.entry.photos.filterNot { it.id == photo.id }),
+                links = fresh.links - photo.id)
+            dao.update(id, updated.entry)
+            links = (links + updated.links) - photo.id
+            updated.copy(entry = orders.applyTo(updated.entry))
         }
     }
 
@@ -90,7 +117,7 @@ internal class JournalReader(
                 val result = api.edit(token, id, changes)
                 dao.update(id, result.entry)
                 links = links + result.links
-                result
+                result.copy(entry = orders.applyTo(result.entry))
             } catch (error: ApiFailure) {
                 if (error.status == 404) dao.update(id, null)
                 throw error
@@ -105,7 +132,7 @@ internal class JournalReader(
                 ensureActive()
                 dao.update(id, result.entry)
                 links = links + result.links
-                result
+                result.copy(entry = orders.applyTo(result.entry))
             } catch (error: ApiFailure) {
                 if (error.status == 404) dao.update(id, null)
                 throw error

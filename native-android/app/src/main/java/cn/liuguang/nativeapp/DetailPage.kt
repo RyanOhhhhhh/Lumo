@@ -35,7 +35,8 @@ import coil.request.ImageRequest
 @Composable
 internal fun DetailPage(
     initial: Entry, reader: JournalReader, expired: () -> Unit, back: () -> Unit,
-    offline: Boolean = false, canHide: Boolean = true, onRemoved: (Boolean) -> Unit = {}, changed: (Entry?) -> Unit
+    offline: Boolean = false, canHide: Boolean = true, onRemoved: (Boolean) -> Unit = {},
+    outbox: Outbox? = null, photosChanged: () -> Unit = {}, changed: (Entry?) -> Unit
 ) {
     var current by remember { mutableStateOf<RemoteEntry?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -65,6 +66,15 @@ internal fun DetailPage(
     val scroll = rememberLazyListState()
     val index = viewer
     var editing by remember { mutableStateOf(false) }
+    var managing by remember { mutableStateOf(false) }
+    if (managing && data != null && outbox != null) {
+        PhotoManager(entry, reader, outbox, expired, { managing = false }, back) { updated ->
+            if (entry.photos.size != updated.photos.size) photosChanged()
+            current = data.copy(entry = updated, links = data.links.filterKeys { key -> updated.photos.any { it.id == key } })
+            changed(updated)
+        }
+        return
+    }
     if (editing) {
         EditPage(entry, reader, expired, { editing = false }) {
             editing = false
@@ -100,6 +110,11 @@ internal fun DetailPage(
                     modifier = Modifier.padding(top = 8.dp), fontSize = 14.sp)
             }
             s.place?.let { item { Text(it, color = colors.onSurfaceVariant, fontSize = 14.sp) } }
+            if (data != null && !offline && outbox != null) item {
+                OutlinedButton({ managing = true }, Modifier.fillMaxWidth(), enabled = canHide) {
+                    Text(if (canHide) "管理照片 · ${entry.photos.size} 张" else "照片同步中")
+                }
+            }
             if (s.content.isNotBlank()) item {
                 SelectionContainer { Text(s.content, fontSize = 18.sp, lineHeight = 31.sp) }
             }

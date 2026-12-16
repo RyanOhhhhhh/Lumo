@@ -123,6 +123,14 @@ internal class LumoApi(
         return execute(write("/entries", token, draft.key).post(json).build()).getLong("id")
     }
 
+    fun removePhoto(token: String, entry: Long, photo: Long) {
+        val request = Request.Builder().url("$base/entries/$entry/media/$photo")
+            .header("Authorization", "Bearer $token").delete().build()
+        client.newCall(request).execute().use {
+            if (it.code != 204) throw ApiFailure(it.code)
+        }
+    }
+
     fun upload(token: String, entry: Long, file: File, photo: Attachment) {
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("file", photo.key, file.asRequestBody(photo.mime.toMediaType())).build()

@@ -182,6 +182,58 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun coverSurvivesRefreshAndDeletionRequiresConfirmation() {
+        val removed = CopyOnWriteArrayList<String>()
+        val db = memory()
+        val tasks = Room.inMemoryDatabaseBuilder(context, OutboxDb::class.java).build()
+        val queue = Outbox(context, -116, tasks.pending()) { _,_,_ -> }
+        val original = parseEntry(JSONObject(item)).entry
+        PhotoOrders(context,-116).save(1,listOf(8,9))
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val path = req.url.encodedPath
+            val json = when (path) {
+                "/api/entries" -> """{"items":[$item],"total":1}"""
+                "/api/entries/1" -> item
+                "/api/entries/1/media/9" -> {
+                    check(req.method == "DELETE" && req.header("Authorization") == "Bearer fixture")
+                    removed.add(path)
+                    ""
+                }
+                else -> { check(req.method == "GET"); "" }
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(if (req.method=="DELETE") 204 else 200)
+                .message("fixture").body(json.toResponseBody()).build()
+        }.build()
+        val reader = JournalReader(context,-116,LumoApi(transport=client),"fixture",db)
+        fun waitFor(label: String) = compose.waitUntil(10000) {
+            compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun click(label: String) = compose.onNodeWithText(label).performClick()
+        try {
+            compose.setContent { LumoTheme { JournalPage(Screen.Home(Member(-116,"测试"),null,null),reader,{},outbox=queue) {} } }
+            waitFor("早晨的第一缕光")
+            click("早晨的第一缕光")
+            waitFor("管理照片 · 2 张")
+            click("管理照片 · 2 张")
+            click("设为封面")
+            compose.waitUntil(8000) { PhotoOrders(context,-116).applyTo(original).photos.first().id == 9L }
+            assertEquals(9L,runBlocking { reader.refresh().single().photos.first().id })
+            assertEquals(8L,PhotoOrders(context,-117).applyTo(original).photos.first().id)
+            compose.onAllNodesWithText("移除照片")[0].performClick()
+            click("取消")
+            assertTrue(removed.isEmpty())
+            compose.onAllNodesWithText("移除照片")[0].performClick()
+            click("永久删除")
+            waitFor("管理照片 · 1 张")
+            assertEquals(1,removed.size)
+            assertEquals(8L,db.journal().entries().single().photos.single().id)
+        } finally {
+            reader.close()
+            tasks.close()
+        }
+    }
+
     @Test fun passwordDeletionAndIndependentAdminRecovery() {
         val deleted = java.util.concurrent.atomic.AtomicBoolean(false)
         val db = memory()

@@ -147,6 +147,7 @@ internal fun JournalPage(
                 }
             }
             selected != null -> DetailPage(selected, reader, expired, { selection = null }, home.offline,
+                outbox = outbox, photosChanged = { reports.loaded = false; synced() },
                 canHide = rows.none { it.draft().entryId == selected.story.id },
                 onRemoved = { deleted ->
                     selection = null
@@ -159,6 +160,7 @@ internal fun JournalPage(
                 }) { item ->
                 val others = entries.filterNot { it.story.id == selected.story.id }
                 entries = if (item == null) others else (others + item).chronological()
+                if (item != null) selection = item
                 if (item == null) {
                     selection = null
                     message = "这条记录已不可见"

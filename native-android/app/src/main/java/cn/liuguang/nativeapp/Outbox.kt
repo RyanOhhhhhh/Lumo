@@ -21,6 +21,23 @@ internal class Outbox(
 
     suspend fun contains(key: String) = withContext(Dispatchers.IO) { dao.find(owner, key) != null }
 
+    suspend fun append(entry: Entry, uris: List<android.net.Uri>) = withContext(Dispatchers.IO) {
+        if (uris.size !in 1..20) throw PhotoIssue("一次可追加 1 到 20 张照片")
+        val files = DraftFiles(context, owner, false)
+        val photos = mutableListOf<Attachment>()
+        try {
+            for (uri in uris.distinct()) {
+                ensureActive()
+                photos.add(files.importUri(uri))
+            }
+            // A known entry ID makes publish() skip creation and only send these attachments.
+            enqueue(Draft(entryId = entry.story.id, text = "追加照片 · ${entry.localTime.toLocalDate()}",
+                photos = photos.toList()), files.dir)
+        } finally {
+            photos.forEach { it.file(files.dir).delete() }
+        }
+    }
+
     suspend fun enqueue(draft: Draft, source: File) = withContext(Dispatchers.IO) {
         lock.withLock {
             // A retry after a crash between queue commit and draft cleanup must reuse this task.
