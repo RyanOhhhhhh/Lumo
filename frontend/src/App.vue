@@ -73,6 +73,7 @@ watch([() => route.name, () => route.fullPath], loadMe, { immediate: true })
   <div v-else class="shell">
     <aside class="sidebar">
       <router-link :to="{ name: 'timeline' }" class="brand">
+        <img class="brand-mark" src="/mark.svg" alt="" />
         <span class="brand-name">留光</span>
         <span class="brand-slogan">把日子留下来</span>
       </router-link>
@@ -118,7 +119,7 @@ watch([() => route.name, () => route.fullPath], loadMe, { immediate: true })
             <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
             <circle cx="12" cy="12" r="3.4" />
           </svg>
-          <span>报告</span>
+          <span>总结</span>
         </router-link>
         <router-link :to="{ name: 'settings' }" class="nav-item" active-class="active">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -194,11 +195,15 @@ watch([() => route.name, () => route.fullPath], loadMe, { immediate: true })
 
 .brand {
   display: grid;
-  gap: 2px;
+  grid-template-columns: 44px 1fr;
+  gap: 0 10px;
   padding: 0 8px;
 }
+.brand-mark { width: 44px; grid-row: span 2; align-self: center; }
 .brand-name {
-  font-size: 24px;
+  font-family: 'Songti SC', 'SimSun', serif;
+  font-weight: 700;
+  font-size: 23px;
   letter-spacing: 6px;
   color: var(--ink);
 }
@@ -232,12 +237,13 @@ watch([() => route.name, () => route.fullPath], loadMe, { immediate: true })
   stroke-linejoin: round;
 }
 .nav-item:hover {
-  background: #f7f1e9;
+  background: var(--soft);
   color: var(--ink);
 }
 .nav-item.active {
-  background: var(--accent, var(--ink));
-  color: var(--on-accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .me {
@@ -257,8 +263,8 @@ watch([() => route.name, () => route.fullPath], loadMe, { immediate: true })
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: #f3e3d1;
-  color: #8a6a4a;
+  background: var(--soft);
+  color: var(--muted);
   font-size: 14px;
   cursor: pointer;
   overflow: hidden;
@@ -338,6 +344,10 @@ watch([() => route.name, () => route.fullPath], loadMe, { immediate: true })
     border-bottom: 1px solid var(--soft);
     overflow-x: auto;
   }
+  .brand-mark { width: 32px; }
+  .sidebar { gap: 5px; }
+  .brand { grid-template-columns: 32px; }
+  .brand-name { display: none; }
   .brand {
     padding: 0;
     flex: 0 0 auto;
@@ -392,32 +402,27 @@ watch([() => route.name, () => route.fullPath], loadMe, { immediate: true })
   }
 }
 
-/* 手机竖屏（≤430px）顶栏 6 个 tab + 头像会超出屏宽、变成可左右拖的横条，
-   所以这一档把「留光」字标让出去，tab 间距也收紧，保证整条正好铺满一屏。 */
-@media (max-width: 430px) {
-  .sidebar {
-    gap: 4px;
-    padding: 8px 6px;
-  }
-  .brand {
-    display: none;
-  }
+/* 在窄屏上让六个入口同时可见。 */
+@media (max-width: 640px) {
+  .sidebar { gap: 6px; padding: 7px 8px; }
+  .brand, .brand-name { display: none; }
+  .nav { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); flex: 1; min-width: 0; }
   .nav-item {
-    padding: 5px;
-    font-size: 11.5px;
-    gap: 3px;
+    flex-direction: column;
+    padding: 6px 0;
+    gap: 4px;
+    font-size: 11px;
+    line-height: 1.2;
   }
-  .nav-item svg {
-    width: 13px;
-    height: 13px;
-  }
-  .exit {
-    padding: 3px 4px;
-    font-size: 11.5px;
-  }
-  .me {
-    margin-left: auto;
-    gap: 2px;
-  }
+  .nav-item svg { width: 19px; height: 19px; }
+  .me { gap: 3px; }
+  .avatar { width: 29px; height: 29px; flex-basis: 29px; }
+  .exit { font-size: 11px; padding: 10px 2px; }
 }
+@media (prefers-reduced-motion: no-preference) {
+  .nav-item.active svg { animation: lift .32s ease-out; }
+  .brand-mark { transition: transform .25s; }
+  .brand:hover .brand-mark { transform: rotate(-6deg); }
+}
+@keyframes lift { 0% { transform: translateY(2px); } 48% { transform: translateY(-2px); } }
 </style>

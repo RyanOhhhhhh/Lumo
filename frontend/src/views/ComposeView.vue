@@ -458,7 +458,7 @@ onBeforeUnmount(() => {
       <div class="bar-inner">
         <div class="head">
           <h1>记录</h1>
-          <p>图片、文字，想记什么记什么</p>
+          <p>今天有什么想留下的？</p>
         </div>
         <div class="head-actions">
           <button class="ghost" :disabled="submitting" @click="router.push({ name: 'timeline' })">

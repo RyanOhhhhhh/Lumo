@@ -525,8 +525,8 @@ onBeforeUnmount(() => {
   <div class="timeline">
     <header class="page-head">
       <div>
-        <h1>时间轴</h1>
-        <p>按月折叠，点开看那个月<span v-if="total"> · 共 {{ total }} 条</span></p>
+        <h1><img src="/mark.svg" alt="" width="26" height="26" />时间轴</h1>
+        <p v-if="total">已留下 {{ total }} 条记录</p>
       </div>
       <div class="head-actions">
         <button class="ghost jump" title="跳到某一天" @click="showPicker">跳到某天</button>
@@ -752,7 +752,12 @@ onBeforeUnmount(() => {
   margin: 0 auto;
   padding: 18px 14px 4px;
 }
+.page-head h1 img { display: none; }
+@media (max-width: 640px) { .page-head h1 img { display: block; } }
 .page-head h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-size: 20px;
   font-weight: 600;

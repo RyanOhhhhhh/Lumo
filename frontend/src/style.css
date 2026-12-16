@@ -141,6 +141,14 @@ body[data-scale='roomy'] #app {
 }
 
 /* 减少动效：晕动敏感或老设备上关掉过渡与动画 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: .001ms !important;
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
 body.reduce-motion *,
 body.reduce-motion *::before,
 body.reduce-motion *::after {
@@ -178,4 +186,15 @@ body {
 a {
   color: inherit;
   text-decoration: none;
+}
+
+button, input, textarea, select { font-family: inherit; }
+:where(button, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.reduce-motion) :where(.main .primary, .login-form .primary, .main .ghost) {
+    transition: transform .16s ease, opacity .16s ease;
+  }
+  body:not(.reduce-motion) :where(.main .primary, .login-form .primary, .main .ghost):enabled:active {
+    transform: scale(.96);
+  }
 }

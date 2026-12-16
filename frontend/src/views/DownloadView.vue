@@ -102,6 +102,7 @@ onMounted(loadReleaseInfo)
     <main class="dl-card">
       <header class="head">
         <div class="brand-line">
+          <img src="/mark.svg" alt="" width="44" height="44" />
           <h1 class="brand">留光</h1>
           <span class="tag">安卓版</span>
         </div>
@@ -195,7 +196,7 @@ onMounted(loadReleaseInfo)
 }
 .brand-line {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: center;
   gap: 10px;
 }

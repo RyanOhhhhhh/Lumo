@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.18.1'
+export const APP_VERSION = '0.19.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,14 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.19.0',
+    date: '2026-12-16',
+    items: [
+      '生活总结默认只显示最新一篇。点开往期，按日期翻看以前的日子。',
+      '换上日出与书页的新标志，调整手机导航和阅读排版。动效可在外观设置里关闭。'
+    ]
+  },
   {
     version: '0.18.1',
     date: '2026-12-15',

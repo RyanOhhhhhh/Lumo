@@ -394,3 +394,31 @@ def test_report_runs_are_logged_for_stats(client, admin_headers, monkeypatch) ->
     assert daily["done"] >= 2
     assert daily["tokens_in"] >= 400
     assert stats["first_at"] and stats["last_at"]
+
+
+def test_report_cursor_respects_period_kind_and_owner(client, admin_headers, second_user, db_session):
+    from app.models import Report
+
+    uid = second_user["user"]["id"]
+    headers = {"Authorization": "Bearer " + second_user["token"]}
+    rows = []
+    for day in (3, 1, 2):
+        start = datetime(2035, 2, day)
+        rows.append(Report(user_id=uid, kind="daily", period_start=start,
+                           period_end=start + timedelta(days=1)))
+    db_session.add_all(rows)
+    db_session.commit()
+    try:
+        url = "/api/reports?kind=daily&limit=1"
+        latest = client.get(url, headers=headers).json()
+        assert [r["id"] for r in latest] == [rows[0].id]
+        cursor = f"&before_id={rows[0].id}"
+        page = client.get(url + cursor, headers=headers).json()
+        assert [r["id"] for r in page] == [rows[2].id]
+        assert client.get(url + cursor, headers=admin_headers).status_code == 404
+        assert client.get(url.replace("daily", "weekly") + cursor, headers=headers).status_code == 404
+        assert client.get(url + "&before_id=0", headers=headers).status_code == 422
+    finally:
+        for row in rows:
+            db_session.delete(row)
+        db_session.commit()

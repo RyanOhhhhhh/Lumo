@@ -713,7 +713,7 @@ const sumAppearance = computed(() => {
             :aria-expanded="isOpen('reports')"
             @click="toggleGroup('reports')"
           >
-            <span class="card-title">报告</span>
+            <span class="card-title">生活总结</span>
             <span class="card-sum">{{ sumReports }}</span>
             <svg class="chev" :class="{ up: isOpen('reports') }" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 9l6 6 6-6" />

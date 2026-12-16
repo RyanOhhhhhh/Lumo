@@ -34,13 +34,22 @@ def _to_out(db: Session, user: User, report: Report) -> ReportOut:
 def list_reports(
     kind: str | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
+    before_id: int | None = Query(default=None, ge=1),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[ReportOut]:
     stmt = select(Report).where(Report.user_id == user.id)
     if kind:
         stmt = stmt.where(Report.kind == kind)
-    stmt = stmt.order_by(Report.period_start.desc()).limit(limit)
+    if before_id is not None:
+        anchor = db.scalar(stmt.where(Report.id == before_id))
+        if anchor is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "这份报告已不存在，请刷新")
+        stmt = stmt.where(
+            (Report.period_start < anchor.period_start)
+            | ((Report.period_start == anchor.period_start) & (Report.id < anchor.id))
+        )
+    stmt = stmt.order_by(Report.period_start.desc(), Report.id.desc()).limit(limit)
     return [_to_out(db, user, row) for row in db.scalars(stmt).all()]
 
 

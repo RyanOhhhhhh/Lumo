@@ -103,8 +103,10 @@ async function submit() {
 <template>
   <div class="login-page">
     <div class="login-card">
-      <h1 class="brand">留光</h1>
-      <p class="slogan">把日子留下来</p>
+      <header class="welcome">
+        <img src="/mark.svg" width="56" height="56" alt="" />
+        <div><h1 class="brand">留光</h1><p class="slogan">把日子留下来</p></div>
+      </header>
 
       <div v-if="registration" class="tabs" role="tablist">
         <button
@@ -205,14 +207,10 @@ async function submit() {
       </p>
 
       <!-- 管理后台入口：点进去还要单独输一次管理员账号密码，和这里的登录互不影响 -->
-      <p class="hint admin-entry">
-        <router-link to="/admin/login">管理后台 →</router-link>
-      </p>
-
-      <!-- 连不上时的出口：/diag 是免登录的只读诊断页，登录都进不去时也能用它查 -->
-      <p class="hint admin-entry">
-        <router-link :to="{ name: 'diag' }">连不上？网络诊断 →</router-link>
-      </p>
+      <nav class="help">
+        <router-link to="/admin/login">管理后台</router-link>
+        <router-link :to="{ name: 'diag' }">网络诊断</router-link>
+      </nav>
     </div>
   </div>
 </template>
@@ -223,7 +221,7 @@ async function submit() {
   min-height: var(--app-h, 100dvh);
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: 16px;
   /* 登录页也吃主题：两团很淡的强调色晕染铺在纸色上（老浏览器认不出的那两行会直接被忽略） */
   background: radial-gradient(
       1200px 600px at 20% -10%,
@@ -248,13 +246,14 @@ async function submit() {
 }
 .brand {
   margin: 0;
-  font-size: 40px;
+  font-size: 30px;
+  font-family: "Songti SC", "SimSun", serif;
   letter-spacing: 6px;
   color: var(--ink);
 }
 .slogan {
-  margin: 6px 0 20px;
-  color: #9a8a7b;
+  margin: 3px 0 0;
+  color: var(--muted);
   font-size: 14px;
 }
 
@@ -372,17 +371,10 @@ async function submit() {
   font-size: 13px;
 }
 
-.admin-entry {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--line);
+.welcome { display: flex; align-items: center; gap: 15px; margin-bottom: 28px; }
+.help { display: flex; justify-content: center; gap: 24px; font-size: 12px; color: var(--muted); padding-top: 16px; margin-top: 18px; border-top: 1px solid var(--soft); }
+@media (prefers-reduced-motion: no-preference) {
+  .welcome img { animation: open-book .55s ease-out; }
 }
-.admin-entry a {
-  color: var(--faint);
-  text-decoration: none;
-  letter-spacing: 0.5px;
-}
-.admin-entry a:hover {
-  color: var(--muted);
-}
+@keyframes open-book { from { transform: translateY(5px) rotate(-8deg); opacity: .3; } }
 </style>

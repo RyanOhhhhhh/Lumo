@@ -469,8 +469,11 @@ export const api = {
       }
     ),
   /** 报告列表，按周期倒序。 */
-  reports: (kind?: string) =>
-    request<Report[]>(`/api/reports${kind ? `?kind=${kind}` : ''}`),
+  reports: (kind: Report['kind'], beforeId?: number) => {
+    const query = new URLSearchParams({ kind, limit: beforeId == null ? '1' : '9' })
+    if (beforeId != null) query.set('before_id', String(beforeId))
+    return request<Report[]>('/api/reports?' + query)
+  },
   /** 生成一份报告。没配 Key 时后端返回 503，detail 就是要显示的那句话。
    *  anchor 传 YYYY-MM-DD 表示生成那一天的所在周期；不传就是现在所在的周期。 */
   generateReport: (

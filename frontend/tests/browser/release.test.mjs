@@ -15,7 +15,7 @@ async function openPage(t, path, handle) {
   t.after(async () => { await page.close(); assert.deepEqual(errors, []) })
   page.setDefaultTimeout(7000)
   await page.addInitScript(() => {
-    if (location.pathname === '/new' && !localStorage.getItem('liuguang.token')) {
+    if (['/new', '/reports'].includes(location.pathname) && !localStorage.getItem('liuguang.token')) {
       localStorage.setItem('liuguang.token', 'fixture')
     }
     if (location.pathname.startsWith('/admin')) localStorage.setItem('liuguang.admin.token', 'fixture')
@@ -35,7 +35,7 @@ async function openPage(t, path, handle) {
       }
       return route.fulfill({ json: mock[url.pathname] ?? {} })
     }
-    const file = /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname : '/index.html'
+    const file = ['/evening.svg', '/mark.svg'].includes(url.pathname) || /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname : '/index.html'
     return route.fulfill({ path: fileURLToPath(new URL('../../dist' + file, import.meta.url)) })
   })
   await page.goto('http://localhost' + path)
@@ -98,4 +98,44 @@ test('选择本机快照会自动填入当前媒体目录，并显示来源提�
   await page.getByRole('button', { name: /fixture.db/ }).click()
   await page.getByText(/照片取自当前媒体目录/).waitFor()
   assert.equal(await page.locator('.rst-form input').nth(1).inputValue(), '/data/media')
+})
+
+test('总结默认一篇，往期按需加载、逐篇展开，切换周期和删除后重置', async t => {
+  const requests = []
+  const days = Array.from({ length: 11 }, (_, i) => ({
+    id: 20 - i, kind: 'daily', status: 'done', content_md: '记录第' + (20 - i) + '天',
+    period_start: new Date(Date.UTC(2026, 11, 19 - i, 16)).toISOString(),
+    period_end: new Date(Date.UTC(2026, 11, 20 - i, 16)).toISOString(),
+    created_at: '2026-12-20T06:00:00Z', source_entry_count: 3
+  }))
+  const page = await openPage(t, '/reports', (path, req) => {
+    if (path === '/api/reports/20' && req.method() === 'DELETE') {
+      days.shift()
+      return { status: 204 }
+    }
+    if (path !== '/api/reports') return
+    const q = new URL(req.url()).searchParams
+    requests.push(q.toString())
+    const list = q.get('kind') === 'daily' ? days : []
+    return { json: list.filter(r => !q.has('before_id') || r.id < Number(q.get('before_id'))).slice(0, Number(q.get('limit'))) }
+  })
+  await page.getByText('记录第20天').waitFor()
+  assert.deepEqual(requests, ['kind=daily&limit=1'])
+  await page.getByText('往期日报').click()
+  await page.locator('.past').first().waitFor()
+  assert.equal(await page.locator('.past').count(), 8)
+  assert.equal(await page.locator('.md').count(), 1)
+  await page.locator('.past button').first().click()
+  await page.getByText('记录第19天').waitFor()
+  await page.getByText('查看更早的日报').click()
+  await page.locator('.past').nth(9).waitFor()
+  await page.getByText('往期日报').click()
+  assert.equal(await page.locator('.md').count(), 1)
+  await page.getByText('周报', { exact: true }).click()
+  await page.getByText('还没有周报').waitFor()
+  await page.getByText('日报', { exact: true }).click()
+  page.on('dialog', dialog => dialog.accept())
+  await page.getByText('删除', { exact: true }).click()
+  await page.getByText('记录第19天').waitFor()
+  assert.equal(await page.locator('.past').count(), 0)
 })
