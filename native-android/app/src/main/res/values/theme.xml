@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">留光 · 原生</string>
+    <style name="LumoTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+    <color name="paper">#FFF9F1</color>
+    <color name="ic_launcher_background">#DD7349</color>
+</resources>
