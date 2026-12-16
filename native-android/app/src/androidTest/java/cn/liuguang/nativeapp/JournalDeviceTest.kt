@@ -182,6 +182,80 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun hideAndRestoreOnlyOnConfirmation() {
+        val hidden = java.util.concurrent.atomic.AtomicBoolean(false)
+        val calls = CopyOnWriteArrayList<String>()
+        val db = memory()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            check(request.header("Authorization") == "Bearer fixture")
+            calls.add(path)
+            val json = when (path) {
+                "/api/entries" -> if (hidden.get()) """{"items":[],"total":0}""" else """{"items":[$text],"total":1}"""
+                "/api/entries/2" -> text
+                "/api/entries/2/hide" -> {
+                    check(request.method == "POST")
+                    hidden.set(true)
+                    """{"id":2,"status":"hidden"}"""
+                }
+                "/api/settings/stats" -> """{"hidden_count":${if (hidden.get()) 1 else 0}}"""
+                "/api/settings/export" -> {
+                    check(request.url.queryParameter("format") == "json")
+                    val first = JSONObject(item).put("hidden",false)
+                    val second = JSONObject(text).put("hidden",true)
+                    """{"entries":[$first,$second]}"""
+                }
+                "/api/entries/2/restore" -> {
+                    check(request.method == "POST")
+                    hidden.set(false)
+                    JSONObject(text).put("status","normal").toString()
+                }
+                else -> error(path)
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(json.toResponseBody()).build()
+        }.build()
+        val reader = JournalReader(context,-96,LumoApi(transport = client),"fixture",db)
+        fun waitFor(label: String) = compose.waitUntil(10000) {
+            compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun click(label: String) = compose.onNodeWithText(label).performClick()
+        val content = "风小了，走路回家。"
+        try {
+            assertTrue(runBlocking { reader.hidden() }.isEmpty())
+            compose.setContent { LumoTheme { JournalPage(Screen.Home(Member(-96,"示例"),null,null),reader,{}) {} } }
+            waitFor(content)
+            click(content)
+            waitFor("隐藏")
+            click("隐藏")
+            click("取消")
+            assertFalse(hidden.get())
+            click("隐藏")
+            click("确认隐藏")
+            waitFor("还没有记录")
+            assertTrue(db.journal().entries().isEmpty())
+            assertFalse(calls.contains("/api/settings/export"))
+            click("我的")
+            click("已隐藏")
+            waitFor(content)
+            compose.onNodeWithText("早晨的第一缕光").assertDoesNotExist()
+            compose.onNodeWithText("2026 年 11 月 25 日  18:20").assertExists()
+            click("恢复")
+            click("取消")
+            assertTrue(hidden.get())
+            click("恢复")
+            click("确认恢复")
+            waitFor("没有隐藏记录")
+            assertEquals(2L,db.journal().entries().single().story.id)
+            click("‹  返回我的")
+            click("‹  返回时光")
+            waitFor(content)
+            assertEquals(1, calls.count { it.endsWith("/restore") })
+            assertEquals(1, calls.count { it.endsWith("/hide") })
+        } finally { reader.close() }
+    }
+
     @Test fun summaryHistoryAndPreferencesStayOnAccount() {
         val calls = CopyOnWriteArrayList<String>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->

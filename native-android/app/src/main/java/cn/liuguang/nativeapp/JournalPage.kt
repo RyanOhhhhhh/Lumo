@@ -72,6 +72,7 @@ internal fun JournalPage(
     val yearOverrides = remember(reader, year) { mutableStateMapOf<Int, Boolean>() }
     val closedYears = grouped.keys.filter { yearOverrides[it] ?: (it != year) }
     var preferences by remember(reader) { mutableStateOf(false) }
+    var hidden by remember(reader) { mutableStateOf(false) }
     var query by remember(reader) { mutableStateOf("") }
     val results = remember(entries, query) { entries.search(query) }
     val searchList = rememberLazyListState()
@@ -112,22 +113,37 @@ internal fun JournalPage(
     }
 
     val selected = selection
+    val context = androidx.compose.ui.platform.LocalContext.current
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         when {
             showQueue && outbox != null -> QueuePage(outbox, rows, { showQueue = false }, reconnect)
             preferences -> PreferencePage(reader, editor, expired) { preferences = false }
+            hidden -> HiddenPage(reader, expired, { hidden = false }) { restored ->
+                entries = (entries.filterNot { it.story.id == restored.story.id } + restored).chronological()
+                reports.loaded = false
+                revision++
+            }
             profile -> {
                 BackHandler { profile = false }
                 Column(Modifier.safeDrawingPadding()) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton({ profile = false }) { Text("‹  返回时光") }
+                        TextButton({ hidden = true }, enabled = !home.offline) { Text("已隐藏") }
                         TextButton({ preferences = true }, enabled = !home.offline) { Text("记录偏好") }
                     }
                     Box(Modifier.weight(1f)) { account() }
                 }
             }
-            selected != null -> DetailPage(selected, reader, expired, { selection = null }, home.offline) { item ->
+            selected != null -> DetailPage(selected, reader, expired, { selection = null }, home.offline,
+                canHide = rows.none { it.draft().entryId == selected.story.id },
+                onHidden = {
+                    selection = null
+                    entries = entries.filterNot { it.story.id == selected.story.id }
+                    reports.loaded = false
+                    revision++
+                    android.widget.Toast.makeText(context, "已隐藏，可在「我的」中恢复", android.widget.Toast.LENGTH_SHORT).show()
+                }) { item ->
                 val others = entries.filterNot { it.story.id == selected.story.id }
                 entries = if (item == null) others else (others + item).chronological()
                 if (item == null) {

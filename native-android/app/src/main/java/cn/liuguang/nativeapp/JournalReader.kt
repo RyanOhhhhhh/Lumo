@@ -29,6 +29,33 @@ internal class JournalReader(
     suspend fun preferences(changes: org.json.JSONObject? = null) =
         withContext(Dispatchers.IO) { api.preferences(token, changes) }
 
+    suspend fun hidden() = withContext(Dispatchers.IO) { api.hidden(token) { ensureActive() } }
+
+    suspend fun hide(entry: Entry) = withContext(Dispatchers.IO) {
+        updates.withLock {
+            val id = entry.story.id
+            try {
+                api.hide(token, id)
+            } catch (error: ApiFailure) {
+                if (error.status != 404) throw error
+                dao.update(id, null)
+                links = links - entry.photos.map { it.id }.toSet()
+                throw error
+            }
+            dao.update(id, null)
+            links = links - entry.photos.map { it.id }.toSet()
+        }
+    }
+
+    suspend fun restoreHidden(id: Long) = withContext(Dispatchers.IO) {
+        updates.withLock {
+            val result = api.restoreHidden(token, id)
+            dao.update(id, result.entry)
+            links = links + result.links
+            result.entry
+        }
+    }
+
     suspend fun refresh() = withContext(Dispatchers.IO) {
         updates.withLock {
             val remote = api.journal(token) { ensureActive() }

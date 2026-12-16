@@ -151,6 +151,28 @@ internal class LumoApi(
         return entries.values.toList()
     }
 
+    fun hidden(token: String, active: () -> Unit): List<HiddenEntry> {
+        if (call("/settings/stats", token).getInt("hidden_count") == 0) return emptyList()
+        active()
+        val request = Request.Builder().url("$base/settings/export?format=json")
+            .header("Authorization", "Bearer $token").header("Cache-Control", "no-store").build()
+        return uploads.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw ApiFailure(response.code)
+            android.util.JsonReader(requireNotNull(response.body).charStream()).use { readHidden(it, active) }
+        }
+    }
+
+    fun hide(token: String, id: Long) {
+        val result = call("/entries/$id/hide", token, JSONObject())
+        check(result.getLong("id") == id && result.getString("status") == "hidden")
+    }
+
+    fun restoreHidden(token: String, id: Long): RemoteEntry {
+        val result = call("/entries/$id/restore", token, JSONObject())
+        check(result.getLong("id") == id && result.getString("status") == "normal")
+        return parseEntry(result)
+    }
+
     fun detail(token: String, id: Long) = parseEntry(call("/entries/$id", token)).also {
         require(it.entry.story.id == id)
     }
