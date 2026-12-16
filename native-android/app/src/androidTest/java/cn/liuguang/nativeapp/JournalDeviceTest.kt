@@ -157,7 +157,8 @@ class JournalDeviceTest {
             waitFor("早晨的第一缕光")
             compose.onNodeWithText("照片").performClick()
             compose.onNodeWithText("  2 张").assertExists()
-            compose.onNodeWithText("2026 年 12 月 1 日").assertExists()
+            compose.onNodeWithText("2026 年 12 月").assertExists()
+            compose.onNodeWithText("1 条 · 2 张").assertExists()
             compose.onNodeWithText("1/2").assertExists()
             compose.onNodeWithText("2/2").assertExists()
             preview("wall")
@@ -178,6 +179,31 @@ class JournalDeviceTest {
             assertEquals("早安", runBlocking { reader.local().first().story.content })
             compose.onNodeWithText("‹  返回时光").performClick()
             compose.onNodeWithText("查看全部").assertExists()
+        } finally { reader.close() }
+    }
+
+    @Test fun newestMonthPreviewsThreeAndOlderMonthsOpenIndependently() {
+        val db = memory()
+        val base = parseEntry(JSONObject(text)).entry.story
+        val entries = (1..4).map {
+            Entry(base.copy(id = it.toLong(), content = "十二月第${it}条", happenedAt = "2026-12-0${it}T02:00:00"), emptyList())
+        } + Entry(base.copy(id = 5), emptyList())
+        db.journal().replace(entries)
+        val reader = JournalReader(context, -87, LumoApi(), "fixture", db)
+        try {
+            compose.setContent { LumoTheme {
+                JournalPage(Screen.Home(Member(-87, "示例"), null, null, true), reader, {}) {}
+            } }
+            compose.waitUntil(8000) { compose.onAllNodesWithText("十二月第4条").fetchSemanticsNodes().isNotEmpty() }
+            for (i in 2..4) compose.onNodeWithText("十二月第${i}条").assertExists()
+            compose.onNodeWithText("十二月第1条").assertDoesNotExist()
+            compose.onNodeWithText("展开本月其余 1 条").performScrollTo().performClick()
+            compose.onNodeWithText("十二月第1条").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("收起至最近三条").performScrollTo().performClick()
+            compose.onNodeWithText("十二月第1条").assertDoesNotExist()
+            compose.onNodeWithText("11 月").performScrollTo().performClick()
+            compose.onNodeWithText("风小了，走路回家。").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("展开本月其余 1 条").assertExists()
         } finally { reader.close() }
     }
 
@@ -210,9 +236,6 @@ class JournalDeviceTest {
             compose.onNodeWithText("07:42").assertExists()
             compose.onNodeWithText("风小了，走路回家。").assertDoesNotExist()
             preview("timeline")
-            compose.onNodeWithText("展开往期 · 1 条").performScrollTo().performClick()
-            compose.onNodeWithText("收起往期").performClick()
-            compose.onNodeWithText("展开往期 · 1 条").performScrollTo().performClick()
             compose.onNodeWithText("12 月").performClick()
             compose.onNodeWithText("早晨的第一缕光").assertDoesNotExist()
             compose.onNodeWithText("12 月").performClick()
@@ -232,6 +255,7 @@ class JournalDeviceTest {
             compose.onNodeWithContentDescription("照片 1").performTouchInput { doubleClick() }
             compose.onNodeWithText("关闭").performClick()
             compose.onNodeWithText("‹  返回时光").performClick()
+            compose.onNodeWithText("11 月").performScrollTo().performClick()
             compose.onNodeWithText("风小了，走路回家。").performScrollTo().performClick()
             compose.onNodeWithText("2026 年 11 月 25 日").assertExists()
             compose.onNodeWithText("‹  返回时光").performClick()

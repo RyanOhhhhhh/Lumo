@@ -41,14 +41,14 @@ private fun Cover(photo: Photo, reader: JournalReader, revision: Int, label: Str
 internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int,
                        state: LazyGridState, open: (Entry) -> Unit) {
     if (photos.isEmpty()) Text("还没有照片", Modifier.padding(28.dp))
-    val days = remember(photos) { photos.groupBy { it.localTime.toLocalDate() } }
+    val months = remember(photos) { photos.groupBy { java.time.YearMonth.from(it.localTime) } }
     val palette = listOf(Color(0xffc26743), Color(0xff308777), Color(0xff7666ad), Color(0xffb78328))
     LazyVerticalGrid(GridCells.Adaptive(106.dp), state = state, contentPadding = PaddingValues(10.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        days.forEach { (date, records) ->
-            item("day-$date", span = { GridItemSpan(maxLineSpan) }) {
+        months.forEach { (month, records) ->
+            item("month-$month", span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.padding(6.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(date.format(DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日")), Modifier.weight(1f))
+                    Text(month.format(DateTimeFormatter.ofPattern("yyyy 年 M 月")), Modifier.weight(1f))
                     Text("${records.size} 条 · ${records.sumOf { it.photos.size }} 张",
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -58,7 +58,7 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
                 val count = entry.photos.size
                 items(count, key = { entry.photos[it].id }) { i ->
                     Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(9.dp)).clickable { open(entry) }) {
-                        Cover(entry.photos[i], reader, revision, "$date 的照片")
+                        Cover(entry.photos[i], reader, revision, "${entry.localTime.toLocalDate()} 的照片")
                         if (count > 1) {
                             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(tint))
                             Text("${i+1}/$count", Modifier.align(Alignment.BottomEnd).padding(6.dp)

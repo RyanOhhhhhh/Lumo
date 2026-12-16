@@ -59,7 +59,6 @@ internal fun JournalPage(
     val camera = remember(reader) { MapCamera() }
     val photos = remember(entries) { entries.filter { it.photos.isNotEmpty() } }
     val photoCount = remember(photos) { photos.sumOf { it.photos.size } }
-    var history by remember(reader) { mutableStateOf(false) }
     val pins = remember(entries) { entries.mapNotNull { it.pin() } }
     val scope = rememberCoroutineScope()
     var choosing by remember(reader) { mutableStateOf(false) }
@@ -69,7 +68,11 @@ internal fun JournalPage(
         }
     }
     val closedYears = remember(reader) { mutableStateListOf<Int>() }
-    val closedMonths = remember(reader) { mutableStateListOf<YearMonth>() }
+    val latest = entries.firstOrNull()?.let { YearMonth.from(it.localTime) }
+    val expanded = remember(reader, latest) {
+        mutableStateListOf<YearMonth>().apply { latest?.let { add(it) } }
+    }
+    var showAll by remember(reader, latest) { mutableStateOf(false) }
 
     LaunchedEffect(reader, revision) {
         syncing = true
@@ -125,10 +128,9 @@ internal fun JournalPage(
                 if (choosing) {
                     MonthPicker(grouped, { choosing = false }) { month ->
                         choosing = false
-                        history = true
                         closedYears.remove(month.year)
-                        closedMonths.remove(month)
-                        val target = monthIndex(grouped, closedYears, closedMonths, month)
+                        if (month !in expanded) expanded.add(month)
+                        val target = monthIndex(grouped, closedYears, expanded, month, latest, showAll)
                         scope.launch { list.scrollToItem(target) }
                     }
                 }
@@ -164,24 +166,9 @@ internal fun JournalPage(
                     Lake(Modifier.widthIn(max = 520.dp).fillMaxWidth().aspectRatio(400f / 184))
                     if (!syncing && message == null) Text(if (home.offline) "还没有已缓存的记录" else "还没有记录", color = colors.onSurfaceVariant)
                     if (!syncing && message != null) TextButton({ revision++ }) { Text("重试") }
-                } else if (!history) {
-                    val newest = entries.first()
-                    LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth(),
-                        contentPadding = PaddingValues(16.dp, 10.dp, 16.dp, 108.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        item { Text(newest.localTime.format(DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  EEE", Locale.CHINA)),
-                            fontWeight = FontWeight.Bold, color = colors.primary) }
-                        item { StoryCard(newest, reader, revisionLoaded, Modifier.fillMaxWidth()) { selection = newest } }
-                        if (entries.size > 1) item {
-                            OutlinedButton({ history = true; closedMonths.clear(); closedYears.clear()
-                                scope.launch { list.scrollToItem(0) } }, Modifier.fillMaxWidth()) {
-                                Text("展开往期 · ${entries.size - 1} 条")
-                            }
-                        }
-                    }
                 } else {
-                    TextButton({ history = false }) { Text("收起往期") }
-                    Timeline(grouped, reader, revisionLoaded, list, closedYears, closedMonths) { selection = it }
+                    Timeline(grouped, reader, revisionLoaded, list, closedYears, expanded,
+                        latest, showAll, { showAll = !showAll }) { selection = it }
                 }
                 }
                 if (write != null && tab == 0) ExtendedFloatingActionButton(
@@ -200,14 +187,22 @@ private fun <T> MutableList<T>.toggle(value: T) {
 
 internal typealias CalendarEntries = Map<Int, Map<YearMonth, List<Entry>>>
 
-internal fun monthIndex(grouped: CalendarEntries, years: List<Int>, months: List<YearMonth>, target: YearMonth): Int {
+private const val PREVIEW_COUNT = 3
+
+private fun monthIndex(grouped: CalendarEntries, years: List<Int>, expanded: List<YearMonth>,
+                       target: YearMonth, latest: YearMonth?, showAll: Boolean): Int {
     var index = 0
     for ((year, byMonth) in grouped) {
         index++
         if (year in years) continue
         for ((month, items) in byMonth) {
             if (target == month) return index
-            index += if (month in months) 1 else 1 + items.size
+            index++
+            if (month in expanded) {
+                val preview = month == latest && items.size > PREVIEW_COUNT
+                index += if (preview && !showAll) PREVIEW_COUNT else items.size
+                if (preview) index++
+            }
         }
     }
     return 0
@@ -236,7 +231,8 @@ private fun MonthPicker(grouped: CalendarEntries, dismiss: () -> Unit, select: (
 @Composable
 private fun Timeline(
     grouped: CalendarEntries, reader: JournalReader, revision: Int, state: LazyListState,
-    years: MutableList<Int>, months: MutableList<YearMonth>, open: (Entry) -> Unit
+    years: MutableList<Int>, expanded: MutableList<YearMonth>, latest: YearMonth?,
+    showAll: Boolean, togglePreview: () -> Unit, open: (Entry) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth(), state = state,
@@ -253,15 +249,17 @@ private fun Timeline(
             if (year !in years) byMonth.forEach { (month, items) ->
                 stickyHeader("month-$month") {
                     Row(Modifier.fillMaxWidth().background(colors.background)
-                        .clickable { months.toggle(month) }.padding(6.dp, 12.dp),
+                        .clickable { expanded.toggle(month) }.padding(6.dp, 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("${month.monthValue} 月", color = colors.primary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Text("   ${items.size} 条", color = colors.onSurfaceVariant, fontSize = 12.sp)
                         Spacer(Modifier.weight(1f))
-                        Text(if (month in months) "＋" else "－", color = colors.primary)
+                        Text(if (month in expanded) "－" else "＋", color = colors.primary)
                     }
                 }
-                if (month !in months) items.forEachIndexed { i, entry ->
+                val preview = month == latest && items.size > PREVIEW_COUNT
+                val visible = if (preview && !showAll) items.take(PREVIEW_COUNT) else items
+                if (month in expanded) visible.forEachIndexed { i, entry ->
                     val day = entry.localTime.toLocalDate()
                     val first = i == 0 || items[i - 1].localTime.toLocalDate() != day
                     item("entry-${entry.story.id}") {
@@ -284,6 +282,11 @@ private fun Timeline(
                                 open(entry)
                             }
                         }
+                    }
+                }
+                if (month in expanded && preview) item("more-$month") {
+                    TextButton(togglePreview, Modifier.fillMaxWidth()) {
+                        Text(if (showAll) "收起至最近三条" else "展开本月其余 ${items.size - PREVIEW_COUNT} 条")
                     }
                 }
             }
