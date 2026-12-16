@@ -73,6 +73,7 @@ internal fun JournalPage(
     val closedYears = grouped.keys.filter { yearOverrides[it] ?: (it != year) }
     var preferences by remember(reader) { mutableStateOf(false) }
     var hidden by remember(reader) { mutableStateOf(false) }
+    var trash by remember(reader) { mutableStateOf(false) }
     var query by remember(reader) { mutableStateOf("") }
     val results = remember(entries, query) { entries.search(query) }
     val searchList = rememberLazyListState()
@@ -118,6 +119,13 @@ internal fun JournalPage(
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         when {
             showQueue && outbox != null -> QueuePage(outbox, rows, { showQueue = false }, reconnect)
+            trash -> AdminTrash(reader, { trash = false }) { owner ->
+                if (owner == home.member.id) {
+                    reports.loaded = false
+                    revision++
+                    synced()
+                }
+            }
             preferences -> PreferencePage(reader, editor, expired) { preferences = false }
             hidden -> HiddenPage(reader, expired, { hidden = false }) { restored ->
                 entries = (entries.filterNot { it.story.id == restored.story.id } + restored).chronological()
@@ -133,16 +141,21 @@ internal fun JournalPage(
                         TextButton({ preferences = true }, enabled = !home.offline) { Text("记录偏好") }
                     }
                     Box(Modifier.weight(1f)) { account() }
+                    TextButton({ trash = true }, Modifier.fillMaxWidth(), enabled = !home.offline) {
+                        Text("回收站 · 管理员登录")
+                    }
                 }
             }
             selected != null -> DetailPage(selected, reader, expired, { selection = null }, home.offline,
                 canHide = rows.none { it.draft().entryId == selected.story.id },
-                onHidden = {
+                onRemoved = { deleted ->
                     selection = null
                     entries = entries.filterNot { it.story.id == selected.story.id }
                     reports.loaded = false
                     revision++
-                    android.widget.Toast.makeText(context, "已隐藏，可在「我的」中恢复", android.widget.Toast.LENGTH_SHORT).show()
+                    if (deleted) synced()
+                    val notice = if (deleted) "已移入回收站，仅管理员可恢复" else "已隐藏，可在「我的」中恢复"
+                    android.widget.Toast.makeText(context, notice, android.widget.Toast.LENGTH_SHORT).show()
                 }) { item ->
                 val others = entries.filterNot { it.story.id == selected.story.id }
                 entries = if (item == null) others else (others + item).chronological()

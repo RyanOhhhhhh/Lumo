@@ -31,11 +31,25 @@ internal class JournalReader(
 
     suspend fun hidden() = withContext(Dispatchers.IO) { api.hidden(token) { ensureActive() } }
 
-    suspend fun hide(entry: Entry) = withContext(Dispatchers.IO) {
+    suspend fun adminLogin(account: String, password: String) =
+        withContext(Dispatchers.IO) { api.adminSession(account, password) }
+
+    suspend fun trash(admin: AdminSession, page: Int) =
+        withContext(Dispatchers.IO) { api.trash(admin, page) }
+
+    suspend fun recover(admin: AdminSession, row: DeletedRow) =
+        withContext(Dispatchers.IO) { api.recover(admin, row) }
+
+    suspend fun hide(entry: Entry) = removeVisible(entry) { api.hide(token, it) }
+
+    suspend fun delete(entry: Entry, password: String) =
+        removeVisible(entry) { api.deleteEntry(token, it, password) }
+
+    private suspend fun removeVisible(entry: Entry, action: (Long) -> Unit) = withContext(Dispatchers.IO) {
         updates.withLock {
             val id = entry.story.id
             try {
-                api.hide(token, id)
+                action(id)
             } catch (error: ApiFailure) {
                 if (error.status != 404) throw error
                 dao.update(id, null)

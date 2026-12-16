@@ -1,0 +1,200 @@
+package cn.liuguang.nativeapp
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.*
+import java.time.LocalDate
+
+internal class PasswordRejected : Exception()
+internal class AdminSession(val token: String)
+internal data class DeletedRow(val id: Long, val owner: Long, val name: String, val date: LocalDate,
+                               val excerpt: String, val photos: Int) {
+    val label get() = "$name #$owner · $date · ${photos} 张照片"
+}
+internal data class TrashPage(val rows: List<DeletedRow>, val total: Int)
+
+@Composable
+private fun SecretField(value: String, label: String, busy: Boolean, update: (String) -> Unit) {
+    OutlinedTextField(value, update, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
+        label = { Text(label) }, visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+}
+
+@Composable
+internal fun DeleteAction(entry: Entry, reader: JournalReader, expired: () -> Unit,
+                          missing: () -> Unit, removed: () -> Unit) {
+    var show by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    fun close() { password = ""; show = false; error = null }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { password = ""; if (!busy) close() }
+    TextButton({ show = true }, Modifier.fillMaxWidth()) {
+        Text("删除记录", color = MaterialTheme.colorScheme.error)
+    }
+    if (show) AlertDialog(onDismissRequest = { if (!busy) close() },
+        title = { Text("移入回收站？") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("${entry.localTime.toLocalDate()} · ${entry.photos.size} 张照片")
+                Text("记录和照片会保留在服务器，仅管理员能恢复。已有总结不会自动改写。若想自行恢复，请使用隐藏。")
+                SecretField(password, "当前账号密码", busy) { password = it; error = null }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        }, dismissButton = { TextButton({ close() }, enabled = !busy) { Text("取消") } },
+        confirmButton = {
+            TextButton({
+                val input = password
+                password = ""
+                busy = true
+                scope.launch(Dispatchers.Main.immediate) {
+                    try {
+                        reader.delete(entry, input)
+                        removed()
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        when {
+                            e is PasswordRejected -> error = "密码不正确，记录未删除"
+                            e.needsLogin() -> expired()
+                            e is ApiFailure && e.status == 404 -> missing()
+                            else -> error = "删除结果未确认，请返回刷新核对"
+                        }
+                    } finally { busy = false }
+                }
+            }, enabled = password.isNotEmpty() && !busy) {
+                Text(if (busy) "处理中" else "确认删除", color = MaterialTheme.colorScheme.error)
+            }
+        })
+}
+
+@Composable
+internal fun AdminTrash(reader: JournalReader, back: () -> Unit, recovered: (Long) -> Unit) {
+    // Never store the admin credential in the journal session, saved state, or account cache.
+    var session by remember { mutableStateOf<AdminSession?>(null) }
+    var account by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<TrashPage?>(null) }
+    var page by remember { mutableIntStateOf(1) }
+    var selected by remember { mutableStateOf<DeletedRow?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    var task by remember { mutableStateOf<Job?>(null) }
+    fun forget() {
+        session = null
+        account = ""
+        password = ""
+        selected = null
+        result = null
+        page = 1
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        task?.cancel()
+        forget()
+        back()
+    }
+    BackHandler { if (!busy) back() }
+    fun request(target: Int, restore: DeletedRow? = null) {
+        if (busy) return
+        val input = password
+        password = ""
+        busy = true
+        message = null
+        task = scope.launch(Dispatchers.Main.immediate) {
+            try {
+                val admin = session ?: reader.adminLogin(account, input).also { session = it }
+                var next = target
+                if (restore != null) {
+                    val hidden = reader.recover(admin, restore)
+                    result = null
+                    selected = null
+                    message = if (hidden) "已恢复，原记录仍为隐藏状态" else "已恢复到原账号的时间轴"
+                    recovered(restore.owner)
+                }
+                var loaded = reader.trash(admin, next)
+                if (loaded.rows.isEmpty() && next > 1) {
+                    next = maxOf(1, (loaded.total + 19) / 20)
+                    loaded = reader.trash(admin, next)
+                }
+                page = next
+                result = loaded
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                selected = null
+                if (e.needsLogin()) {
+                    val login = session == null
+                    forget()
+                    message = if (login) "请核对管理员账号、密码和权限" else "管理会话已失效，请重新登录"
+                } else message = when {
+                    e is ApiFailure && e.status == 429 -> explain(e)
+                    message != null -> "已恢复，请刷新列表"
+                    restore != null -> "恢复结果未确认，请刷新核对"
+                    else -> "暂时无法访问回收站，请重试"
+                }
+            } finally { busy = false }
+        }
+    }
+    selected?.let { row ->
+        AlertDialog(onDismissRequest = { if (!busy) selected = null },
+            title = { Text("恢复到原账号？") },
+            text = { Text("${row.label}\n${row.excerpt}\n\n原本隐藏的记录会继续隐藏。") },
+            dismissButton = { TextButton({ selected = null }, enabled = !busy) { Text("取消") } },
+            confirmButton = { TextButton({ request(page, row) }, enabled = !busy) { Text("确认恢复") } })
+    }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(back, enabled = !busy) { Text(if (session == null) "‹  返回我的" else "退出管理") }
+            if (session != null) TextButton({ request(page) }, enabled = !busy) { Text("刷新") }
+        }
+        Text("回收站", style = MaterialTheme.typography.headlineMedium)
+        message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (session == null) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("仅管理员可查看和恢复各账号已删除的记录。此处独立登录，退出页面或进入后台后需重新验证。")
+                OutlinedTextField(account, { account = it }, Modifier.fillMaxWidth(), enabled = !busy,
+                    label = { Text("管理员用户名或邮箱") }, singleLine = true)
+                SecretField(password, "管理员密码", busy) { password = it }
+                Button({ request(1) }, enabled = !busy && account.isNotBlank() && password.isNotEmpty()) {
+                    Text("登录管理")
+                }
+            }
+        } else result?.let { data ->
+            if (data.total == 0) Text("回收站为空")
+            else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    TextButton({ request(page-1) }, enabled = !busy && page > 1) { Text("上一页") }
+                    Text("第 $page 页 · 共 ${data.total} 条")
+                    TextButton({ request(page+1) }, enabled = !busy && page*20 < data.total) { Text("下一页") }
+                }
+                key(page) {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+                        items(data.rows, key = { it.id }) { row ->
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp)) {
+                                    Text(row.label, color = MaterialTheme.colorScheme.primary)
+                                    Text(row.excerpt.ifBlank { "记录 #${row.id}" }, Modifier.padding(vertical = 6.dp))
+                                    TextButton({ selected = row }, enabled = !busy) { Text("恢复记录") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

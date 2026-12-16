@@ -35,7 +35,7 @@ import coil.request.ImageRequest
 @Composable
 internal fun DetailPage(
     initial: Entry, reader: JournalReader, expired: () -> Unit, back: () -> Unit,
-    offline: Boolean = false, canHide: Boolean = true, onHidden: () -> Unit = {}, changed: (Entry?) -> Unit
+    offline: Boolean = false, canHide: Boolean = true, onRemoved: (Boolean) -> Unit = {}, changed: (Entry?) -> Unit
 ) {
     var current by remember { mutableStateOf<RemoteEntry?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -86,7 +86,7 @@ internal fun DetailPage(
             if (s.edits > 0) Text("已编辑 ${s.edits} 次", fontSize = 12.sp, color = colors.onSurfaceVariant)
             if (data != null && !offline) TextButton({ editing = true }) { Text("编辑") }
             if (data != null && !offline && canHide) {
-                HideAction(entry, reader, expired, { changed(null) }, onHidden)
+                HideAction(entry, reader, expired, { changed(null) }) { onRemoved(false) }
             }
         }
         LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth(), state = scroll,
@@ -121,6 +121,9 @@ internal fun DetailPage(
                     else if (offline) Text("此照片尚未缓存", color = colors.onSurfaceVariant)
                     if (signed != null) LargePhoto(reader, photo, signed, false, "查看照片 ${i+1}")
                 }
+            }
+            if (data != null && !offline && canHide) item {
+                DeleteAction(entry, reader, expired, { changed(null) }) { onRemoved(true) }
             }
         }
     }

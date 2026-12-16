@@ -162,6 +162,50 @@ internal class LumoApi(
         }
     }
 
+    fun deleteEntry(token: String, id: Long, password: String) {
+        require(password.isNotEmpty())
+        val result = try {
+            call("/entries/$id/delete", token, JSONObject().put("password", password))
+        } catch (e: ApiFailure) {
+            if (e.status != 403) throw e
+            me(token) // Distinguish a rejected password from a revoked account.
+            throw PasswordRejected()
+        }
+        check(result.getLong("id") == id && result.getString("status") == "deleted")
+    }
+
+    fun adminSession(account: String, password: String): AdminSession {
+        val credential = login(account, password)
+        val user = call("/auth/me", credential)
+        if (!user.getBoolean("is_active") || user.getString("role") != "admin") throw ApiFailure(403)
+        return AdminSession(credential)
+    }
+
+    fun trash(admin: AdminSession, page: Int): TrashPage {
+        require(page >= 1)
+        val result = call("/admin/entries?state=deleted&page=$page&size=20", admin.token)
+        val items = result.getJSONArray("items")
+        return TrashPage(List(items.length()) { i ->
+            val row = items.getJSONObject(i)
+            require(row.getString("status") == "deleted")
+            val owner = row.getLong("user_id")
+            val name = row.optString("nickname").ifBlank { if (row.isNull("username")) "" else row.getString("username") }
+            val date = java.time.LocalDateTime.parse(row.getString("happened_at"),
+                java.time.format.DateTimeFormatter.ISO_DATE_TIME).plusMinutes(row.getLong("happened_tz_offset"))
+            DeletedRow(row.getLong("id"), owner, name, date.toLocalDate(), row.getString("content"), row.getInt("media_count"))
+        }, result.getInt("total"))
+    }
+
+    fun recover(admin: AdminSession, row: DeletedRow): Boolean {
+        val body = JSONObject().put("deleted", false).toString().toRequestBody("application/json".toMediaType())
+        val result = execute(Request.Builder().url("$base/admin/entries/${row.id}")
+            .header("Authorization", "Bearer ${admin.token}").patch(body).build())
+        check(result.getLong("id") == row.id && result.getLong("user_id") == row.owner)
+        val status = result.getString("status")
+        check(status == "normal" || status == "hidden")
+        return status == "hidden"
+    }
+
     fun hide(token: String, id: Long) {
         val result = call("/entries/$id/hide", token, JSONObject())
         check(result.getLong("id") == id && result.getString("status") == "hidden")

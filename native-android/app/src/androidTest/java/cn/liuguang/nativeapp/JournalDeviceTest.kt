@@ -182,6 +182,88 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun passwordDeletionAndIndependentAdminRecovery() {
+        val deleted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val db = memory()
+        val calls = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val path = req.url.encodedPath
+            val auth = req.header("Authorization")
+            calls.add(path)
+            if (path.startsWith("/api/admin/")) check(auth == "Bearer admin")
+            if (path.startsWith("/api/entries")) check(auth == "Bearer ordinary")
+            var code = 200
+            val json = when (path) {
+                "/api/entries" -> if (deleted.get()) """{"items":[],"total":0}""" else """{"items":[$text],"total":1}"""
+                "/api/entries/2" -> text
+                "/api/entries/2/delete" -> {
+                    check(req.method == "POST")
+                    val body = okio.Buffer().apply { req.body!!.writeTo(this) }.readUtf8()
+                    if (JSONObject(body).getString("password") == "pass") deleted.set(true) else code = 403
+                    """{"id":2,"status":"deleted"}"""
+                }
+                "/api/auth/me" -> if (auth == "Bearer admin") """{"role":"admin","is_active":true}"""
+                    else """{"id":77,"nickname":"测试","is_active":true}"""
+                "/api/auth/login" -> """{"access_token":"admin"}"""
+                "/api/admin/entries" -> if (deleted.get()) {
+                    val row = JSONObject(text).put("status","deleted").put("user_id",77).put("media_count",0)
+                    """{"total":1,"items":[$row]}"""
+                } else """{"total":0,"items":[]}"""
+                "/api/admin/entries/2" -> {
+                    check(req.method == "PATCH")
+                    deleted.set(false)
+                    """{"id":2,"user_id":77,"status":"normal"}"""
+                }
+                else -> error(path)
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
+                .body(json.toResponseBody()).build()
+        }.build()
+        val reader = JournalReader(context,77,LumoApi(transport = client),"ordinary",db)
+        fun waitFor(label: String) = compose.waitUntil(10000) {
+            compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun click(label: String) = compose.onNodeWithText(label).performClick()
+        val content = "风小了，走路回家。"
+        try {
+            compose.setContent { LumoTheme { JournalPage(Screen.Home(Member(77,"测试"),null,null),reader,{error("unexpected logout")}) {} } }
+            waitFor(content)
+            click(content)
+            waitFor("删除记录")
+            click("删除记录")
+            compose.onNodeWithText("确认删除").assertIsNotEnabled()
+            click("取消")
+            assertFalse(calls.any { it.endsWith("/delete") })
+            click("删除记录")
+            compose.onNode(hasSetTextAction()).performTextInput("bad")
+            click("确认删除")
+            waitFor("密码不正确，记录未删除")
+            assertEquals(1, db.journal().entries().size)
+            compose.onNode(hasSetTextAction()).performTextInput("pass")
+            click("确认删除")
+            waitFor("还没有记录")
+            assertTrue(db.journal().entries().isEmpty())
+            click("我的")
+            click("回收站 · 管理员登录")
+            assertFalse(calls.any { it.startsWith("/api/admin/") })
+            compose.onAllNodes(hasSetTextAction())[0].performTextInput("fixture")
+            compose.onAllNodes(hasSetTextAction())[1].performTextInput("fixture")
+            click("登录管理")
+            waitFor("恢复记录")
+            click("恢复记录")
+            click("取消")
+            assertTrue(deleted.get())
+            click("恢复记录")
+            click("确认恢复")
+            waitFor("回收站为空")
+            click("退出管理")
+            click("‹  返回时光")
+            waitFor(content)
+            assertFalse(deleted.get())
+        } finally { reader.close() }
+    }
+
     @Test fun hideAndRestoreOnlyOnConfirmation() {
         val hidden = java.util.concurrent.atomic.AtomicBoolean(false)
         val calls = CopyOnWriteArrayList<String>()
