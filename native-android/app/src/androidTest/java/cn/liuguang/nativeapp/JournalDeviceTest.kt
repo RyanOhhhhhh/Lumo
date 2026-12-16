@@ -113,6 +113,70 @@ class JournalDeviceTest {
         }
     }
 
+    @Test fun browseAndEditWithoutChangingOtherFields() {
+        val located = JSONObject(item).put("lat",30.2).put("lng",120.1)
+        val plain = JSONObject(text).put("lat",31.0).put("lng",121.0)
+        val entry = parseEntry(located).entry
+        assertNull(parseEntry(plain).entry.pin())
+        assertNull(parseEntry(JSONObject(item)).entry.pin())
+        assertTrue(requireNotNull(entry.pin()).x > 300.1/360)
+        val patch = entry.changes(entry.story.content, "湖边", entry.localTime.plusHours(1), null)
+        assertEquals(480, patch.getInt("tz_offset_minutes"))
+        assertFalse(patch.has("content"))
+        assertEquals("", patch.getString("mood"))
+        val bodies = CopyOnWriteArrayList<String>()
+        val sample = ByteArrayOutputStream().apply {
+            Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888).apply { eraseColor(0xff357a6a.toInt()) }
+                .compress(Bitmap.CompressFormat.PNG, 100, this)
+        }.toByteArray()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val body = when (req.url.encodedPath) {
+                "/api/entries" -> """{"items":[$located,$plain],"total":2}""".toResponseBody()
+                "/api/entries/1" -> {
+                    if (req.method == "PATCH") {
+                        check(req.header("Authorization") == "Bearer fixture")
+                        bodies.add(okio.Buffer().apply { req.body!!.writeTo(this) }.readUtf8())
+                        located.put("content", "早安").put("edit_count",1)
+                    }
+                    located.toString().toResponseBody()
+                }
+                else -> {
+                    check(req.header("Authorization") == null)
+                    sample.toResponseBody("image/png".toMediaType())
+                }
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body).build()
+        }.build()
+        val reader = JournalReader(context, 77, LumoApi(transport = client), "fixture", memory())
+        try {
+            compose.setContent { LumoTheme { JournalPage(Screen.Home(Member(77,"测试"),null,null),reader,{}) {} } }
+            fun waitFor(label: String) = compose.waitUntil(10000) {
+                compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitFor("早晨的第一缕光")
+            compose.onNodeWithText("照片").performClick()
+            compose.onNodeWithText("  2 张").assertExists()
+            compose.onAllNodesWithContentDescription("2026-12-01 的照片").assertCountEquals(2)
+            compose.onNodeWithText("足迹").performClick()
+            compose.onNodeWithText("  1 条").assertExists()
+            compose.onNodeWithText("＋").performClick()
+            compose.onNodeWithText("查看全部").performClick()
+            preview("footprints")
+            compose.onNodeWithContentDescription("湖边").performClick()
+            waitFor("编辑")
+            compose.onNodeWithText("编辑").performClick()
+            compose.onNodeWithText("保存修改").assertIsNotEnabled()
+            compose.onNodeWithText("早晨的第一缕光").performTextReplacement("早安")
+            compose.onNodeWithText("保存修改").performClick()
+            waitFor("已编辑 1 次")
+            assertEquals("""{"content":"早安"}""", bodies.single())
+            assertEquals("早安", runBlocking { reader.local().first().story.content })
+            compose.onNodeWithText("‹  返回时光").performClick()
+            compose.onNodeWithText("查看全部").assertExists()
+        } finally { reader.close() }
+    }
+
     @Test fun readBrowseZoomAndReturn() {
         val calls = CopyOnWriteArrayList<String>()
         val sample = ByteArrayOutputStream().apply {

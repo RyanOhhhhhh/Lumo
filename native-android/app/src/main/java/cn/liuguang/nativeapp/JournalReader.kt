@@ -33,6 +33,24 @@ internal class JournalReader(
         }
     }
 
+    suspend fun edit(original: Entry, changes: org.json.JSONObject): RemoteEntry = withContext(Dispatchers.IO) {
+        updates.withLock {
+            val id = original.story.id
+            try {
+                val fresh = api.detail(token, id)
+                if (fresh.entry.story != original.story) throw EditConflict()
+                ensureActive()
+                val result = api.edit(token, id, changes)
+                dao.update(id, result.entry)
+                links = links + result.links
+                result
+            } catch (error: ApiFailure) {
+                if (error.status == 404) dao.update(id, null)
+                throw error
+            }
+        }
+    }
+
     suspend fun detail(id: Long): RemoteEntry = withContext(Dispatchers.IO) {
         updates.withLock {
             try {

@@ -54,6 +54,11 @@ internal fun JournalPage(
     var revisionLoaded by remember(reader) { mutableIntStateOf(0) }
     var message by remember(reader) { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
+    var tab by remember(reader) { mutableIntStateOf(0) }
+    val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val camera = remember(reader) { MapCamera() }
+    val photos = remember(entries) { entries.flatMap { entry -> entry.photos.map { entry to it } } }
+    val pins = remember(entries) { entries.mapNotNull { it.pin() } }
     val scope = rememberCoroutineScope()
     var choosing by remember(reader) { mutableStateOf(false) }
     val grouped = remember(entries) {
@@ -126,21 +131,32 @@ internal fun JournalPage(
                 }
                 Row(Modifier.widthIn(max = 660.dp).fillMaxWidth().padding(20.dp, 8.dp, 12.dp, 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("时光", fontWeight = FontWeight.Bold, fontSize = 27.sp, letterSpacing = 2.sp)
-                    Text(if (entries.isEmpty() && syncing) "" else "  ${entries.size} 条", Modifier.weight(1f),
+                    Text(listOf("时光", "照片墙", "地图")[tab], fontWeight = FontWeight.Bold, fontSize = 25.sp)
+                    Text(if (entries.isEmpty() && syncing) "" else when (tab) {
+                        1 -> "  ${photos.size} 张"
+                        2 -> "  ${pins.size} 条"
+                        else -> "  ${entries.size} 条"
+                    }, Modifier.weight(1f),
                         color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = 1)
-                    if (entries.isNotEmpty()) TextButton({ choosing = true }) { Text("年月") }
+                    if (tab == 0 && entries.isNotEmpty()) TextButton({ choosing = true }) { Text("年月") }
                     if (home.offline) TextButton(reconnect) { Text("重连") }
                     else TextButton({ revision++ }, enabled = !syncing) { Text(if (syncing) "更新中" else "刷新") }
                     FilledTonalButton({ profile = true }, colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = colors.primary.copy(alpha = .1f), contentColor = colors.primary),
                         contentPadding = PaddingValues(horizontal = 16.dp)) { Text("我的") }
                 }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf("时间轴", "照片", "足迹").forEachIndexed { index, title ->
+                        FilterChip(tab == index, { tab = index }, { Text(title) })
+                    }
+                }
                 QueueBanner(rows) { showQueue = true }
                 if (home.offline) Text("离线浏览 · 仅显示本机缓存", Modifier.padding(6.dp), color = colors.onSurfaceVariant)
                 if (syncing) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                 message?.let { Text(it, Modifier.padding(12.dp), color = colors.error) }
-                if (entries.isEmpty()) {
+                if (tab == 1) PhotoWall(photos, reader, revisionLoaded, grid) { selection = it }
+                else if (tab == 2) Footprints(pins, camera, reader, revisionLoaded, home.offline) { selection = it }
+                else if (entries.isEmpty()) {
                     Spacer(Modifier.height(52.dp))
                     Lake(Modifier.widthIn(max = 520.dp).fillMaxWidth().aspectRatio(400f / 184))
                     if (!syncing && message == null) Text(if (home.offline) "还没有已缓存的记录" else "还没有记录", color = colors.onSurfaceVariant)
@@ -149,7 +165,7 @@ internal fun JournalPage(
                     Timeline(grouped, reader, revisionLoaded, list, closedYears, closedMonths) { selection = it }
                 }
                 }
-                if (write != null) ExtendedFloatingActionButton(
+                if (write != null && tab == 0) ExtendedFloatingActionButton(
                     onClick = write, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
                     containerColor = colors.primary, contentColor = colors.onPrimary,
                     icon = { Text("＋", fontSize = 22.sp) }, text = { Text("记一笔", fontSize = 16.sp) }

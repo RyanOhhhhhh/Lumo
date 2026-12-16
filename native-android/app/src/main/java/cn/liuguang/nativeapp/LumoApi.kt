@@ -85,6 +85,14 @@ internal class LumoApi(
         Request.Builder().url(base + path).header("Authorization", "Bearer $token")
             .header("Idempotency-Key", key)
 
+    fun edit(token: String, id: Long, changes: JSONObject): RemoteEntry {
+        require(changes.length() > 0)
+        val body = changes.toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url("$base/entries/$id").header("Authorization", "Bearer $token")
+            .patch(body).build()
+        return parseEntry(execute(request)).also { require(it.entry.story.id == id) }
+    }
+
     fun create(token: String, draft: Draft): Long {
         val json = draft.payload().toString().toRequestBody("application/json".toMediaType())
         return execute(write("/entries", token, draft.key).post(json).build()).getLong("id")

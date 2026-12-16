@@ -64,6 +64,15 @@ internal fun DetailPage(
     val colors = MaterialTheme.colorScheme
     val scroll = rememberLazyListState()
     val index = viewer
+    var editing by remember { mutableStateOf(false) }
+    if (editing) {
+        EditPage(entry, reader, expired, { editing = false }) {
+            editing = false
+            current = it
+            changed(it?.entry)
+        }
+        return
+    }
     BackHandler { if (viewer != null) viewer = null else back() }
     if (index != null && data != null) {
         PhotoViewer(data, reader, index) { viewer = null }
@@ -75,6 +84,7 @@ internal fun DetailPage(
             TextButton(back) { Text("‹  返回时光") }
             Spacer(Modifier.weight(1f))
             if (s.edits > 0) Text("已编辑 ${s.edits} 次", fontSize = 12.sp, color = colors.onSurfaceVariant)
+            if (data != null && !offline) TextButton({ editing = true }) { Text("编辑") }
         }
         LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth(), state = scroll,
             contentPadding = PaddingValues(20.dp, 10.dp, 20.dp, 32.dp),

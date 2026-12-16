@@ -32,7 +32,7 @@ import java.util.Locale
 
 private val dateFormat = DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日  HH:mm", Locale.CHINA)
 
-private fun chooseDate(context: Context, current: LocalDateTime?, done: (LocalDateTime) -> Unit) {
+internal fun chooseDate(context: Context, current: LocalDateTime?, done: (LocalDateTime) -> Unit) {
     val time = current ?: LocalDateTime.now()
     DatePickerDialog(context, { _, year, month, day ->
         TimePickerDialog(context, { _, hour, minute ->
@@ -232,7 +232,7 @@ private fun LocationSection(editor: Editor, locate: () -> Unit) {
 }
 
 @Composable
-private fun MoodPicker(current: String?, dismiss: () -> Unit, select: (String?) -> Unit) {
+internal fun MoodPicker(current: String?, dismiss: () -> Unit, select: (String?) -> Unit) {
     AlertDialog(onDismissRequest = dismiss, title = { Text("此刻的心情") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             moods.keys.chunked(2).forEach { pair ->
