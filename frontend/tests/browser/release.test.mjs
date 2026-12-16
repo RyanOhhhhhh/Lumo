@@ -42,6 +42,39 @@ async function openPage(t, path, handle) {
   return page
 }
 
+test('网页登录页分别进入两个公开下载页，各自读取版本并指向对应 APK', async t => {
+  const page = await openPage(t, '/login', () => undefined)
+  await page.route('**/download/*', route => {
+    const path = decodeURIComponent(new URL(route.request().url()).pathname)
+    if (path === '/download/native-version.txt') return route.fulfill({ body: '0.2.3\n' })
+    if (path === '/download/版本记录.txt') return route.fulfill({ body: 'App 0.1.14\nApp 0.1.15' })
+    return route.fulfill({ headers: { 'content-length': '1048576' } })
+  })
+  await page.setViewportSize({ width: 320, height: 680 })
+  assert.equal(await page.locator('.app-download a').count(), 2)
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.setViewportSize({ width: 1024, height: 800 })
+  let previousQr
+  for (const [path, version, file, android] of [
+    ['/download-native', '0.2.3', 'liuguang-native-0.2.3-debug.apk', '8.0'],
+    ['/download', '0.1.15', 'liuguang-latest.apk', '7.0']
+  ]) {
+    await page.locator(`.app-download a[href="${path}"]`).click()
+    await page.getByText('App v' + version).waitFor()
+    assert.equal(new URL(page.url()).pathname, path)
+    assert.equal(await page.locator('a[download]').getAttribute('href'), '/download/' + file)
+    assert.ok((await page.locator('.dl-note').textContent()).includes('Android ' + android))
+    const qr = await page.locator('.qr svg path').getAttribute('d')
+    assert.ok(qr && qr !== previousQr)
+    previousQr = qr
+    await page.locator('.foot a').click()
+  }
+  await page.addInitScript(() => { window.Capacitor = { isNativePlatform: () => true } })
+  await page.goto('http://localhost/login')
+  await page.locator('.login-card').waitFor()
+  assert.equal(await page.locator('.app-download').count(), 0)
+})
+
 test('照片上传中断后刷新、换号、再切回，只补传中断的一张', async t => {
   let creates = 0
   const keys = []

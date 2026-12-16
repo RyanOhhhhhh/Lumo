@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.19.1'
+export const APP_VERSION = '0.19.2'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.19.2',
+    date: '2026-12-16',
+    items: ['网页登录页新增安卓原生试用版下载入口，可与原来的安卓 App 同时安装。']
+  },
   {
     version: '0.19.1',
     date: '2026-12-16',

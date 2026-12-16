@@ -35,6 +35,8 @@ export const router = createRouter({
     { path: '/login', name: 'login', component: LoginView, meta: { bare: true } },
     // 下载页不套侧栏、不需要登录：没账号的人（家人朋友）也能自己装 App
     { path: '/download', name: 'download', component: DownloadView, meta: { bare: true, public: true } },
+    // /download/* 由 Caddy 直接提供安装包，原生下载页使用独立的前端路径。
+    { path: '/download-native', name: 'download-native', component: DownloadView, props: { native: true }, meta: { bare: true, public: true } },
     // 网络诊断：只在「手机连不上、浏览器却正常」时用，入口藏在设置页底部
     { path: '/diag', name: 'diag', component: DiagView, meta: { bare: true, public: true } },
 

@@ -1,38 +1,60 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import qrcode from 'qrcode-generator'
 
-/**
- * 下载页：给「还没装 App 的人」一个能看清楚的落地页。
- * 安装包地址固定（发版时覆盖服务器上同名文件），版本/大小/日期都在打开时现读，
- * 不写死在页面里——否则每次出包都得改前端再发一次版。
- */
-const APK_URL = '/download/liuguang-latest.apk'
-
-/** 版本号读服务器上的 版本记录.txt（publish-apk.mjs 每次出包追加一行）；读不到才用这个兜底 */
-const FALLBACK_APP_VERSION = '0.1.0'
-/** 和 publish-apk.mjs 写进 版本记录.txt 的目录/格式对应；文件不在时静默跳过 */
+const props = defineProps<{ native?: boolean }>()
 const VERSION_LOG = `/download/${encodeURIComponent('版本记录.txt')}`
 
 const inApp = computed(
   () => (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() === true,
 )
 
-const version = ref(FALLBACK_APP_VERSION)
+const version = ref('')
+const apkUrl = computed(() => props.native
+  ? `/download/liuguang-native-${version.value}-debug.apk`
+  : '/download/liuguang-latest.apk')
 const size = ref('')
 const updated = ref('')
 const qrSvg = ref('')
 
-const metaParts = computed(() => [`App v${version.value}`, size.value, updated.value && `更新于 ${updated.value}`].filter(Boolean))
+const metaParts = computed(() => [version.value && `App v${version.value}`, size.value, updated.value && `更新于 ${updated.value}`].filter(Boolean))
 
 function pad2(n: number) {
   return String(n).padStart(2, '0')
 }
 
-async function loadReleaseInfo() {
+async function readVersion(native: boolean, signal: AbortSignal) {
+  try {
+    const res = await fetch(native ? '/download/native-version.txt' : VERSION_LOG, { cache: 'no-store', signal })
+    if (res.ok) {
+      const text = (await res.text()).trim()
+      if (native) {
+        if (/^\d+\.\d+\.\d+$/.test(text)) return text
+      } else {
+        for (const line of text.split(/\r?\n/).reverse()) {
+          const found = /App\s+v?([0-9][0-9A-Za-z.+-]*)/.exec(line)
+          if (found) return found[1]
+        }
+      }
+    }
+  } catch {
+    // 元数据不可用时，原生版仍可下载已发布的首个试用包。
+  }
+  return native ? '0.1.0' : ''
+}
+
+watch(() => props.native, async (native, _, onCleanup) => {
+  const controller = new AbortController()
+  const { signal } = controller
+  onCleanup(() => controller.abort())
+  version.value = size.value = updated.value = qrSvg.value = ''
+  buildQr()
+  const current = await readVersion(!!native, signal)
+  if (signal.aborted) return
+  version.value = current
   // 大小与上传时间直接从安装包响应头取，服务器上换了包就自动变
   try {
-    const res = await fetch(APK_URL, { method: 'HEAD', cache: 'no-store' })
+    const res = await fetch(apkUrl.value, { method: 'HEAD', cache: 'no-store', signal })
     if (res.ok) {
       const bytes = Number(res.headers.get('content-length') || 0)
       if (bytes > 0) size.value = `${(bytes / 1024 / 1024).toFixed(1)} MB`
@@ -46,28 +68,7 @@ async function loadReleaseInfo() {
     // 本地 dev 没有这个静态文件；线上偶发失败也不该让整页空着，留空即可
   }
 
-  // App 版本独立于项目版本，只认 版本记录.txt（最后一行就是最新一次出包）
-  try {
-    const res = await fetch(VERSION_LOG, { cache: 'no-store' })
-    if (res.ok) {
-      const lines = (await res.text())
-        .trim()
-        .split(/\r?\n/)
-        .reverse()
-      for (const line of lines) {
-        const found = /App\s+v?([0-9][0-9A-Za-z.+-]*)/.exec(line)
-        if (found) {
-          version.value = found[1]
-          break
-        }
-      }
-    }
-  } catch {
-    // 同上看不到就保留兜底版本号
-  }
-
-  buildQr()
-}
+}, { immediate: true })
 
 /** 电脑上打开时给一枚二维码，手机上扫码直接进这一页；手机自己打开就不画了 */
 function buildQr() {
@@ -76,7 +77,7 @@ function buildQr() {
   if (!finePointer || !wide) return
 
   const qr = qrcode(0, 'M')
-  qr.addData(`${window.location.origin}/download`)
+  qr.addData(window.location.origin + window.location.pathname)
   qr.make()
   const count = qr.getModuleCount()
   const margin = 3
@@ -94,7 +95,6 @@ function buildQr() {
     `<path d="${path}" fill="#2c2018"/></svg>`
 }
 
-onMounted(loadReleaseInfo)
 </script>
 
 <template>
@@ -104,12 +104,16 @@ onMounted(loadReleaseInfo)
         <div class="brand-line">
           <img src="/mark.svg" alt="" width="44" height="44" />
           <h1 class="brand">留光</h1>
-          <span class="tag">安卓版</span>
+          <span class="tag">{{ native ? '安卓原生试用版' : '安卓版' }}</span>
         </div>
         <p class="slogan">把日子留下来</p>
       </header>
 
-      <p class="lead">
+      <p v-if="native" class="lead">
+        用原来的账号登录，查看记录、照片和总结的数量。
+        <br class="br-wide" />试用版可以和原版同时安装。写日记、看照片请继续用原版。
+      </p>
+      <p v-else class="lead">
         在手机上随手记下此刻——照片和文字都留在自己家里。
         <br class="br-wide" />和网页版同一个账号、同一份数据。
       </p>
@@ -124,11 +128,12 @@ onMounted(loadReleaseInfo)
           <p class="meta">
             <span v-for="part in metaParts" :key="part">{{ part }}</span>
           </p>
-          <a class="dl-btn" :href="APK_URL" download>
+          <a v-if="!native || version" class="dl-btn" :href="apkUrl" download>
             <span class="dl-icon" aria-hidden="true">↓</span>
-            <span>下载安装包</span>
+            <span>{{ native ? '下载原生试用版' : '下载安装包' }}</span>
           </a>
-          <p class="dl-note">测试版 · 支持 Android 7.0 及以上</p>
+          <p v-else class="dl-note" role="status">正在获取原生版下载地址…</p>
+          <p class="dl-note">测试版 · 支持 Android {{ native ? '8.0' : '7.0' }} 及以上</p>
         </section>
 
         <section class="steps">
@@ -136,7 +141,8 @@ onMounted(loadReleaseInfo)
           <ol>
             <li>点上面的按钮，把安装包下载到手机</li>
             <li>打开下载好的文件；系统问「是否允许安装未知应用」时允许一次</li>
-            <li>用留光的账号密码登录，看到的就是网页版里那些记录</li>
+            <li v-if="native">打开「留光 · 原生」，用已有的留光账号登录</li>
+            <li v-else>用留光的账号密码登录，看到的就是网页版里那些记录</li>
           </ol>
         </section>
 
@@ -144,7 +150,7 @@ onMounted(loadReleaseInfo)
           <div class="qr" v-html="qrSvg"></div>
           <div class="qr-text">
             <strong>手机扫码</strong>
-            <span>在手机上打开这一页，再点「下载安装包」</span>
+            <span>在手机上打开这一页，再点「{{ native ? '下载原生试用版' : '下载安装包' }}」</span>
           </div>
         </section>
       </template>

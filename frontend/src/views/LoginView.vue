@@ -200,11 +200,14 @@ async function submit() {
       </p>
 
       <!-- 安卓 App 下载：入口跳独立下载页（版本/大小/安装步骤都在那），在 App 里就不再显示 -->
-      <p v-if="!inApp" class="hint app-download">
+      <nav v-if="!inApp" class="app-download" aria-label="安卓应用下载">
         <router-link :to="{ name: 'download' }">
           <span class="dl-icon" aria-hidden="true">↓</span>下载安卓 App
         </router-link>
-      </p>
+        <router-link :to="{ name: 'download-native' }">
+          <span class="dl-icon" aria-hidden="true">↓</span>下载原生试用版
+        </router-link>
+      </nav>
 
       <!-- 管理后台入口：点进去还要单独输一次管理员账号密码，和这里的登录互不影响 -->
       <nav class="help">
@@ -346,15 +349,20 @@ async function submit() {
   cursor: pointer;
   text-decoration: underline;
 }
-/* 安卓 App 下载：做成一枚小药丸，手机上手指点得到 */
 .app-download {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
   margin-top: 12px;
 }
 .app-download a {
   display: inline-flex;
+  justify-content: center;
+  min-height: 40px;
   align-items: center;
   gap: 5px;
-  padding: 6px 14px;
+  padding: 6px 11px;
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--muted);
