@@ -182,6 +182,68 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun summaryHistoryAndPreferencesStayOnAccount() {
+        val calls = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            check(req.header("Authorization") == "Bearer fixture")
+            calls.add(req.method + " " + req.url.encodedPath)
+            val body = when (req.url.encodedPath) {
+                "/api/entries" -> """{"items":[],"total":0}"""
+                "/api/settings" -> """{"compose_draft":true}"""
+                "/api/reports" -> if (req.url.queryParameter("before_id") == null)
+                    """[{"id":9,"kind":"daily","period_start":"2026-06-02T16:00:00","status":"done","content_md":"湖边散步"}]"""
+                    else """[{"id":8,"kind":"daily","period_start":"2026-06-01T16:00:00","status":"done","content_md":"春风吹过"}]"""
+                else -> error("unexpected path")
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val reader = JournalReader(context, -94, LumoApi(transport = client), "fixture", memory())
+        fun waitFor(label: String) = compose.waitUntil(8000) {
+            compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
+        try {
+            compose.setContent { LumoTheme { JournalPage(Screen.Home(Member(-94,"示例"),null,null),reader,{}) {} } }
+            compose.onNodeWithText("总结").performScrollTo().performClick()
+            waitFor("湖边散步")
+            assertEquals(1, calls.count { it == "GET /api/reports" })
+            compose.onNodeWithText("查看往期").performClick()
+            waitFor("2026 年 6 月 2 日")
+            compose.onNodeWithText("春风吹过").assertDoesNotExist()
+            compose.onNodeWithText("2026 年 6 月 2 日").performClick()
+            compose.onNodeWithText("春风吹过").assertExists()
+            compose.onNodeWithText("生成").performClick()
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithText("我的").performClick()
+            compose.onNodeWithText("记录偏好").performClick()
+            waitFor("保存偏好")
+            compose.onNodeWithText("保存偏好").assertIsNotEnabled()
+            assertTrue(calls.all { it.startsWith("GET ") })
+        } finally { reader.close() }
+    }
+
+    @Test fun olderYearStartsClosedAndSearchFindsIt() {
+        val year = java.time.LocalDate.now().year - 1
+        val db = memory()
+        db.journal().replace(listOf(parseEntry(JSONObject(text.replace("2026-", "$year-"))).entry))
+        val reader = JournalReader(context, -93, LumoApi(), "fixture", db)
+        try {
+            compose.setContent { LumoTheme {
+                JournalPage(Screen.Home(Member(-93, "示例"), null, null, true), reader, {}) {}
+            } }
+            compose.waitUntil(8000) { compose.onAllNodesWithText("$year 年").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("11 月").assertDoesNotExist()
+            compose.onNodeWithText("$year 年").performClick()
+            compose.onNodeWithText("11 月").assertExists()
+            compose.onNodeWithText("$year 年").performClick()
+            compose.onNodeWithText("搜索").performScrollTo().performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("走路 $year")
+            compose.onNodeWithText("风小了，走路回家。").assertExists()
+            compose.onNodeWithText("时间轴").performScrollTo().performClick()
+            compose.onNodeWithText("11 月").assertDoesNotExist()
+        } finally { reader.close() }
+    }
+
     @Test fun newestMonthPreviewsThreeAndOlderMonthsOpenIndependently() {
         val db = memory()
         val base = parseEntry(JSONObject(text)).entry.story

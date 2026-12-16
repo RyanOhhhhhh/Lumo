@@ -56,6 +56,13 @@ internal class Editor(
     var published by mutableIntStateOf(0)
         private set
     fun acknowledge() { published = 0 }
+    private var nextPrefs: ComposePrefs? = null
+    fun preferencesChanged(value: ComposePrefs) {
+        preferences.edit().putBoolean("drafts", value.drafts).putBoolean("photo", value.photoInfo)
+            .putBoolean("locate", value.locate).putBoolean("stay", value.stay).apply()
+        if (!draft.hasChanges && !sending && !importing) loaded = false
+        else nextPrefs = value
+    }
     var notice by mutableStateOf<String?>(null)
     val editable get() = loaded && !draft.started && !sending && !importing
 
@@ -243,6 +250,11 @@ internal class Editor(
     private suspend fun clean() {
         storeLock.withLock { withContext(Dispatchers.IO) { files.clear(draft) } }
         draft = Draft()
+        nextPrefs?.let {
+            prefs = it
+            files = DraftFiles(context, user, it.drafts)
+            nextPrefs = null
+        }
         notice = null
     }
 

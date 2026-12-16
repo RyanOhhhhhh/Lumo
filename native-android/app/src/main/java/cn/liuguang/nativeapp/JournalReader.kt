@@ -23,6 +23,12 @@ internal class JournalReader(
 
     suspend fun local() = withContext(Dispatchers.IO) { dao.entries() }
 
+    suspend fun reports(kind: String, before: Long?) = withContext(Dispatchers.IO) { api.reports(token, kind, before) }
+    suspend fun generate(kind: String, anchor: java.time.LocalDate, force: Boolean) =
+        withContext(Dispatchers.IO) { api.generate(token, kind, anchor, force) }
+    suspend fun preferences(changes: org.json.JSONObject? = null) =
+        withContext(Dispatchers.IO) { api.preferences(token, changes) }
+
     suspend fun refresh() = withContext(Dispatchers.IO) {
         updates.withLock {
             val remote = api.journal(token) { ensureActive() }

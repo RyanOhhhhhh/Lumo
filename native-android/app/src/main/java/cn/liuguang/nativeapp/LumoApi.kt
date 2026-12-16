@@ -57,19 +57,44 @@ internal class LumoApi(
         return execute(request.build())
     }
 
-    private fun execute(request: Request, transport: OkHttpClient = client): JSONObject =
+    private fun execute(request: Request, transport: OkHttpClient = client) =
+        JSONObject(responseText(request, transport))
+
+    private fun responseText(request: Request, transport: OkHttpClient = client): String =
         transport.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw ApiFailure(response.code, response.header("Retry-After")?.toIntOrNull())
             }
-            JSONObject(response.body!!.string())
+            response.body!!.string()
         }
 
     private val uploads = client.newBuilder().callTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(90, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build()
 
-    fun preferences(token: String): ComposePrefs {
-        val prefs = call("/settings", token)
+    fun reports(token: String, kind: String, before: Long?): List<Summary> {
+        require(kind in periods)
+        val cursor = before?.let { "&before_id=$it" }.orEmpty()
+        val limit = if (before == null) 1 else 8
+        val request = Request.Builder().url("$base/reports?kind=$kind&limit=$limit$cursor")
+            .header("Authorization", "Bearer $token").build()
+        val array = org.json.JSONArray(responseText(request))
+        return List(array.length()) { summary(array.getJSONObject(it)) }
+    }
+
+    fun generate(token: String, kind: String, anchor: java.time.LocalDate, force: Boolean): Summary {
+        require(kind in periods)
+        val body = JSONObject().put("kind", kind).put("anchor", anchor.toString())
+            .put("force", force).put("include_photos", false)
+        val request = Request.Builder().url("$base/reports/generate").header("Authorization", "Bearer $token")
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        return summary(execute(request, uploads))
+    }
+
+    fun preferences(token: String, changes: JSONObject? = null): ComposePrefs {
+        val prefs = if (changes == null) call("/settings", token) else execute(
+            Request.Builder().url("$base/settings").header("Authorization", "Bearer $token")
+                .patch(changes.toString().toRequestBody("application/json".toMediaType())).build()
+        )
         return ComposePrefs(
             prefs.optBoolean("compose_draft", true), prefs.optBoolean("compose_use_photo_exif", true),
             prefs.optBoolean("compose_auto_location", false), prefs.optString("compose_after_save") == "stay"

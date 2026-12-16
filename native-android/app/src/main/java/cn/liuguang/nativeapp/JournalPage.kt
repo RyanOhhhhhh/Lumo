@@ -33,7 +33,8 @@ internal fun Exception.needsLogin() = this is ApiFailure && (status == 401 || st
 internal fun JournalPage(
     home: Screen.Home, reader: JournalReader, expired: () -> Unit,
     write: (() -> Unit)? = null, outbox: Outbox? = null,
-    reconnect: () -> Unit = {}, synced: () -> Unit = {}, account: @Composable () -> Unit
+    reconnect: () -> Unit = {}, synced: () -> Unit = {}, editor: Editor? = null,
+    account: @Composable () -> Unit
 ) {
     var entries by remember(reader) { mutableStateOf<List<Entry>>(emptyList()) }
     var selection by remember(reader) { mutableStateOf<Entry?>(null) }
@@ -67,7 +68,14 @@ internal fun JournalPage(
             list.groupBy { YearMonth.from(it.localTime) }
         }
     }
-    val closedYears = remember(reader) { mutableStateListOf<Int>() }
+    val year = LocalDate.now().year
+    val yearOverrides = remember(reader, year) { mutableStateMapOf<Int, Boolean>() }
+    val closedYears = grouped.keys.filter { yearOverrides[it] ?: (it != year) }
+    var preferences by remember(reader) { mutableStateOf(false) }
+    var query by remember(reader) { mutableStateOf("") }
+    val results = remember(entries, query) { entries.search(query) }
+    val searchList = rememberLazyListState()
+    val reports = remember(reader) { ReportState() }
     val latest = entries.firstOrNull()?.let { YearMonth.from(it.localTime) }
     val expanded = remember(reader, latest) {
         mutableStateListOf<YearMonth>().apply { latest?.let { add(it) } }
@@ -108,10 +116,14 @@ internal fun JournalPage(
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         when {
             showQueue && outbox != null -> QueuePage(outbox, rows, { showQueue = false }, reconnect)
+            preferences -> PreferencePage(reader, editor, expired) { preferences = false }
             profile -> {
                 BackHandler { profile = false }
                 Column(Modifier.safeDrawingPadding()) {
-                    TextButton({ profile = false }) { Text("‹  返回时光") }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton({ profile = false }) { Text("‹  返回时光") }
+                        TextButton({ preferences = true }, enabled = !home.offline) { Text("记录偏好") }
+                    }
                     Box(Modifier.weight(1f)) { account() }
                 }
             }
@@ -128,30 +140,32 @@ internal fun JournalPage(
                 if (choosing) {
                     MonthPicker(grouped, { choosing = false }) { month ->
                         choosing = false
-                        closedYears.remove(month.year)
+                        yearOverrides[month.year] = false
                         if (month !in expanded) expanded.add(month)
-                        val target = monthIndex(grouped, closedYears, expanded, month, latest, showAll)
+                        val target = monthIndex(grouped, closedYears - month.year, expanded, month, latest, showAll)
                         scope.launch { list.scrollToItem(target) }
                     }
                 }
                 Row(Modifier.widthIn(max = 660.dp).fillMaxWidth().padding(20.dp, 8.dp, 12.dp, 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(listOf("时光", "照片墙", "地图")[tab], fontWeight = FontWeight.Bold, fontSize = 25.sp)
+                    Text(listOf("时光", "照片墙", "地图", "生活总结", "搜索记录")[tab], fontWeight = FontWeight.Bold, fontSize = 25.sp)
                     Text(if (entries.isEmpty() && syncing) "" else when (tab) {
                         1 -> "  $photoCount 张"
                         2 -> "  ${pins.size} 条"
+                        3 -> ""
+                        4 -> if (query.isBlank()) "" else "  ${results.size} 条"
                         else -> "  ${entries.size} 条"
                     }, Modifier.weight(1f),
                         color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = 1)
                     if (tab == 0 && entries.isNotEmpty()) TextButton({ choosing = true }) { Text("年月") }
                     if (home.offline) TextButton(reconnect) { Text("重连") }
-                    else TextButton({ revision++ }, enabled = !syncing) { Text(if (syncing) "更新中" else "刷新") }
+                    else if (tab != 3) TextButton({ revision++ }, enabled = !syncing) { Text(if (syncing) "更新中" else "刷新") }
                     FilledTonalButton({ profile = true }, colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = colors.primary.copy(alpha = .1f), contentColor = colors.primary),
                         contentPadding = PaddingValues(horizontal = 16.dp)) { Text("我的") }
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf("时间轴", "照片", "足迹").forEachIndexed { index, title ->
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("时间轴", "照片", "足迹", "总结", "搜索").forEachIndexed { index, title ->
                         FilterChip(tab == index, { tab = index }, { Text(title) })
                     }
                 }
@@ -161,13 +175,30 @@ internal fun JournalPage(
                 message?.let { Text(it, Modifier.padding(12.dp), color = colors.error) }
                 if (tab == 1) PhotoWall(photos, reader, revisionLoaded, grid) { selection = it }
                 else if (tab == 2) Footprints(pins, camera, reader, revisionLoaded, home.offline) { selection = it }
-                else if (entries.isEmpty()) {
+                else if (tab == 3) {
+                    if (home.offline) Text("联网后可查看生活总结", Modifier.padding(24.dp))
+                    else ReportsPage(reader, reports, expired, synced)
+                } else if (tab == 4) {
+                    OutlinedTextField(query, { query = it; searchList.requestScrollToItem(0) },
+                        Modifier.fillMaxWidth().padding(12.dp), singleLine = true,
+                        placeholder = { Text("正文、地点、心情或日期") },
+                        trailingIcon = { if (query.isNotEmpty()) TextButton({ query = "" }) { Text("清空") } })
+                    if (query.isNotBlank() && results.isEmpty()) Text("没有匹配的记录")
+                    LazyColumn(Modifier.fillMaxWidth().imePadding(), state = searchList,
+                        contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(results, key = { it.story.id }) { entry ->
+                            Text(entry.localTime.toLocalDate().toString(), color = colors.primary)
+                            StoryCard(entry, reader, revisionLoaded, Modifier.fillMaxWidth()) { selection = entry }
+                        }
+                    }
+                } else if (entries.isEmpty()) {
                     Spacer(Modifier.height(52.dp))
                     Lake(Modifier.widthIn(max = 520.dp).fillMaxWidth().aspectRatio(400f / 184))
                     if (!syncing && message == null) Text(if (home.offline) "还没有已缓存的记录" else "还没有记录", color = colors.onSurfaceVariant)
                     if (!syncing && message != null) TextButton({ revision++ }) { Text("重试") }
                 } else {
-                    Timeline(grouped, reader, revisionLoaded, list, closedYears, expanded,
+                    Timeline(grouped, reader, revisionLoaded, list, closedYears,
+                        { yearOverrides[it] = it !in closedYears }, expanded,
                         latest, showAll, { showAll = !showAll }) { selection = it }
                 }
                 }
@@ -231,7 +262,7 @@ private fun MonthPicker(grouped: CalendarEntries, dismiss: () -> Unit, select: (
 @Composable
 private fun Timeline(
     grouped: CalendarEntries, reader: JournalReader, revision: Int, state: LazyListState,
-    years: MutableList<Int>, expanded: MutableList<YearMonth>, latest: YearMonth?,
+    years: List<Int>, toggleYear: (Int) -> Unit, expanded: MutableList<YearMonth>, latest: YearMonth?,
     showAll: Boolean, togglePreview: () -> Unit, open: (Entry) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -239,7 +270,7 @@ private fun Timeline(
         contentPadding = PaddingValues(start = 16.dp, end = 18.dp, bottom = 104.dp)) {
         grouped.forEach { (year, byMonth) ->
             item("year-$year") {
-                Row(Modifier.fillMaxWidth().clickable { years.toggle(year) }.padding(6.dp, 10.dp),
+                Row(Modifier.fillMaxWidth().clickable { toggleYear(year) }.padding(6.dp, 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("${year} 年", fontWeight = FontWeight.Bold, fontSize = 21.sp)
                     Spacer(Modifier.weight(1f))

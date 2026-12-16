@@ -96,7 +96,7 @@ class MainActivity : FragmentActivity() {
                     }
                     if (editor.visible) EditorPage(editor, actions)
                     else JournalPage(home, reader, model::expired, editor::open, editor.outbox,
-                        reconnect = model::refresh, synced = { model.refreshTotals(editor.user) }) {
+                        reconnect = model::refresh, synced = { model.refreshTotals(editor.user) }, editor = editor) {
                         LumoPage(home, model.busy, model.connection,
                             model::check, model::login, model::refresh, model::logout)
                     }
