@@ -32,6 +32,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.platform.LocalContext
 import coil.request.ImageRequest
 
@@ -108,7 +115,8 @@ internal fun DetailPage(
             item {
                 Text(entry.localTime.format(DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日", Locale.CHINA)),
                     fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Text(listOfNotNull(entry.localTime.format(DateTimeFormatter.ofPattern("EEEE  HH:mm", Locale.CHINA)),
+                Text(listOfNotNull(entry.localTime.format(DateTimeFormatter.ofPattern("EEEE", Locale.CHINA)) +
+                    "  " + entry.localTime.format(LocalDisplay.current.clock),
                     s.mood?.moodLabel()).joinToString("    "), color = colors.primary,
                     modifier = Modifier.padding(top = 8.dp), fontSize = 14.sp)
             }
@@ -171,6 +179,7 @@ private fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, origina
 
 @Composable
 private fun Modifier.photoEntrance(): Modifier {
+    if (!LocalDisplay.current.motion) return this
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) { progress.animateTo(1f, tween(190)) }
     return graphicsLayer {
@@ -188,7 +197,10 @@ private fun PhotoViewer(data: RemoteEntry, reader: JournalReader, start: Int, cl
         TextButton({ original = if (original == page) null else page }) {
             Text(if (original == page) "看展示图" else "查看原图", color = Color.White)
         }
-    }, onPageChange = { original = null }) { page ->
+    }, onPageChange = { original = null }, footer = { page, visible ->
+        val photo = photos[page]
+        PhotoExport(photo, data.links.getValue(photo.id), reader, visible)
+    }) { page ->
         val photo = photos[page]
         LargePhoto(reader, photo, data.links.getValue(photo.id), original == page, "照片 ${page + 1}")
     }
@@ -197,21 +209,39 @@ private fun PhotoViewer(data: RemoteEntry, reader: JournalReader, start: Int, cl
 @Composable
 internal fun PhotoPager(
     count: Int, start: Int, close: () -> Unit, action: @Composable (Int) -> Unit,
-    onPageChange: () -> Unit = {}, content: @Composable (Int) -> Unit
+    onPageChange: () -> Unit = {}, footer: @Composable (Int, Boolean) -> Unit = { _, _ -> }, content: @Composable (Int) -> Unit
 ) {
     val pager = rememberPagerState(initialPage = start, pageCount = { count })
     LaunchedEffect(pager.currentPage) { onPageChange() }
     var scale by remember(pager.currentPage) { mutableFloatStateOf(1f) }
     var offset by remember(pager.currentPage) { mutableStateOf(Offset.Zero) }
-    Column(Modifier.fillMaxSize().background(Color(0xFF191615)).safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    var controls by remember { mutableStateOf(true) }
+    var pull by remember { mutableFloatStateOf(0f) }
+    val dismiss by rememberUpdatedState(close)
+    val view = LocalView.current
+    val activity = androidx.activity.compose.LocalActivity.current
+    val window = (view.parent as? DialogWindowProvider)?.window ?: activity?.window
+    if (!controls && window != null) DisposableEffect(window, view) {
+        val bars = WindowCompat.getInsetsController(window, view)
+        val old = bars.systemBarsBehavior
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            bars.show(WindowInsetsCompat.Type.systemBars())
+            bars.systemBarsBehavior = old
+        }
+    }
+    Column(Modifier.fillMaxSize().background(if (controls) Color(0xFF191615) else Color.Black)
+        .then(if (controls) Modifier.safeDrawingPadding() else Modifier), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (controls) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(close) { Text("关闭", color = Color.White) }
             Spacer(Modifier.weight(1f))
             Text("${pager.currentPage + 1} / $count", color = Color.White)
             Spacer(Modifier.weight(1f))
             action(pager.currentPage)
         }
-        HorizontalPager(pager, Modifier.weight(1f).photoEntrance(), userScrollEnabled = scale <= 1f) { page ->
+        HorizontalPager(pager, Modifier.weight(1f).photoEntrance().graphicsLayer { translationY = pull },
+            userScrollEnabled = scale <= 1f) { page ->
             val current = page == pager.currentPage
             var bounds by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
             fun clamp(point: Offset): Offset {
@@ -225,8 +255,37 @@ internal fun PhotoPager(
                 offset = clamp(offset * (scale / previous) + pan)
             }
             Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { bounds = it }
+                .pointerInput(page, current, scale <= 1f) {
+                    if (!current || scale > 1f) return@pointerInput
+                    val threshold = 96.dp.toPx()
+                    try {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var dragging = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val finger = event.changes.singleOrNull() ?: break
+                                if (finger.id != down.id || finger.isConsumed) break
+                                if (!finger.pressed) {
+                                    if (dragging && pull >= threshold) dismiss()
+                                    break
+                                }
+                                val delta = finger.position - down.position
+                                if (!dragging && delta.getDistance() > viewConfiguration.touchSlop) {
+                                    if (delta.y <= kotlin.math.abs(delta.x)) break
+                                    dragging = true
+                                }
+                                if (dragging) {
+                                    pull = delta.y.coerceAtLeast(0f)
+                                    finger.consume()
+                                }
+                            }
+                            pull = 0f
+                        }
+                    } finally { pull = 0f }
+                }
                 .pointerInput(page, current) {
-                    detectTapGestures(onDoubleTap = { tap ->
+                    detectTapGestures(onTap = { controls = !controls }, onDoubleTap = { tap ->
                         scale = if (scale > 1f) 1f else 2.5f
                         offset = clamp((Offset(size.width / 2f, size.height / 2f) - tap) * (scale - 1f))
                     })
@@ -245,10 +304,12 @@ internal fun PhotoPager(
                 content(page)
             }
         }
-        if (scale > 1f) TextButton({ scale = 1f; offset = Offset.Zero }, Modifier.align(Alignment.CenterHorizontally)) {
-            Text("恢复大小", color = Color.White)
-        } else Text("双击放大 · 双指缩放" + if (count > 1) " · 左右滑动切换" else "",
-            Modifier.align(Alignment.CenterHorizontally).padding(vertical = 14.dp),
-            color = Color.White.copy(.75f), fontSize = 12.sp)
+        footer(pager.currentPage, controls)
+        if (controls) {
+            if (scale > 1f) TextButton({ scale = 1f; offset = Offset.Zero }) {
+                Text("恢复大小", color = Color.White)
+            } else Text("单击隐藏 · 双击放大 · 下滑关闭" + if (count > 1) " · 左右切换" else "",
+                Modifier.padding(vertical = 14.dp), color = Color.White.copy(.75f), fontSize = 12.sp)
+        }
     }
 }

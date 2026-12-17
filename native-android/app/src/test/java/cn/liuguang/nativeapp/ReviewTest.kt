@@ -8,6 +8,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReviewTest {
+    @Test fun searchFiltersUseInclusiveLocalDaysAndIntersectWithWords() {
+        val day = LocalDate.of(2026, 12, 1)
+        val base = Story(1, "晚风", "2026-11-30T23:59:00", 480, "湖边", null, 0, null, null)
+        val photo = Entry(base, listOf(Photo(2, 1, 0, 100, 100)))
+        val text = Entry(base.copy(id = 2, offset = 0), emptyList())
+        val entries = listOf(photo, text)
+        assertEquals(listOf(photo), SearchFilters(day, day).apply(entries, ""))
+        assertEquals(listOf(text), SearchFilters(until = day.minusDays(1)).apply(entries, "晚风 湖边"))
+        assertEquals(listOf(photo), SearchFilters(hasPhotos = true).apply(entries, "湖边"))
+        assertTrue(SearchFilters(day, hasPhotos = false).apply(entries, "").isEmpty())
+        assertTrue(SearchFilters().apply(entries, "").isEmpty())
+    }
     private val result = """{"id":42,"period_start":"2025-12-31T16:00:00","kind":"monthly","status":"done","content_md":"回忆","stale":true}"""
     @Test fun listAndGenerateUseAccountAndPeriod() {
         MockWebServer().use { server ->

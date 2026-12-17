@@ -5,7 +5,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -34,7 +37,38 @@ private val Night = darkColorScheme(
 
 @Composable
 internal fun LumoTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Night else Day, content = content)
+    val context = LocalContext.current
+    val store = remember(context) { context.getSharedPreferences("reading", 0) }
+    var options by remember(store) { mutableStateOf(DisplayOptions.read(store)) }
+    val dark = isSystemInDarkTheme()
+    val base = if (dark) Night else Day
+    val colors = when (options.palette) {
+        1 -> base.copy(primary = if (dark) Color(0xFF9ADBC2) else Color(0xFF246654),
+            onPrimary = if (dark) Color(0xFF103A30) else Color.White,
+            secondaryContainer = if (dark) Color(0xFF264B40) else Color(0xFFD8EEE4),
+            onSecondaryContainer = if (dark) Color(0xFFC6F7DF) else Color(0xFF184C3D),
+            onSurfaceVariant = if (dark) Color(0xFFBFD3CA) else Color(0xFF4C655C),
+            outlineVariant = if (dark) Color(0xFF455D55) else Color(0xFFCDDCD5),
+            background = if (dark) Color(0xFF14221E) else Color(0xFFF3F8F3),
+            surface = if (dark) Color(0xFF20312C) else Color(0xFFFCFFFB))
+        2 -> base.copy(primary = if (dark) Color(0xFFA6D6FA) else Color(0xFF285E88),
+            onPrimary = if (dark) Color(0xFF113654) else Color.White,
+            secondaryContainer = if (dark) Color(0xFF234660) else Color(0xFFDCECFB),
+            onSecondaryContainer = if (dark) Color(0xFFCDE8FF) else Color(0xFF204D70),
+            onSurfaceVariant = if (dark) Color(0xFFBBCDDD) else Color(0xFF4D6378),
+            outlineVariant = if (dark) Color(0xFF41576F) else Color(0xFFCFDEEB),
+            background = if (dark) Color(0xFF141E2B) else Color(0xFFF3F7FC),
+            surface = if (dark) Color(0xFF202D3C) else Color(0xFFFCFDFF))
+        else -> base
+    }
+    val density = LocalDensity.current
+    val factor = when (options.size) { 0 -> .92f; 2 -> 1.12f; else -> 1f }
+    CompositionLocalProvider(LocalDisplay provides options, LocalChangeDisplay provides {
+        options = it
+        it.save(store)
+    }, LocalDensity provides Density(density.density, density.fontScale * factor)) {
+        MaterialTheme(colorScheme = colors, content = content)
+    }
 }
 
 @Composable

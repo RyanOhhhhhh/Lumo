@@ -189,6 +189,48 @@ internal class JournalReader(
         failures == 0
     }
 
+    suspend fun originalFile(photo: Photo, urls: Links) = withContext(Dispatchers.IO) {
+        val url = imageUrl(photo, urls, true)
+        val request = okhttp3.Request.Builder().url(url).build()
+        api.client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw ApiFailure(response.code)
+            val body = requireNotNull(response.body)
+            val mime = requireNotNull(body.contentType()).let { "${it.type}/${it.subtype}" }
+            val suffix = when (mime) {
+                "image/jpeg" -> ".jpg"
+                "image/png" -> ".png"
+                "image/webp" -> ".webp"
+                "image/heic" -> ".heic"
+                "image/heif" -> ".heif"
+                "image/gif" -> ".gif"
+                "image/avif" -> ".avif"
+                else -> error("Unsupported image")
+            }
+            val dir = java.io.File(app.cacheDir, "shared-images").apply { mkdirs() }
+            val file = java.io.File.createTempFile("Lumo-", suffix, dir)
+            try {
+                file.outputStream().use { output ->
+                    val input = body.byteStream()
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        ensureActive()
+                        val size = input.read(buffer)
+                        if (size < 0) break
+                        total += size
+                        require(total <= 32L * 1024 * 1024)
+                        output.write(buffer, 0, size)
+                    }
+                    require(total > 0 && (body.contentLength() < 0 || total == body.contentLength()))
+                }
+                OriginalFile(file, mime)
+            } catch (failure: Throwable) {
+                file.delete()
+                throw failure
+            }
+        }
+    }
+
     fun imageUrl(photo: Photo, urls: Links, original: Boolean): String =
         if (original) api.mediaUrl(photo.id, "original", urls.original)
         else api.mediaUrl(photo.id, "display", urls.display)

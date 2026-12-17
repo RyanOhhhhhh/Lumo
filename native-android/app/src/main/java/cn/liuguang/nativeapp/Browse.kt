@@ -60,7 +60,8 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
                 val tint = palette[index % palette.size]
                 val count = entry.photos.size
                 items(count, key = { entry.photos[it].id }) { i ->
-                    Box(Modifier.animateItem().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { open(entry) }) {
+                    val tile = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
+                    Box(tile.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { open(entry) }) {
                         Cover(entry.photos[i], reader, revision, "${entry.localTime.toLocalDate()} 的照片")
                         if (count > 1) {
                             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(tint))

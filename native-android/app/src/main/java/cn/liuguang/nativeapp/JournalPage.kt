@@ -31,7 +31,8 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal val clockFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
+private val clockFormat: DateTimeFormatter
+    @Composable get() = LocalDisplay.current.clock
 internal fun Exception.needsLogin() = this is ApiFailure && (status == 401 || status == 403)
 
 @Composable
@@ -79,6 +80,7 @@ internal fun JournalPage(
     val yearOverrides = remember(reader, year) { mutableStateMapOf<Int, Boolean>() }
     val closedYears = grouped.keys.filter { yearOverrides[it] ?: (it != year) }
     var preferences by remember(reader) { mutableStateOf(false) }
+    var display by remember(reader) { mutableStateOf(false) }
     var personal by remember(reader) { mutableStateOf(false) }
     var accountInfo by remember(reader) { mutableStateOf<AccountProfile?>(null) }
     LaunchedEffect(profile, personal, reader) {
@@ -92,14 +94,17 @@ internal fun JournalPage(
     var hidden by remember(reader) { mutableStateOf(false) }
     var trash by remember(reader) { mutableStateOf(false) }
     var query by remember(reader) { mutableStateOf("") }
-    val results = remember(entries, query) { entries.search(query) }
+    var filters by remember(reader) { mutableStateOf(SearchFilters()) }
+    val results = remember(entries, query, filters) { filters.apply(entries, query) }
+    val searching = query.isNotBlank() || filters.active
     val searchList = rememberLazyListState()
     val reports = remember(reader) { ReportState() }
     val latest = entries.firstOrNull()?.let { YearMonth.from(it.localTime) }
     val expanded = remember(reader, latest) {
         mutableStateListOf<YearMonth>().apply { latest?.let { add(it) } }
     }
-    var showAll by remember(reader, latest) { mutableStateOf(false) }
+    val fullMonth = LocalDisplay.current.fullMonth
+    var showAll by remember(reader, latest, fullMonth) { mutableStateOf(fullMonth) }
 
     LaunchedEffect(reader, revision) {
         syncing = true
@@ -147,6 +152,7 @@ internal fun JournalPage(
                 accountInfo = info
                 renamed(Member(home.member.id, info.name))
             }
+            display -> DisplayPage { display = false }
             preferences -> PreferencePage(reader, editor, expired) { preferences = false }
             hidden -> HiddenPage(reader, expired, { hidden = false }) { restored ->
                 entries = (entries.filterNot { it.story.id == restored.story.id } + restored).chronological()
@@ -174,16 +180,18 @@ internal fun JournalPage(
                         JournalStats(home)
                         Spacer(Modifier.height(16.dp))
                         Column(Modifier.clip(RoundedCornerShape(22.dp)).background(colors.surface)) {
-                            listOf("记录偏好", "已隐藏", "回收站 · 管理员登录").forEachIndexed { index, title ->
+                            listOf("记录偏好", "外观与阅读", "已隐藏", "回收站 · 管理员登录").forEachIndexed { index, title ->
                                 if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.outlineVariant.copy(.55f))
-                                Row(Modifier.fillMaxWidth().clickable(enabled = !home.offline) {
+                                val available = index == 1 || !home.offline
+                                Row(Modifier.fillMaxWidth().clickable(enabled = available) {
                                     when (index) {
                                         0 -> preferences = true
-                                        1 -> hidden = true
+                                        1 -> display = true
+                                        2 -> hidden = true
                                         else -> trash = true
                                     }
                                 }.padding(18.dp, 15.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(title, Modifier.weight(1f), color = if (home.offline) colors.onSurfaceVariant else colors.onSurface)
+                                    Text(title, Modifier.weight(1f), color = if (available) colors.onSurface else colors.onSurfaceVariant)
                                     Text("›", fontSize = 20.sp, color = colors.onSurfaceVariant)
                                 }
                             }
@@ -233,7 +241,7 @@ internal fun JournalPage(
                         1 -> "  $photoCount 张"
                         2 -> "  ${pins.size} 条"
                         3 -> ""
-                        4 -> if (query.isBlank()) "" else "  ${results.size} 条"
+                        4 -> if (!searching) "" else "  ${results.size} 条"
                         else -> "  ${entries.size} 条"
                     }, Modifier.weight(1f),
                         color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = 1)
@@ -260,7 +268,8 @@ internal fun JournalPage(
                         Modifier.fillMaxWidth().padding(12.dp), singleLine = true,
                         placeholder = { Text("正文、地点、心情或日期") },
                         trailingIcon = { if (query.isNotEmpty()) TextButton({ query = "" }) { Text("清空") } })
-                    if (query.isNotBlank() && results.isEmpty()) Text("没有匹配的记录")
+                    FilterBar(filters) { filters = it; searchList.requestScrollToItem(0) }
+                    if (searching && results.isEmpty()) Text("没有匹配的记录")
                     LazyColumn(Modifier.fillMaxWidth().imePadding(), state = searchList,
                         contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(results, key = { it.story.id }) { entry ->
@@ -365,7 +374,8 @@ private fun Timeline(
         contentPadding = PaddingValues(start = 16.dp, end = 18.dp, bottom = 104.dp)) {
         grouped.forEach { (year, byMonth) ->
             item("year-$year") {
-                Row(Modifier.animateItem().fillMaxWidth().clickable { toggleYear(year) }.padding(6.dp, 10.dp),
+                val heading = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
+                Row(heading.fillMaxWidth().clickable { toggleYear(year) }.padding(6.dp, 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("${year} 年", fontWeight = FontWeight.Bold, fontSize = 21.sp)
                     Spacer(Modifier.weight(1f))
@@ -381,7 +391,7 @@ private fun Timeline(
                         Text("   ${items.size} 条", color = colors.onSurfaceVariant, fontSize = 12.sp)
                         Spacer(Modifier.weight(1f))
                         val angle by animateFloatAsState(if (month in expanded) 180f else 0f,
-                            tween(190), label = "月份折叠")
+                            tween(if (LocalDisplay.current.motion) 190 else 0), label = "月份折叠")
                         Text(if (month in expanded) "－" else "＋", Modifier.graphicsLayer { rotationZ = angle },
                             color = colors.primary)
                     }
@@ -392,7 +402,8 @@ private fun Timeline(
                     val day = entry.localTime.toLocalDate()
                     val first = i == 0 || items[i - 1].localTime.toLocalDate() != day
                     item("entry-${entry.story.id}") {
-                        Row(Modifier.animateItem(tween(170), tween(220), tween(130)).fillMaxWidth().height(IntrinsicSize.Min)) {
+                        val card = if (LocalDisplay.current.motion) Modifier.animateItem(tween(170), tween(220), tween(130)) else Modifier
+                        Row(card.fillMaxWidth().height(IntrinsicSize.Min)) {
                             Column(Modifier.width(45.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (first) {
                                     val today = day == LocalDate.now()
@@ -414,7 +425,8 @@ private fun Timeline(
                     }
                 }
                 if (month in expanded && preview) item("more-$month") {
-                    TextButton(togglePreview, Modifier.animateItem().fillMaxWidth()) {
+                    val toggle = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
+                    TextButton(togglePreview, toggle.fillMaxWidth()) {
                         Text(if (showAll) "收起至最近三条" else "展开本月其余 ${items.size - PREVIEW_COUNT} 条")
                     }
                 }

@@ -507,6 +507,55 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun displayOptionsSurviveReopening() {
+        val prefs = context.getSharedPreferences("reading", 0)
+        val previous = DisplayOptions.read(prefs)
+        try {
+            val open = androidx.compose.runtime.mutableStateOf(true)
+            compose.setContent { if (open.value) LumoTheme { DisplayPage {} } }
+            for (label in listOf("海湾", "12 小时", "整月", "放大"))
+                compose.onNodeWithText(label).performScrollTo().performClick()
+            compose.runOnIdle { open.value = false }
+            compose.runOnIdle { open.value = true }
+            for (label in listOf("海湾", "12 小时", "整月", "放大"))
+                compose.onNodeWithText(label).assertIsSelected()
+            preview("reading")
+        } finally { previous.save(prefs) }
+    }
+
+    @Test fun originalBytesAndShareGrant() {
+        val bytes = ByteArrayOutputStream().apply {
+            BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher_foreground)
+                .compress(Bitmap.CompressFormat.PNG, 100, this)
+        }.toByteArray()
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            check(request.header("Authorization") == null && request.url.queryParameter("v") == "original")
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(bytes.toResponseBody("image/png".toMediaType())).build()
+        }.build()
+        val data = parseEntry(JSONObject(item))
+        val reader = JournalReader(context, -98, LumoApi(transport = transport), "fixture", memory())
+        try {
+            val source = runBlocking { reader.originalFile(data.entry.photos.first(), data.links.getValue(8L)) }
+            try {
+                assertArrayEquals(bytes, source.file.readBytes())
+                val chooser = source.shareIntent(context)
+                val send = chooser.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)!!
+                assertEquals(android.content.Intent.ACTION_SEND, send.action)
+                assertTrue(send.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+                val shared = send.getParcelableExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM)!!
+                assertEquals("content", shared.scheme)
+                assertArrayEquals(bytes, context.contentResolver.openInputStream(shared)!!.use { it.readBytes() })
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    val saved = source.save(context)
+                    try { assertArrayEquals(bytes, context.contentResolver.openInputStream(saved)!!.use { it.readBytes() }) }
+                    finally { context.contentResolver.delete(saved, null, null) }
+                }
+            } finally { source.file.delete() }
+        } finally { reader.close() }
+    }
+
     @Test fun olderYearStartsClosedAndSearchFindsIt() {
         val year = java.time.LocalDate.now().year - 1
         val db = memory()
@@ -522,6 +571,11 @@ class JournalDeviceTest {
             compose.onNodeWithText("11 月").assertExists()
             compose.onNodeWithText("$year 年").performClick()
             compose.onNodeWithText("搜索").assertIsDisplayed().performClick()
+            compose.onNodeWithText("有照片").performClick()
+            compose.onNodeWithText("没有匹配的记录").assertExists()
+            compose.onNodeWithText("纯文字").performClick()
+            compose.onNodeWithText("风小了，走路回家。").assertExists()
+            compose.onNodeWithText("重置筛选").performClick()
             compose.onNode(hasSetTextAction()).performTextInput("走路 $year")
             compose.onNodeWithText("风小了，走路回家。").assertExists()
             compose.onNodeWithText("时间轴").assertIsDisplayed().performClick()
@@ -629,6 +683,15 @@ class JournalDeviceTest {
             compose.onNodeWithContentDescription("查看照片 1").performClick()
             compose.onNodeWithText("1 / 2").assertExists()
             assertFalse(calls.contains("original"))
+            compose.onNodeWithText("分享原图").performClick()
+            compose.onNodeWithText("取消").performClick()
+            assertFalse(calls.contains("original"))
+            compose.onNodeWithContentDescription("照片 1").performTouchInput { click() }
+            compose.mainClock.advanceTimeBy(550)
+            compose.onNodeWithText("关闭").assertDoesNotExist()
+            compose.onNodeWithContentDescription("照片 1").performTouchInput { click() }
+            compose.mainClock.advanceTimeBy(550)
+            compose.onNodeWithText("保存原图").assertExists()
             compose.onNodeWithText("查看原图").performClick()
             compose.waitUntil(8000) { calls.contains("original") }
             compose.onNodeWithContentDescription("照片 1").performTouchInput { swipeLeft() }
@@ -636,7 +699,9 @@ class JournalDeviceTest {
             compose.onNodeWithContentDescription("照片 2").performTouchInput { swipeRight() }
             compose.onNodeWithText("1 / 2").assertExists()
             compose.onNodeWithContentDescription("照片 1").performTouchInput { doubleClick() }
-            compose.onNodeWithText("关闭").performClick()
+            compose.onNodeWithText("恢复大小").performClick()
+            compose.onNodeWithContentDescription("照片 1").performTouchInput { swipeDown() }
+            compose.onNodeWithText("关闭").assertDoesNotExist()
             compose.onNodeWithText("‹  返回时光").performClick()
             compose.onNodeWithText("11 月").performScrollTo().performClick()
             compose.onNodeWithText("风小了，走路回家。").performScrollTo().performClick()
