@@ -34,6 +34,7 @@ internal fun JournalPage(
     home: Screen.Home, reader: JournalReader, expired: () -> Unit,
     write: (() -> Unit)? = null, outbox: Outbox? = null,
     reconnect: () -> Unit = {}, synced: () -> Unit = {}, editor: Editor? = null,
+    renamed: (Member) -> Unit = {}, passwordChanged: () -> Unit = {},
     account: @Composable () -> Unit
 ) {
     var entries by remember(reader) { mutableStateOf<List<Entry>>(emptyList()) }
@@ -72,6 +73,16 @@ internal fun JournalPage(
     val yearOverrides = remember(reader, year) { mutableStateMapOf<Int, Boolean>() }
     val closedYears = grouped.keys.filter { yearOverrides[it] ?: (it != year) }
     var preferences by remember(reader) { mutableStateOf(false) }
+    var personal by remember(reader) { mutableStateOf(false) }
+    var accountInfo by remember(reader) { mutableStateOf<AccountProfile?>(null) }
+    LaunchedEffect(profile, personal, reader) {
+        if (profile && !personal && !home.offline) try {
+            val info = reader.profile()
+            accountInfo = info
+            renamed(Member(home.member.id, info.name))
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { if (e.needsLogin()) expired() }
+    }
     var hidden by remember(reader) { mutableStateOf(false) }
     var trash by remember(reader) { mutableStateOf(false) }
     var query by remember(reader) { mutableStateOf("") }
@@ -126,6 +137,10 @@ internal fun JournalPage(
                     synced()
                 }
             }
+            personal -> ProfilePage(reader, accountInfo, expired, passwordChanged, { personal = false }) { info ->
+                accountInfo = info
+                renamed(Member(home.member.id, info.name))
+            }
             preferences -> PreferencePage(reader, editor, expired) { preferences = false }
             hidden -> HiddenPage(reader, expired, { hidden = false }) { restored ->
                 entries = (entries.filterNot { it.story.id == restored.story.id } + restored).chronological()
@@ -139,6 +154,10 @@ internal fun JournalPage(
                         TextButton({ profile = false }) { Text("‹  返回时光") }
                         TextButton({ hidden = true }, enabled = !home.offline) { Text("已隐藏") }
                         TextButton({ preferences = true }, enabled = !home.offline) { Text("记录偏好") }
+                    }
+                    if (!home.offline) TextButton({ personal = true }, Modifier.fillMaxWidth()) {
+                        AccountAvatar(reader, accountInfo?.avatar, home.member.name, 38)
+                        Text("个人资料与安全", Modifier.padding(start = 12.dp))
                     }
                     Box(Modifier.weight(1f)) { account() }
                     TextButton({ trash = true }, Modifier.fillMaxWidth(), enabled = !home.offline) {

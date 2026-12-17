@@ -48,6 +48,7 @@ class JournalDeviceTest {
         }.build())
         val reader = JournalReader(context, -95, api, "fixture", db)
         val queue = Outbox(context, -95, tasks.pending()) { _, _, _ -> }
+        val attached = androidx.compose.runtime.mutableStateOf(true)
         try {
             db.journal().replace(listOf(parseEntry(JSONObject(text)).entry))
             runBlocking {
@@ -55,7 +56,7 @@ class JournalDeviceTest {
                 queue.enqueue(Draft(text = "路过公园，银杏叶落了一地。"), context.cacheDir)
             }
             val home = Screen.Home(Member(-95, "测试"), null, null, offline = true)
-            compose.setContent { LumoTheme { JournalPage(home, reader, {}, outbox = queue) {} } }
+            compose.setContent { if (attached.value) LumoTheme { JournalPage(home, reader, {}, outbox = queue) {} } }
             compose.waitUntil(8000) { compose.onAllNodesWithText("待同步 2 条").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("离线浏览 · 仅显示本机缓存").assertIsDisplayed()
             compose.onNodeWithText("风小了，走路回家。").assertIsDisplayed()
@@ -66,8 +67,11 @@ class JournalDeviceTest {
             compose.onNodeWithText("移除本机待发记录？").assertIsDisplayed()
             compose.onNode(hasText("移除") and hasAnyAncestor(isDialog())).performClick()
             compose.waitUntil(5000) { tasks.pending().all(-95).size == 1 }
+            compose.waitUntil(5000) { compose.onAllNodesWithText("立即重试").fetchSemanticsNodes().size == 1 }
             assertTrue(calls.isEmpty())
         } finally {
+            compose.runOnIdle { attached.value = false }
+            compose.waitForIdle()
             reader.close()
             tasks.close()
         }
@@ -155,7 +159,7 @@ class JournalDeviceTest {
                 compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
             }
             waitFor("早晨的第一缕光")
-            compose.onNodeWithText("照片").performClick()
+            compose.onNode(hasText("照片") and isSelectable()).performClick()
             compose.onNodeWithText("  2 张").assertExists()
             compose.onNodeWithText("2026 年 12 月").assertExists()
             compose.onNodeWithText("1 条 · 2 张").assertExists()
@@ -206,18 +210,20 @@ class JournalDeviceTest {
                 .message("fixture").body(json.toResponseBody()).build()
         }.build()
         val reader = JournalReader(context,-116,LumoApi(transport=client),"fixture",db)
+        val attached = androidx.compose.runtime.mutableStateOf(true)
         fun waitFor(label: String) = compose.waitUntil(10000) {
             compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
         }
         fun click(label: String) = compose.onNodeWithText(label).performClick()
         try {
-            compose.setContent { LumoTheme { JournalPage(Screen.Home(Member(-116,"测试"),null,null),reader,{},outbox=queue) {} } }
+            compose.setContent { if (attached.value) LumoTheme { JournalPage(Screen.Home(Member(-116,"测试"),null,null),reader,{},outbox=queue) {} } }
             waitFor("早晨的第一缕光")
             click("早晨的第一缕光")
             waitFor("管理照片 · 2 张")
             click("管理照片 · 2 张")
             click("设为封面")
-            compose.waitUntil(8000) { PhotoOrders(context,-116).applyTo(original).photos.first().id == 9L }
+            compose.waitUntil(8000) { runBlocking { reader.local().single().photos.first().id == 9L } }
+            assertEquals(9L, PhotoOrders(context,-116).applyTo(original).photos.first().id)
             assertEquals(9L,runBlocking { reader.refresh().single().photos.first().id })
             assertEquals(8L,PhotoOrders(context,-117).applyTo(original).photos.first().id)
             compose.onAllNodesWithText("移除照片")[0].performClick()
@@ -229,9 +235,75 @@ class JournalDeviceTest {
             assertEquals(1,removed.size)
             assertEquals(8L,db.journal().entries().single().photos.single().id)
         } finally {
+            compose.runOnIdle { attached.value = false }
+            compose.waitForIdle()
             reader.close()
             tasks.close()
         }
+    }
+
+    private val accountJson = """{"id":77,"username":"lin","email":"lin@example.org","nickname":"初夏","role":"user","created_at":"2026-01-01T00:00:00","is_active":true}"""
+
+    @Test fun profileNicknameResetAndPasswordConfirmation() {
+        val calls = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            check(req.header("Authorization") == "Bearer fixture")
+            val path = req.url.encodedPath
+            calls.add(req.method + " " + path)
+            val code = when {
+                path.endsWith("/password") && calls.count { it.endsWith("/password") } == 1 -> 400
+                path.endsWith("/password") || req.method == "DELETE" -> 204
+                else -> 200
+            }
+            val json = when {
+                code != 200 -> ""
+                path == "/api/entries" -> """{"items":[],"total":0}"""
+                calls.contains("PATCH /api/auth/me") -> accountJson.replace("初夏","海风")
+                else -> accountJson
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
+                .body(json.toResponseBody()).build()
+        }.build()
+        val reader = JournalReader(context,77,LumoApi(transport=client),"fixture",memory())
+        var signedOut = false
+        fun waitFor(label: String) = compose.waitUntil(10000) {
+            compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun click(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
+        try {
+            compose.setContent { LumoTheme {
+                JournalPage(Screen.Home(Member(77,"初夏"),null,null),reader,{error("expired")},
+                    passwordChanged = { signedOut = true }) {}
+            } }
+            compose.onNodeWithText("我的").performClick()
+            compose.onNodeWithText("个人资料与安全").performClick()
+            waitFor("初夏")
+            click("修改昵称")
+            compose.onNode(hasSetTextAction()).performTextReplacement("海风")
+            compose.onNodeWithText("保存昵称").performClick()
+            waitFor("昵称已保存")
+            compose.onNodeWithText("海风").assertExists()
+            click("恢复默认头像")
+            compose.onNodeWithText("取消").performClick()
+            assertFalse(calls.any { it.startsWith("DELETE") })
+            click("恢复默认头像")
+            compose.onNodeWithText("确认恢复").performClick()
+            waitFor("头像已更新")
+            click("修改密码")
+            repeat(2) { pass ->
+                listOf("oldpass","newpass","newpass").forEachIndexed { i, value ->
+                    compose.onAllNodes(hasSetTextAction())[i].performScrollTo().performTextReplacement(value)
+                }
+                click("提交修改")
+                compose.onNodeWithText("确认修改").performClick()
+                if (pass == 0) {
+                    waitFor("当前密码不正确，密码未修改")
+                    assertFalse(signedOut)
+                }
+            }
+            compose.waitUntil(8000) { signedOut }
+        } finally { reader.close() }
     }
 
     @Test fun passwordDeletionAndIndependentAdminRecovery() {
@@ -256,7 +328,7 @@ class JournalDeviceTest {
                     """{"id":2,"status":"deleted"}"""
                 }
                 "/api/auth/me" -> if (auth == "Bearer admin") """{"role":"admin","is_active":true}"""
-                    else """{"id":77,"nickname":"测试","is_active":true}"""
+                    else accountJson
                 "/api/auth/login" -> """{"access_token":"admin"}"""
                 "/api/admin/entries" -> if (deleted.get()) {
                     val row = JSONObject(text).put("status","deleted").put("user_id",77).put("media_count",0)
@@ -333,6 +405,7 @@ class JournalDeviceTest {
                     hidden.set(true)
                     """{"id":2,"status":"hidden"}"""
                 }
+                "/api/auth/me" -> accountJson.replace("77","-96")
                 "/api/settings/stats" -> """{"hidden_count":${if (hidden.get()) 1 else 0}}"""
                 "/api/settings/export" -> {
                     check(request.url.queryParameter("format") == "json")
@@ -398,6 +471,7 @@ class JournalDeviceTest {
             calls.add(req.method + " " + req.url.encodedPath)
             val body = when (req.url.encodedPath) {
                 "/api/entries" -> """{"items":[],"total":0}"""
+                "/api/auth/me" -> accountJson.replace("77","-94")
                 "/api/settings" -> """{"compose_draft":true}"""
                 "/api/reports" -> if (req.url.queryParameter("before_id") == null)
                     """[{"id":9,"kind":"daily","period_start":"2026-06-02T16:00:00","status":"done","content_md":"湖边散步"}]"""

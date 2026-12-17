@@ -259,6 +259,53 @@ internal class LumoApi(
         return call("/auth/login", body = body).getString("access_token").also { require(it.isNotBlank()) }
     }
 
+    private fun profileResult(user: JSONObject, owner: Long): AccountProfile {
+        check(user.getLong("id") == owner && user.getBoolean("is_active"))
+        val path = "/api/avatars/$owner"
+        val avatar = if (user.isNull("avatar_url")) null else user.getString("avatar_url").let { relative ->
+            val url = base.toHttpUrl().resolve(relative)
+            if (relative.startsWith("$path?") && url?.encodedPath == path) url.toString() else null
+        }
+        return AccountProfile(
+            if (user.isNull("username")) "" else user.getString("username"),
+            user.getString("email"), user.getString("nickname"), user.getString("role"),
+            user.getString("created_at").take(10), avatar
+        )
+    }
+
+    fun profile(token: String, owner: Long) = profileResult(call("/auth/me", token), owner)
+
+    fun nickname(token: String, owner: Long, value: String): AccountProfile {
+        require(value.trim().codePointsCount() in 1..24)
+        val body = JSONObject().put("nickname", value.trim()).toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url("$base/auth/me").header("Authorization", "Bearer $token")
+            .patch(body).build()
+        return profileResult(execute(request), owner)
+    }
+
+    fun avatar(token: String, owner: Long, file: File, mime: String): AccountProfile {
+        val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("file", "avatar", file.asRequestBody(mime.toMediaType())).build()
+        val request = Request.Builder().url("$base/auth/me/avatar").header("Authorization", "Bearer $token")
+            .post(form).build()
+        return profileResult(execute(request, uploads), owner)
+    }
+
+    fun resetAvatar(token: String) {
+        val request = Request.Builder().url("$base/auth/me/avatar").header("Authorization", "Bearer $token")
+            .delete().build()
+        responseText(request)
+    }
+
+    fun changePassword(token: String, old: String, next: String) {
+        require(old.isNotEmpty() && next.codePointsCount() in 6..128 && old != next)
+        val body = JSONObject().put("old_password",old).put("new_password",next)
+            .toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url("$base/auth/me/password").header("Authorization", "Bearer $token")
+            .post(body).build()
+        responseText(request)
+    }
+
     fun me(token: String): Member {
         val user = call("/auth/me", token)
         if (!user.getBoolean("is_active")) throw ApiFailure(403)

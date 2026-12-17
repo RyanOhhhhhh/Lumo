@@ -25,7 +25,7 @@ internal data class DeletedRow(val id: Long, val owner: Long, val name: String, 
 internal data class TrashPage(val rows: List<DeletedRow>, val total: Int)
 
 @Composable
-private fun SecretField(value: String, label: String, busy: Boolean, update: (String) -> Unit) {
+internal fun SecretField(value: String, label: String, busy: Boolean, update: (String) -> Unit) {
     OutlinedTextField(value, update, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
         label = { Text(label) }, visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))

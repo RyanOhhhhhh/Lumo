@@ -96,7 +96,8 @@ class MainActivity : FragmentActivity() {
                     }
                     if (editor.visible) EditorPage(editor, actions)
                     else JournalPage(home, reader, model::expired, editor::open, editor.outbox,
-                        reconnect = model::refresh, synced = { model.refreshTotals(editor.user) }, editor = editor) {
+                        reconnect = model::refresh, synced = { model.refreshTotals(editor.user) }, editor = editor,
+                        renamed = model::renamed, passwordChanged = model::passwordChanged) {
                         LumoPage(home, model.busy, model.connection,
                             model::check, model::login, model::refresh, model::logout)
                     }
@@ -184,6 +185,20 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
         }
         if (reconnect && screen === home) refresh()
     }
+    fun passwordChanged() = run(lock = true) { session.logout("密码已修改，请使用新密码重新登录") }
+
+    fun renamed(member: Member) {
+        val current = screen as? Screen.Home ?: return
+        if (current.member.id != member.id || current.offline || current.member == member) return
+        screen = current.copy(member = member)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val token = tokens.read() ?: return@runCatching
+                if (identity.member(token)?.id == member.id) identity.bind(token, member)
+            }
+        }
+    }
+
     fun logout() = run(lock = true) { session.logout() }
     fun expired() = run(lock = true) { session.logout("登录已失效，请重新登录") }
 

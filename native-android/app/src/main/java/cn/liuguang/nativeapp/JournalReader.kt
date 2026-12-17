@@ -9,10 +9,30 @@ import kotlinx.coroutines.sync.withLock
 import java.io.Closeable
 
 internal class JournalReader(
-    context: Context, userId: Long, private val api: LumoApi, private val token: String,
+    context: Context, private val userId: Long, private val api: LumoApi, private val token: String,
     private val db: JournalDb = JournalDb.open(context, userId)
 ) : Closeable {
     private val dao = db.journal()
+    private val app = context.applicationContext
+    suspend fun profile() = withContext(Dispatchers.IO) { api.profile(token, userId) }
+    suspend fun nickname(name: String) = withContext(Dispatchers.IO) { api.nickname(token, userId, name) }
+    suspend fun changePassword(old: String, next: String) = withContext(Dispatchers.IO) {
+        api.changePassword(token, old, next)
+    }
+    suspend fun avatar(uri: android.net.Uri?) = withContext(Dispatchers.IO) {
+        if (uri == null) {
+            api.resetAvatar(token)
+            api.profile(token, userId)
+        } else {
+            val files = DraftFiles(app, userId, false)
+            val photo = files.importUri(uri)
+            val file = photo.file(files.dir)
+            try {
+                ensureActive()
+                api.avatar(token, userId, file, photo.mime)
+            } finally { file.delete() }
+        }
+    }
     private val orders = PhotoOrders(context, userId)
     private val updates = Mutex()
     private val loads = Array(12) { Mutex() }
