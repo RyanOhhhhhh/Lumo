@@ -277,6 +277,8 @@ class JournalDeviceTest {
                     passwordChanged = { signedOut = true }) {}
             } }
             compose.onNodeWithText("我的").performClick()
+            compose.onNodeWithText("我的").assertIsSelected()
+            preview("hub")
             compose.onNodeWithText("个人资料与安全").performClick()
             waitFor("初夏")
             click("修改昵称")
@@ -486,7 +488,8 @@ class JournalDeviceTest {
         }
         try {
             compose.setContent { LumoTheme { JournalPage(Screen.Home(Member(-94,"示例"),null,null),reader,{}) {} } }
-            compose.onNodeWithText("总结").performScrollTo().performClick()
+            compose.onNodeWithText("总结").assertIsDisplayed().performClick()
+            compose.onNodeWithText("总结").assertIsSelected()
             waitFor("湖边散步")
             assertEquals(1, calls.count { it == "GET /api/reports" })
             compose.onNodeWithText("查看往期").performClick()
@@ -518,10 +521,11 @@ class JournalDeviceTest {
             compose.onNodeWithText("$year 年").performClick()
             compose.onNodeWithText("11 月").assertExists()
             compose.onNodeWithText("$year 年").performClick()
-            compose.onNodeWithText("搜索").performScrollTo().performClick()
+            compose.onNodeWithText("搜索").assertIsDisplayed().performClick()
             compose.onNode(hasSetTextAction()).performTextInput("走路 $year")
             compose.onNodeWithText("风小了，走路回家。").assertExists()
-            compose.onNodeWithText("时间轴").performScrollTo().performClick()
+            compose.onNodeWithText("时间轴").assertIsDisplayed().performClick()
+            compose.onNodeWithText("时间轴").assertIsSelected()
             compose.onNodeWithText("11 月").assertDoesNotExist()
         } finally { reader.close() }
     }

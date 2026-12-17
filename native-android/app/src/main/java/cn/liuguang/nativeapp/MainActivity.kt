@@ -98,8 +98,7 @@ class MainActivity : FragmentActivity() {
                     else JournalPage(home, reader, model::expired, editor::open, editor.outbox,
                         reconnect = model::refresh, synced = { model.refreshTotals(editor.user) }, editor = editor,
                         renamed = model::renamed, passwordChanged = model::passwordChanged) {
-                        LumoPage(home, model.busy, model.connection,
-                            model::check, model::login, model::refresh, model::logout)
+                        ProfileActions(model::refresh, model::logout)
                     }
                 } else {
                     LumoPage(model.screen, model.busy, model.connection,

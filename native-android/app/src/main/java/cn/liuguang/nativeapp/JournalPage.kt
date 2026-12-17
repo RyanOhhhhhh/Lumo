@@ -57,6 +57,7 @@ internal fun JournalPage(
     var message by remember(reader) { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
     var tab by remember(reader) { mutableIntStateOf(0) }
+    var beforeSearch by remember(reader) { mutableIntStateOf(0) }
     val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val camera = remember(reader) { MapCamera() }
     val photos = remember(entries) { entries.filter { it.photos.isNotEmpty() } }
@@ -149,20 +150,42 @@ internal fun JournalPage(
             }
             profile -> {
                 BackHandler { profile = false }
-                Column(Modifier.safeDrawingPadding()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.safeDrawingPadding().fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth()
+                        .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
                         TextButton({ profile = false }) { Text("‹  返回时光") }
-                        TextButton({ hidden = true }, enabled = !home.offline) { Text("已隐藏") }
-                        TextButton({ preferences = true }, enabled = !home.offline) { Text("记录偏好") }
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                            .background(colors.primary.copy(.06f)).clickable(enabled = !home.offline) { personal = true }
+                            .padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AccountAvatar(reader, accountInfo?.avatar, home.member.name, 54)
+                            Column(Modifier.weight(1f).padding(12.dp)) {
+                                Text(home.member.name, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (home.offline) "离线浏览" else "个人资料与安全", color = colors.primary, fontSize = 13.sp)
+                            }
+                            Lake(Modifier.fillMaxWidth(.32f).aspectRatio(1.6f))
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        JournalStats(home)
+                        Spacer(Modifier.height(16.dp))
+                        Column(Modifier.clip(RoundedCornerShape(22.dp)).background(colors.surface)) {
+                            listOf("记录偏好", "已隐藏", "回收站 · 管理员登录").forEachIndexed { index, title ->
+                                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.outlineVariant.copy(.55f))
+                                Row(Modifier.fillMaxWidth().clickable(enabled = !home.offline) {
+                                    when (index) {
+                                        0 -> preferences = true
+                                        1 -> hidden = true
+                                        else -> trash = true
+                                    }
+                                }.padding(18.dp, 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(title, Modifier.weight(1f), color = if (home.offline) colors.onSurfaceVariant else colors.onSurface)
+                                    Text("›", fontSize = 20.sp, color = colors.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        account()
                     }
-                    if (!home.offline) TextButton({ personal = true }, Modifier.fillMaxWidth()) {
-                        AccountAvatar(reader, accountInfo?.avatar, home.member.name, 38)
-                        Text("个人资料与安全", Modifier.padding(start = 12.dp))
-                    }
-                    Box(Modifier.weight(1f)) { account() }
-                    TextButton({ trash = true }, Modifier.fillMaxWidth(), enabled = !home.offline) {
-                        Text("回收站 · 管理员登录")
-                    }
+                    JournalNav(5) { if (it != 5) { tab = it; profile = false } }
                 }
             }
             selected != null -> DetailPage(selected, reader, expired, { selection = null }, home.offline,
@@ -185,7 +208,9 @@ internal fun JournalPage(
                     message = "这条记录已不可见"
                 }
             }
-            else -> Box(Modifier.safeDrawingPadding()) {
+            else -> Column(Modifier.safeDrawingPadding().fillMaxSize()) {
+                BackHandler(tab == 4) { tab = beforeSearch }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (choosing) {
                     MonthPicker(grouped, { choosing = false }) { month ->
@@ -210,14 +235,8 @@ internal fun JournalPage(
                     if (tab == 0 && entries.isNotEmpty()) TextButton({ choosing = true }) { Text("年月") }
                     if (home.offline) TextButton(reconnect) { Text("重连") }
                     else if (tab != 3) TextButton({ revision++ }, enabled = !syncing) { Text(if (syncing) "更新中" else "刷新") }
-                    FilledTonalButton({ profile = true }, colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = colors.primary.copy(alpha = .1f), contentColor = colors.primary),
-                        contentPadding = PaddingValues(horizontal = 16.dp)) { Text("我的") }
-                }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("时间轴", "照片", "足迹", "总结", "搜索").forEachIndexed { index, title ->
-                        FilterChip(tab == index, { tab = index }, { Text(title) })
-                    }
+                    if (tab == 4) TextButton({ tab = beforeSearch }) { Text("返回") }
+                    else TextButton({ beforeSearch = tab; tab = 4 }) { Text("搜索") }
                 }
                 QueueBanner(rows) { showQueue = true }
                 if (home.offline) Text("离线浏览 · 仅显示本机缓存", Modifier.padding(6.dp), color = colors.onSurfaceVariant)
@@ -257,6 +276,8 @@ internal fun JournalPage(
                     containerColor = colors.primary, contentColor = colors.onPrimary,
                     icon = { Text("＋", fontSize = 22.sp) }, text = { Text("记一笔", fontSize = 16.sp) }
                 )
+                }
+                JournalNav(tab) { if (it == 5) profile = true else tab = it }
             }
         }
     }
@@ -381,10 +402,12 @@ private fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modifi
     val colors = MaterialTheme.colorScheme
     Surface(onClick = open, modifier = modifier, shape = RoundedCornerShape(20.dp), color = colors.surface,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .65f))) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(entry.localTime.format(clockFormat), fontSize = 14.sp, color = colors.primary, fontWeight = FontWeight.Bold)
-                s.mood?.let { Text(it.moodLabel(), Modifier.padding(start = 10.dp), fontSize = 13.sp,
+                Spacer(Modifier.width(10.dp))
+                s.mood?.let { Text(it.moodLabel(), Modifier.background(colors.tertiary.copy(.09f), CircleShape)
+                    .padding(horizontal = 9.dp, vertical = 2.dp), fontSize = 13.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant) }
             }
             if (s.content.isNotBlank()) Text(s.content, maxLines = 4, overflow = TextOverflow.Ellipsis,
@@ -407,8 +430,13 @@ private fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modifi
                     }
                 }
             }
-            s.place?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                fontSize = 13.sp, color = colors.onSurfaceVariant) }
+            s.place?.let {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    JournalGlyph(2, colors.tertiary, Modifier.size(15.dp))
+                    Text(it, Modifier.padding(start = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = 13.sp, color = colors.onSurfaceVariant)
+                }
+            }
         }
     }
 }

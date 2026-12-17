@@ -44,11 +44,13 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
     val months = remember(photos) { photos.groupBy { java.time.YearMonth.from(it.localTime) } }
     val palette = listOf(Color(0xffc26743), Color(0xff308777), Color(0xff7666ad), Color(0xffb78328))
     LazyVerticalGrid(GridCells.Adaptive(106.dp), state = state, contentPadding = PaddingValues(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         months.forEach { (month, records) ->
             item("month-$month", span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.padding(6.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(month.format(DateTimeFormatter.ofPattern("yyyy 年 M 月")), Modifier.weight(1f))
+                    Box(Modifier.size(4.dp, 18.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
+                    Text(month.format(DateTimeFormatter.ofPattern("yyyy 年 M 月")), Modifier.weight(1f).padding(start = 9.dp),
+                        fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                     Text("${records.size} 条 · ${records.sumOf { it.photos.size }} 张",
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -57,7 +59,7 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
                 val tint = palette[index % palette.size]
                 val count = entry.photos.size
                 items(count, key = { entry.photos[it].id }) { i ->
-                    Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(9.dp)).clickable { open(entry) }) {
+                    Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { open(entry) }) {
                         Cover(entry.photos[i], reader, revision, "${entry.localTime.toLocalDate()} 的照片")
                         if (count > 1) {
                             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(tint))

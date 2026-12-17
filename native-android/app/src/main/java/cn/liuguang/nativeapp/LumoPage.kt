@@ -148,8 +148,14 @@ private fun SignInForm(error: String?, busy: Boolean, login: (String, String) ->
 
 @Composable
 private fun Overview(home: Screen.Home, refresh: () -> Unit, logout: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
     Heading("你好，${home.member.name}", "我的留光")
+    JournalStats(home)
+    ProfileActions(refresh, logout)
+}
+
+@Composable
+internal fun JournalStats(home: Screen.Home) {
+    val colors = MaterialTheme.colorScheme
     home.totals?.let { stats ->
         Row(Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(22.dp))
             .padding(vertical = 24.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -163,6 +169,10 @@ private fun Overview(home: Screen.Home, refresh: () -> Unit, logout: () -> Unit)
         }
     }
     home.warning?.let { Text(it, color = colors.error) }
+}
+
+@Composable
+internal fun ProfileActions(refresh: () -> Unit, logout: () -> Unit) {
     Spacer(Modifier.height(24.dp))
     Action("刷新概览", refresh)
     TextButton(logout, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("退出登录") }
