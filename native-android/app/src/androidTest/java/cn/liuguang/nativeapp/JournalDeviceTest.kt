@@ -3,6 +3,7 @@ package cn.liuguang.nativeapp
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.room.Room
@@ -186,6 +187,94 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun storageClearsOnlyCurrentThumbnails() {
+        val db = memory()
+        val entry = parseEntry(JSONObject(item)).entry
+        db.journal().replace(listOf(entry))
+        db.journal().put(Thumbnail(8, byteArrayOf(1,2,3)))
+        val reader = JournalReader(context, -175, LumoApi(), "fixture", db)
+        val draft = DraftFiles(context, -175, true)
+        val queue = context.noBackupFilesDir.resolve("$HOST--175-outbox").apply { mkdirs() }
+        val sample = java.io.File.createTempFile("queued", ".jpg", queue).apply { writeText("pending") }
+        val note = Draft(text = "草稿保留")
+        draft.save(note)
+        try {
+            val usage = runBlocking { reader.storage() }
+            assertEquals(3L, usage.thumbnails)
+            assertTrue(usage.drafts > 0 && usage.queued >= 7)
+            compose.setContent { LumoTheme { DataPage(reader, true, {}, {}) } }
+            compose.waitUntil(8000) { compose.onAllNodesWithText("缩略图 · 1 张").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("JSON · 适合数据迁移").assertIsNotEnabled()
+            preview("storage")
+            compose.onNodeWithText("清除缩略图").performClick()
+            compose.onNodeWithText("取消").performClick()
+            assertEquals(1, db.journal().thumbnailCount())
+            compose.onNodeWithText("清除缩略图").performClick()
+            compose.onNodeWithText("确认清除").performClick()
+            compose.waitUntil(8000) { compose.onAllNodesWithText("缩略图 · 0 张").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(0L, db.journal().thumbnailBytes())
+            assertEquals(entry, db.journal().entries().single())
+            assertEquals(note, draft.load())
+            assertEquals("pending", sample.readText())
+        } finally { sample.delete(); draft.clear(note); reader.close() }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun signedUpgradeAcceptsTheNativeBuildOnly() {
+        val pm = context.packageManager
+        val flags = if (android.os.Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            else android.content.pm.PackageManager.GET_SIGNATURES
+        val installed = pm.getPackageInfo(context.packageName, flags)
+        val candidate = requireNotNull(pm.getPackageArchiveInfo(context.applicationInfo.sourceDir, flags))
+        installed.versionName = "0.14.0"
+        if (android.os.Build.VERSION.SDK_INT >= 28) installed.longVersionCode = 16L else installed.versionCode = 16
+        checkUpgrade(installed, candidate, BuildConfig.VERSION_NAME)
+        assertTrue(runCatching { checkUpgrade(installed, candidate, "1.0.0") }.isFailure)
+        val unrelated = pm.getPackageInfo("android", flags)
+        installed.packageName = unrelated.packageName
+        assertTrue(runCatching { checkUpgrade(installed, candidate, BuildConfig.VERSION_NAME) }.isFailure)
+        unrelated.packageName = candidate.packageName
+        unrelated.versionName = "0.14.0"
+        if (android.os.Build.VERSION.SDK_INT >= 28) unrelated.longVersionCode = 16L else unrelated.versionCode = 16
+        assertTrue(runCatching { checkUpgrade(unrelated, candidate, BuildConfig.VERSION_NAME) }.isFailure)
+    }
+
+    @Test fun nativeUpdatesRejectInvalidPackagesAndDoNotSendAccount() {
+        val log = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            check(request.header("Authorization") == null && request.url.host == HOST)
+            log.add(request.url.encodedPath)
+            val reply = if (request.url.encodedPath.endsWith(".txt")) "1.2.3\n" else "not an APK"
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(reply.toResponseBody()).build()
+        }.build()
+        val updater = NativeUpdate(client)
+        val dir = context.cacheDir.resolve("native-updates")
+        val before = dir.listFiles().orEmpty().toSet()
+        runBlocking {
+            assertEquals("1.2.3", updater.latest())
+            assertTrue(runCatching { updater.download(context, "1.2.3") {} }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { updater.download(context, "0.1.0") {} }.isFailure)
+        }
+        assertEquals(before, dir.listFiles().orEmpty().toSet())
+        assertEquals(listOf("/download/native-version.txt","/download/liuguang-native-1.2.3-debug.apk"), log)
+        val same = java.io.File(context.applicationInfo.sourceDir)
+        assertTrue(runCatching { verifyUpdate(context, same, BuildConfig.VERSION_NAME) }.isFailure)
+        val sample = java.io.File.createTempFile("fixture", ".apk", dir)
+        try {
+            val intent = installer(context, sample)
+            assertEquals("content", intent.data?.scheme)
+            assertEquals("application/vnd.android.package-archive", intent.type)
+            assertEquals(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION, intent.flags)
+        } finally { sample.delete() }
+        compose.setContent { LumoTheme { AboutPage {} } }
+        compose.onNodeWithText("当前版本  " + BuildConfig.VERSION_NAME).assertExists()
+        preview("about")
+        compose.onNodeWithText("查看往期版本").performScrollTo().performClick()
+        compose.onNodeWithText("0.9.0").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun coverSurvivesRefreshAndDeletionRequiresConfirmation() {
         val removed = CopyOnWriteArrayList<String>()
         val db = memory()
@@ -221,6 +310,19 @@ class JournalDeviceTest {
             click("早晨的第一缕光")
             waitFor("管理照片 · 2 张")
             click("管理照片 · 2 张")
+            val cards = compose.onNodeWithTag("photo-order")
+            cards.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * .20f, 62.dp.toPx())) }
+            compose.mainClock.advanceTimeBy(850)
+            compose.onNodeWithText("移至第 1 张").assertExists()
+            cards.performTouchInput {
+                repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(0f, 15.dp.toPx()), 20) }
+            }
+            compose.onNodeWithText("移至第 2 张").assertExists()
+            preview("reorder")
+            cards.performTouchInput { up() }
+            compose.waitUntil(8000) { runBlocking { reader.local().single().photos.first().id == 9L } }
+            compose.onAllNodesWithText("下移")[0].performClick()
+            compose.waitUntil(8000) { runBlocking { reader.local().single().photos.first().id == 8L } }
             click("设为封面")
             compose.waitUntil(8000) { runBlocking { reader.local().single().photos.first().id == 9L } }
             assertEquals(9L, PhotoOrders(context,-116).applyTo(original).photos.first().id)

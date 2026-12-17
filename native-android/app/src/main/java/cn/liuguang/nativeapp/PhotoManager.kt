@@ -7,6 +7,15 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -106,13 +115,61 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
             }, enabled = !busy) { Text("追加照片") }
         }
         Text("管理照片 · ${photos.size} 张", style = MaterialTheme.typography.headlineSmall)
-        Text("排序与封面自动保存在本机。追加和删除会同步到所有设备。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("长按照片卡片上下拖动，松手排序。首张为封面。顺序仅保存在本机，追加与删除会同步。", color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (photos.size == 1 && entry.story.content.isBlank()) Text("仅有一张照片，请先添加正文再删除。")
-        LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
+        var dragging by remember(photos) { mutableIntStateOf(-1) }
+        var finger by remember { mutableFloatStateOf(0f) }
+        fun destination(): Int = list.layoutInfo.visibleItemsInfo.minByOrNull {
+            kotlin.math.abs(it.offset + it.size / 2f - finger)
+        }?.index ?: dragging
+        val targetIndex by remember(list, photos) { derivedStateOf { if (dragging < 0) -1 else destination() } }
+        val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
+        val nearEdge by remember(list, photos, edge) { derivedStateOf {
+            dragging >= 0 && (finger < edge || finger > list.layoutInfo.viewportEndOffset - edge)
+        } }
+        LaunchedEffect(nearEdge) {
+            if (nearEdge) while (isActive) {
+                withFrameNanos { }
+                val delta = when {
+                    finger < edge -> finger - edge
+                    finger > list.layoutInfo.viewportEndOffset - edge -> finger - list.layoutInfo.viewportEndOffset + edge
+                    else -> 0f
+                }
+                if (delta != 0f) list.scrollBy(delta.coerceIn(-edge, edge) * .15f)
+            }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+        LazyColumn(Modifier.fillMaxSize().testTag("photo-order").pointerInput(photos, busy) {
+            if (!busy && photos.size > 1) awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                finger = press.position.y
+                dragging = list.layoutInfo.visibleItemsInfo.firstOrNull {
+                    finger >= it.offset && finger < it.offset + it.size
+                }?.index ?: return@awaitEachGesture
+                try {
+                    // Once held, claim movement before the list recognizer can start scrolling.
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.singleOrNull() ?: break
+                        if (change.id != press.id || change.isConsumed) break
+                        finger = change.position.y
+                        change.consume()
+                        if (!change.pressed) {
+                            val to = destination()
+                            if (to in photos.indices && dragging != to) move(dragging, to)
+                            break
+                        }
+                    }
+                } finally { dragging = -1 }
+            }
+        }, state = list, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
             itemsIndexed(photos, key = { _, photo -> photo.id }) { index, photo ->
-                Card(Modifier.fillMaxWidth()) {
+                val motion = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
+                Card(motion.fillMaxWidth().graphicsLayer { alpha = if (dragging == index) .45f else 1f },
+                    border = if (targetIndex == index) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null) {
                     Column(Modifier.padding(10.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Preview(reader, photo, Modifier.size(98.dp))
@@ -132,6 +189,17 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
                     }
                 }
             }
+        }
+        if (dragging in photos.indices) {
+            Surface(Modifier.align(Alignment.TopCenter).offset {
+                IntOffset(0, (finger - 42.dp.toPx()).toInt().coerceAtLeast(0))
+            }, shape = RoundedCornerShape(16.dp), shadowElevation = 6.dp) {
+                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Preview(reader, photos[dragging], Modifier.size(68.dp))
+                    Text("移至第 ${targetIndex+1} 张", Modifier.padding(horizontal = 12.dp))
+                }
+            }
+        }
         }
     }
 }

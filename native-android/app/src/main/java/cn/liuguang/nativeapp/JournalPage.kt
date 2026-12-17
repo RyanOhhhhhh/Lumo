@@ -81,6 +81,8 @@ internal fun JournalPage(
     val closedYears = grouped.keys.filter { yearOverrides[it] ?: (it != year) }
     var preferences by remember(reader) { mutableStateOf(false) }
     var display by remember(reader) { mutableStateOf(false) }
+    var storage by remember(reader) { mutableStateOf(false) }
+    var about by remember(reader) { mutableStateOf(false) }
     var personal by remember(reader) { mutableStateOf(false) }
     var accountInfo by remember(reader) { mutableStateOf<AccountProfile?>(null) }
     LaunchedEffect(profile, personal, reader) {
@@ -152,6 +154,8 @@ internal fun JournalPage(
                 accountInfo = info
                 renamed(Member(home.member.id, info.name))
             }
+            storage -> DataPage(reader, home.offline, expired) { storage = false }
+            about -> AboutPage { about = false }
             display -> DisplayPage { display = false }
             preferences -> PreferencePage(reader, editor, expired) { preferences = false }
             hidden -> HiddenPage(reader, expired, { hidden = false }) { restored ->
@@ -180,15 +184,18 @@ internal fun JournalPage(
                         JournalStats(home)
                         Spacer(Modifier.height(16.dp))
                         Column(Modifier.clip(RoundedCornerShape(22.dp)).background(colors.surface)) {
-                            listOf("记录偏好", "外观与阅读", "已隐藏", "回收站 · 管理员登录").forEachIndexed { index, title ->
+                            listOf("记录偏好", "外观与阅读", "已隐藏", "回收站 · 管理员登录",
+                                "存储与导出", "关于留光与更新").forEachIndexed { index, title ->
                                 if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.outlineVariant.copy(.55f))
-                                val available = index == 1 || !home.offline
+                                val available = index == 1 || index >= 4 || !home.offline
                                 Row(Modifier.fillMaxWidth().clickable(enabled = available) {
                                     when (index) {
                                         0 -> preferences = true
                                         1 -> display = true
                                         2 -> hidden = true
-                                        else -> trash = true
+                                        3 -> trash = true
+                                        4 -> storage = true
+                                        5 -> about = true
                                     }
                                 }.padding(18.dp, 15.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(title, Modifier.weight(1f), color = if (available) colors.onSurface else colors.onSurfaceVariant)

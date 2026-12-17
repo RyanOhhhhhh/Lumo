@@ -47,6 +47,9 @@ class MainActivity : FragmentActivity() {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
             shareDir.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+            cacheDir.resolve("native-updates").listFiles()?.filter {
+                it.isFile && it.name.endsWith(".apk") && it.lastModified() < cutoff
+            }?.forEach { it.delete() }
         }
         prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {

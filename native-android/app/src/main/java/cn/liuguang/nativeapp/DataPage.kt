@@ -1,0 +1,119 @@
+package cn.liuguang.nativeapp
+
+import android.net.Uri
+import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.*
+import java.time.LocalDate
+
+internal data class StorageUsage(val count: Int, val thumbnails: Long, val drafts: Long, val queued: Long)
+
+@Composable
+internal fun ToolPage(title: String, back: () -> Unit, busy: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    BackHandler { if (!busy) back() }
+    Column(Modifier.safeDrawingPadding().fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 580.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton(back, enabled = !busy) { Text("‹  返回我的") }
+            Text(title, style = MaterialTheme.typography.headlineSmall)
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun ToolCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+@Composable
+internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Unit, back: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var usage by remember(reader) { mutableStateOf<StorageUsage?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    fun read(clear: Boolean) {
+        busy = true
+        scope.launch {
+            try {
+                if (clear) reader.clearThumbnails()
+                usage = reader.storage()
+                status = if (clear) "已清除缩略图，联网浏览时会重新加载。" else ""
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status = "暂时无法访问本机缓存，请重试。" }
+            finally { busy = false }
+        }
+    }
+    LaunchedEffect(reader) { read(false) }
+    fun export(format: String, uri: Uri?) {
+        if (uri == null) return
+        busy = true
+        status = "正在导出，请稍候…"
+        scope.launch {
+            try {
+                reader.exportRecords(format, uri)
+                status = "已导出到所选位置，请妥善保管。"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (e.needsLogin()) expired()
+                else status = "导出失败，所选文件可能不完整。请检查网络和存储空间后重新导出。"
+            } finally { busy = false }
+        }
+    }
+    val json = rememberLauncherForActivityResult(CreateDocument("application/json")) { export("json", it) }
+    val md = rememberLauncherForActivityResult(CreateDocument("text/markdown")) { export("md", it) }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text("清除本账号的缩略图？") },
+        text = { Text("重新联网加载前，离线时将看不到这些缩略图。记录、原图、照片顺序、草稿和待同步文件都会保留。") },
+        dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
+        confirmButton = { TextButton({ confirm = false; read(true) }) { Text("确认清除") } })
+    ToolPage("存储与导出", back, busy) {
+        ToolCard {
+            Text("本机 · 当前账号", style = MaterialTheme.typography.titleMedium)
+            usage?.let { data ->
+                for ((label, size) in listOf("缩略图 · ${data.count} 张" to data.thumbnails,
+                    "草稿文件" to data.drafts, "待同步文件" to data.queued)) {
+                    Row {
+                        Text(label, Modifier.weight(1f))
+                        Text(Formatter.formatFileSize(context, size), color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+            Row {
+                OutlinedButton({ confirm = true }, enabled = !busy && (usage?.count ?: 0) > 0) { Text("清除缩略图") }
+                TextButton({ read(false) }, enabled = !busy) { Text("重新统计") }
+            }
+            Text("仅统计以上内容，不含数据库空闲空间和已存入相册的照片。", style = MaterialTheme.typography.bodySmall)
+        }
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (status.isNotEmpty()) Text(status, color = MaterialTheme.colorScheme.primary)
+        ToolCard {
+            Text("个人记录导出", style = MaterialTheme.typography.titleMedium)
+            Text("包括已同步的隐藏记录和地点，不含回收站或本机待发记录。照片仅提供一小时有效的链接，文件请保存在可信位置。")
+            if (offline) Text("重新联网后可导出")
+            for ((format, label) in listOf("md" to "Markdown · 适合阅读", "json" to "JSON · 适合数据迁移")) {
+                FilledTonalButton({
+                    try {
+                        val filename = "留光-${LocalDate.now()}.$format"
+                        if (format == "md") md.launch(filename) else json.launch(filename)
+                    } catch (_: android.content.ActivityNotFoundException) { status = "系统未提供文件选择器" }
+                }, Modifier.fillMaxWidth(), enabled = !busy && !offline) { Text(label) }
+            }
+        }
+    }
+}

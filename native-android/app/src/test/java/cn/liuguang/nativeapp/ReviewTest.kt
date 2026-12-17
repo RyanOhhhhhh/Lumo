@@ -8,6 +8,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReviewTest {
+    @Test fun compareNativeVersionsStrictly() {
+        assertTrue(newer("0.15.0", "0.9.9"))
+        assertFalse(newer("0.15.0", "0.15.0"))
+        assertFalse(newer("0.15.0", "1.0.0"))
+        assertTrue(newer("0.15.11", "0.15.9"))
+        for (bad in listOf("01.2.3", "0.16", "../0.16.1", "0.16.0?arg", "1.0.0-debug"))
+            assertTrue(runCatching { versionParts(bad) }.isFailure)
+    }
+
+    @Test fun exportUsesCurrentAccountAndRejectsWrongContent() {
+        MockWebServer().use { server ->
+            val api = LumoApi(server.url("/api").toString())
+            for ((format, mime) in listOf("md" to "text/markdown", "json" to "application/json")) {
+                val body = if (format == "md") "# 留光 · 已隐藏" else """{"entries":[{"hidden":true}]}"""
+                server.enqueue(MockResponse().setHeader("Content-Type", "$mime; charset=utf-8").setBody(body))
+                val file = java.io.ByteArrayOutputStream()
+                api.exportRecords("demo", format, { file }) {}
+                assertEquals(body, file.toString("UTF-8"))
+                val request = server.takeRequest()
+                assertEquals("/api/settings/export?format=$format", request.path)
+                assertEquals("Bearer demo", request.getHeader("Authorization"))
+            }
+            var opened = false
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("login"))
+            assertTrue(runCatching { api.exportRecords("demo", "json", {
+                opened = true
+                java.io.ByteArrayOutputStream()
+            }) {} }.isFailure)
+            assertFalse(opened)
+        }
+    }
     @Test fun searchFiltersUseInclusiveLocalDaysAndIntersectWithWords() {
         val day = LocalDate.of(2026, 12, 1)
         val base = Story(1, "晚风", "2026-11-30T23:59:00", 480, "湖边", null, 0, null, null)

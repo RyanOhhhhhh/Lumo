@@ -11,6 +11,9 @@ internal abstract class JournalDao {
     @Query("SELECT * FROM Story") abstract fun stories(): List<Story>
     @Query("SELECT * FROM Photo ORDER BY position") abstract fun photos(): List<Photo>
     @Query("SELECT bytes FROM Thumbnail WHERE id = :id") abstract fun thumbnail(id: Long): ByteArray?
+    @Query("SELECT COALESCE(SUM(length(bytes)), 0) FROM Thumbnail") abstract fun thumbnailBytes(): Long
+    @Query("SELECT COUNT(*) FROM Thumbnail") abstract fun thumbnailCount(): Int
+    @Query("DELETE FROM Thumbnail") abstract fun clearThumbnails()
     @Query("SELECT id FROM Thumbnail") abstract fun cachedIds(): List<Long>
     @Query("DELETE FROM Story") abstract fun clearStories()
     @Query("DELETE FROM Photo") abstract fun clearPhotos()

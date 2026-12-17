@@ -36,11 +36,35 @@ internal class JournalReader(
     private val orders = PhotoOrders(context, userId)
     private val updates = Mutex()
     private val loads = Array(12) { Mutex() }
+    private val cacheWrite = Mutex()
+    @Volatile private var cacheGeneration = 0L
     @Volatile private var links = emptyMap<Long, Links>()
     val images = ImageLoader.Builder(context)
         .okHttpClient(api.client)
         .diskCachePolicy(CachePolicy.DISABLED)
         .build()
+
+    suspend fun storage() = withContext(Dispatchers.IO) {
+        fun size(dir: java.io.File) = dir.listFiles()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
+        val drafts = size(DraftFiles(app, userId, true).dir) + size(DraftFiles(app, userId, false).dir)
+        val queue = size(app.noBackupFilesDir.resolve("$HOST-$userId-outbox"))
+        cacheWrite.withLock { StorageUsage(dao.thumbnailCount(), dao.thumbnailBytes(), drafts, queue) }
+    }
+
+    suspend fun clearThumbnails() = withContext(Dispatchers.IO) {
+        cacheWrite.withLock {
+            cacheGeneration++
+            dao.clearThumbnails()
+            images.memoryCache?.clear()
+            val sql = db.openHelper.writableDatabase
+            if (sql.path != ":memory:") runCatching { sql.execSQL("VACUUM") }
+        }
+    }
+
+    suspend fun exportRecords(format: String, uri: android.net.Uri) = withContext(Dispatchers.IO) {
+        require(uri.scheme == "content")
+        api.exportRecords(token, format, { requireNotNull(app.contentResolver.openOutputStream(uri, "wt")) }) { ensureActive() }
+    }
 
     suspend fun local() = withContext(Dispatchers.IO) { dao.entries().map(orders::applyTo) }
 
@@ -160,14 +184,19 @@ internal class JournalReader(
         }
     }
 
-    suspend fun thumbnail(id: Long): ByteArray? = withContext(Dispatchers.IO) {
+    suspend fun thumbnail(id: Long): ByteArray? = loadThumbnail(id, cacheGeneration)
+
+    private suspend fun loadThumbnail(id: Long, generation: Long): ByteArray? = withContext(Dispatchers.IO) {
         loads[(id % loads.size).toInt()].withLock {
             try {
+                if (generation != cacheGeneration) return@withLock null
                 dao.thumbnail(id)?.let { return@withLock it }
                 val link = links[id] ?: return@withLock null
                 val bytes = api.thumb(id, link.thumb)
                 ensureActive()
-                dao.saveIfVisible(Thumbnail(id, bytes))
+                cacheWrite.withLock {
+                    if (generation == cacheGeneration) dao.saveIfVisible(Thumbnail(id, bytes))
+                }
                 bytes
             } catch (e: CancellationException) {
                 throw e
@@ -178,10 +207,13 @@ internal class JournalReader(
     }
 
     suspend fun fillThumbnails(): Boolean = withContext(Dispatchers.IO) {
+        val generation = cacheGeneration
         val missing = links.keys - dao.cachedIds().toSet()
         var failures = 0
         missing.chunked(3).forEach { batch ->
-            val fetched = batch.map { async { thumbnail(it) != null } }.awaitAll()
+            if (generation != cacheGeneration) return@withContext true
+            val fetched = batch.map { async { loadThumbnail(it, generation) != null } }.awaitAll()
+            if (generation != cacheGeneration) return@withContext true
             failures += fetched.count { !it }
             // Stop after two batches' worth of missing photos if connectivity drops.
             if (failures >= 6) return@withContext false

@@ -159,6 +159,32 @@ internal class LumoApi(
         return entries.values.toList()
     }
 
+    fun exportRecords(token: String, format: String, open: () -> java.io.OutputStream, active: () -> Unit) {
+        require(format == "json" || format == "md")
+        val request = Request.Builder().url("$base/settings/export?format=$format")
+            .header("Authorization", "Bearer $token").header("Cache-Control", "no-store").build()
+        uploads.newCall(request).execute().use { response ->
+            if (response.code != 200) throw ApiFailure(response.code)
+            val body = requireNotNull(response.body)
+            val expected = if (format == "md") "text/markdown" else "application/json"
+            require(body.contentType()?.toString()?.substringBefore(';') == expected)
+            active()
+            open().use { output ->
+                val input = body.byteStream()
+                val buffer = ByteArray(32768)
+                var written = 0L
+                while (true) {
+                    active()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    written += count
+                }
+                require(written > 0 && (body.contentLength() < 0 || body.contentLength() == written))
+            }
+        }
+    }
+
     fun hidden(token: String, active: () -> Unit): List<HiddenEntry> {
         if (call("/settings/stats", token).getInt("hidden_count") == 0) return emptyList()
         active()

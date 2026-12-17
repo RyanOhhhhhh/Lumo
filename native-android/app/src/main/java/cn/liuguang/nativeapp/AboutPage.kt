@@ -1,0 +1,103 @@
+package cn.liuguang.nativeapp
+
+import android.content.Intent
+import androidx.core.net.toUri
+import android.provider.Settings
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.*
+import java.io.File
+
+private val history = listOf(
+    "0.15.0" to "存储统计、清理缩略图、导出个人记录、照片拖动排序、检查更新和安装。",
+    "0.14.0" to "沉浸看图、保存和分享原图、外观与阅读、组合搜索。",
+    "0.13.0" to "时间轴与照片墙下拉刷新，新增列表和看图动效。",
+    "0.12.0" to "草稿大图预览、首图选择和缩放优化。",
+    "0.11.0" to "五栏导航、时间轴、照片墙与个人中心改版。",
+    "0.10.0" to "修改昵称、头像和密码。",
+    "0.9.0" to "管理照片、调整顺序与封面。",
+    "0.8.0" to "删除记录和管理员回收站。",
+    "0.7.0" to "隐藏及恢复记录。",
+    "0.6.0" to "年份折叠、搜索、生活总结与记录偏好。",
+    "0.1 — 0.5.2" to "账号、时间轴、记录发布、离线同步、照片墙、足迹与年月分组。"
+)
+
+@Composable
+internal fun AboutPage(back: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val updater = remember { NativeUpdate() }
+    var remote by remember { mutableStateOf<String?>(null) }
+    var apk by remember { mutableStateOf<File?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var message by remember { mutableStateOf("") }
+    var historyOpen by remember { mutableStateOf(false) }
+    var permission by remember { mutableStateOf(false) }
+    fun runTask(label: String, task: suspend () -> Unit) {
+        busy = true
+        progress = 0f
+        message = label
+        scope.launch {
+            try { task() }
+            catch (e: CancellationException) { throw e }
+            catch (_: IllegalArgumentException) { apk = null; message = "版本或安装包校验未通过，已停止安装。" }
+            catch (_: Exception) { message = "操作未完成，请检查连接、存储空间和系统安装设置。" }
+            finally { busy = false }
+        }
+    }
+    if (permission) AlertDialog(onDismissRequest = { permission = false },
+        title = { Text("允许留光安装更新？") },
+        text = { Text("系统需要你允许此来源安装应用。开启后返回这里，再点「安装更新」。也可以取消并继续使用当前版本。") },
+        dismissButton = { TextButton({ permission = false }) { Text("取消") } },
+        confirmButton = { TextButton({
+            permission = false
+            try {
+                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    ("package:" + context.packageName).toUri()))
+            } catch (_: Exception) { message = "请在系统设置中查看安装权限。" }
+        }) { Text("打开系统设置") } })
+    ToolPage("关于留光与更新", back, busy) {
+        ToolCard {
+            Text("留光 · 原生 Android", style = MaterialTheme.typography.titleLarge)
+            Text("当前版本  ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.primary)
+            if (message.isNotEmpty()) Text(message)
+            if (busy) {
+                if (progress > 0f) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                else LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            val target = remote
+            val verified = apk
+            if (target != null && newer(target)) {
+                Button({
+                    if (verified == null) runTask("正在下载并校验 $target…") {
+                        apk = updater.download(context, target) { progress = it }
+                        message = "已核对包名、签名和版本，安装时请按系统提示确认。"
+                    } else if (!context.packageManager.canRequestPackageInstalls()) permission = true
+                    else runTask("正在复核安装包…") {
+                        withContext(Dispatchers.IO) { verifyUpdate(context, verified, target) }
+                        context.startActivity(installer(context, verified))
+                        message = "已打开系统安装界面。"
+                    }
+                }, enabled = !busy) { Text(if (verified == null) "下载 $target" else "安装更新") }
+            }
+            OutlinedButton({ runTask("正在检查更新…") {
+                val latest = updater.latest()
+                if (remote != latest) apk = null
+                remote = latest
+                message = if (newer(latest)) "发现新版本 $latest" else "当前已是最新版本"
+            } }, enabled = !busy) { Text("检查更新") }
+        }
+        ToolCard {
+            Text("更新日志", style = MaterialTheme.typography.titleMedium)
+            for ((version, note) in if (historyOpen) history else history.take(3)) {
+                Text(version, color = MaterialTheme.colorScheme.primary)
+                Text(note)
+            }
+            TextButton({ historyOpen = !historyOpen }) { Text(if (historyOpen) "收起往期" else "查看往期版本") }
+        }
+    }
+}
