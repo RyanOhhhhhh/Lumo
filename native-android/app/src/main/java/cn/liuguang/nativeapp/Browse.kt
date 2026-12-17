@@ -43,7 +43,8 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
     if (photos.isEmpty()) Text("还没有照片", Modifier.padding(28.dp))
     val months = remember(photos) { photos.groupBy { java.time.YearMonth.from(it.localTime) } }
     val palette = listOf(Color(0xffc26743), Color(0xff308777), Color(0xff7666ad), Color(0xffb78328))
-    LazyVerticalGrid(GridCells.Adaptive(106.dp), state = state, contentPadding = PaddingValues(10.dp),
+    LazyVerticalGrid(GridCells.Adaptive(106.dp), modifier = Modifier.fillMaxSize(),
+        state = state, contentPadding = PaddingValues(10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         months.forEach { (month, records) ->
             item("month-$month", span = { GridItemSpan(maxLineSpan) }) {
@@ -59,7 +60,7 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
                 val tint = palette[index % palette.size]
                 val count = entry.photos.size
                 items(count, key = { entry.photos[it].id }) { i ->
-                    Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { open(entry) }) {
+                    Box(Modifier.animateItem().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { open(entry) }) {
                         Cover(entry.photos[i], reader, revision, "${entry.localTime.toLocalDate()} 的照片")
                         if (count > 1) {
                             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(tint))

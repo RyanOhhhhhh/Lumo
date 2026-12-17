@@ -1,6 +1,11 @@
 package cn.liuguang.nativeapp
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -240,9 +245,12 @@ internal fun JournalPage(
                 }
                 QueueBanner(rows) { showQueue = true }
                 if (home.offline) Text("离线浏览 · 仅显示本机缓存", Modifier.padding(6.dp), color = colors.onSurfaceVariant)
-                if (syncing) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                val refreshable = !home.offline && tab in 0..1
+                if (syncing && !refreshable) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                 message?.let { Text(it, Modifier.padding(12.dp), color = colors.error) }
-                if (tab == 1) PhotoWall(photos, reader, revisionLoaded, grid) { selection = it }
+                if (tab == 1) JournalRefresh(refreshable, syncing, { revision++ }) {
+                    PhotoWall(photos, reader, revisionLoaded, grid) { selection = it }
+                }
                 else if (tab == 2) Footprints(pins, camera, reader, revisionLoaded, home.offline) { selection = it }
                 else if (tab == 3) {
                     if (home.offline) Text("联网后可查看生活总结", Modifier.padding(24.dp))
@@ -260,13 +268,16 @@ internal fun JournalPage(
                             StoryCard(entry, reader, revisionLoaded, Modifier.fillMaxWidth()) { selection = entry }
                         }
                     }
-                } else if (entries.isEmpty()) {
-                    Spacer(Modifier.height(52.dp))
-                    Lake(Modifier.widthIn(max = 520.dp).fillMaxWidth().aspectRatio(400f / 184))
-                    if (!syncing && message == null) Text(if (home.offline) "还没有已缓存的记录" else "还没有记录", color = colors.onSurfaceVariant)
-                    if (!syncing && message != null) TextButton({ revision++ }) { Text("重试") }
-                } else {
-                    Timeline(grouped, reader, revisionLoaded, list, closedYears,
+                } else JournalRefresh(refreshable, syncing, { revision++ }) {
+                    if (entries.isEmpty()) {
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Spacer(Modifier.height(52.dp))
+                            Lake(Modifier.widthIn(max = 520.dp).fillMaxWidth().aspectRatio(400f / 184))
+                            if (!syncing && message == null) Text(if (home.offline) "还没有已缓存的记录" else "还没有记录", color = colors.onSurfaceVariant)
+                            if (!syncing && message != null) TextButton({ revision++ }) { Text("重试") }
+                        }
+                    } else Timeline(grouped, reader, revisionLoaded, list, closedYears,
                         { yearOverrides[it] = it !in closedYears }, expanded,
                         latest, showAll, { showAll = !showAll }) { selection = it }
                 }
@@ -280,6 +291,19 @@ internal fun JournalPage(
                 JournalNav(tab) { if (it == 5) profile = true else tab = it }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun JournalRefresh(online: Boolean, syncing: Boolean, refresh: () -> Unit, content: @Composable () -> Unit) {
+    if (!online) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { content() }
+        return
+    }
+    PullToRefreshBox(isRefreshing = syncing, onRefresh = { if (!syncing) refresh() },
+        modifier = Modifier.fillMaxSize().testTag("journal-refresh"), contentAlignment = Alignment.TopCenter) {
+        content()
     }
 }
 
@@ -337,11 +361,11 @@ private fun Timeline(
     showAll: Boolean, togglePreview: () -> Unit, open: (Entry) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth(), state = state,
+    LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxSize(), state = state,
         contentPadding = PaddingValues(start = 16.dp, end = 18.dp, bottom = 104.dp)) {
         grouped.forEach { (year, byMonth) ->
             item("year-$year") {
-                Row(Modifier.fillMaxWidth().clickable { toggleYear(year) }.padding(6.dp, 10.dp),
+                Row(Modifier.animateItem().fillMaxWidth().clickable { toggleYear(year) }.padding(6.dp, 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("${year} 年", fontWeight = FontWeight.Bold, fontSize = 21.sp)
                     Spacer(Modifier.weight(1f))
@@ -356,7 +380,10 @@ private fun Timeline(
                         Text("${month.monthValue} 月", color = colors.primary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Text("   ${items.size} 条", color = colors.onSurfaceVariant, fontSize = 12.sp)
                         Spacer(Modifier.weight(1f))
-                        Text(if (month in expanded) "－" else "＋", color = colors.primary)
+                        val angle by animateFloatAsState(if (month in expanded) 180f else 0f,
+                            tween(190), label = "月份折叠")
+                        Text(if (month in expanded) "－" else "＋", Modifier.graphicsLayer { rotationZ = angle },
+                            color = colors.primary)
                     }
                 }
                 val preview = month == latest && items.size > PREVIEW_COUNT
@@ -365,7 +392,7 @@ private fun Timeline(
                     val day = entry.localTime.toLocalDate()
                     val first = i == 0 || items[i - 1].localTime.toLocalDate() != day
                     item("entry-${entry.story.id}") {
-                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                        Row(Modifier.animateItem(tween(170), tween(220), tween(130)).fillMaxWidth().height(IntrinsicSize.Min)) {
                             Column(Modifier.width(45.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (first) {
                                     val today = day == LocalDate.now()
@@ -387,7 +414,7 @@ private fun Timeline(
                     }
                 }
                 if (month in expanded && preview) item("more-$month") {
-                    TextButton(togglePreview, Modifier.fillMaxWidth()) {
+                    TextButton(togglePreview, Modifier.animateItem().fillMaxWidth()) {
                         Text(if (showAll) "收起至最近三条" else "展开本月其余 ${items.size - PREVIEW_COUNT} 条")
                     }
                 }

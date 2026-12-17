@@ -555,6 +555,41 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun pullRefreshKeepsCollapsedMonthAndActiveWall() {
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = if (request.url.encodedPath == "/api/entries") {
+                requests.incrementAndGet()
+                """{"items":[$item,$text],"total":2}""".toResponseBody()
+            } else ByteArray(0).toResponseBody("image/png".toMediaType())
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body).build()
+        }.build()
+        val reader = JournalReader(context, 77, LumoApi(transport = client), "fixture", memory())
+        fun pull() {
+            val previous = requests.get()
+            compose.onNodeWithTag("journal-refresh").performTouchInput {
+                swipeDown(startY = height * .50f, endY = height * .96f)
+            }
+            compose.waitUntil(8000) { requests.get() > previous }
+            compose.waitUntil(8000) { compose.onAllNodesWithText("刷新").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(previous + 1, requests.get())
+        }
+        try {
+            compose.setContent { LumoTheme {
+                JournalPage(Screen.Home(Member(77, "示例"), null, null), reader, {}) {}
+            } }
+            compose.waitUntil(8000) { compose.onAllNodesWithText("12 月").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("12 月").performClick()
+            pull()
+            compose.onNodeWithText("早晨的第一缕光").assertDoesNotExist()
+            compose.onNode(hasText("照片") and isSelectable()).performClick()
+            pull()
+            compose.onNode(hasText("照片") and isSelectable()).assertIsSelected()
+            compose.onNodeWithText("1/2").assertIsDisplayed()
+        } finally { reader.close() }
+    }
+
     @Test fun readBrowseZoomAndReturn() {
         val calls = CopyOnWriteArrayList<String>()
         val sample = ByteArrayOutputStream().apply {

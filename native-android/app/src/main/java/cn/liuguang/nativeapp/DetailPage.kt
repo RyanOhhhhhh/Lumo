@@ -1,5 +1,7 @@
 package cn.liuguang.nativeapp
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -89,7 +91,7 @@ internal fun DetailPage(
         PhotoViewer(data, reader, index) { viewer = null }
         return
     }
-    Column(Modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.photoEntrance().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 660.dp).fillMaxWidth().padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             TextButton(back) { Text("‹  返回时光") }
@@ -168,6 +170,17 @@ private fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, origina
 }
 
 @Composable
+private fun Modifier.photoEntrance(): Modifier {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, tween(190)) }
+    return graphicsLayer {
+        alpha = progress.value
+        scaleX = .965f + .035f * progress.value
+        scaleY = scaleX
+    }
+}
+
+@Composable
 private fun PhotoViewer(data: RemoteEntry, reader: JournalReader, start: Int, close: () -> Unit) {
     val photos = data.entry.photos
     var original by remember { mutableStateOf<Int?>(null) }
@@ -198,7 +211,7 @@ internal fun PhotoPager(
             Spacer(Modifier.weight(1f))
             action(pager.currentPage)
         }
-        HorizontalPager(pager, Modifier.weight(1f), userScrollEnabled = scale <= 1f) { page ->
+        HorizontalPager(pager, Modifier.weight(1f).photoEntrance(), userScrollEnabled = scale <= 1f) { page ->
             val current = page == pager.currentPage
             var bounds by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
             fun clamp(point: Offset): Offset {
