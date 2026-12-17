@@ -49,6 +49,33 @@ internal fun EditorPage(editor: Editor, actions: MediaActions) {
     val waiting = editor.importing || editor.sending
     var discard by remember { mutableStateOf(false) }
     var mood by remember { mutableStateOf(false) }
+    var preview by remember(editor) { mutableStateOf<Int?>(null) }
+    var removal by remember(editor) { mutableStateOf<Attachment?>(null) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    removal?.let { photo ->
+        AlertDialog(onDismissRequest = { removal = null },
+            title = { Text("从草稿移除照片？") },
+            text = { Text(if (draft.place?.photoKey == photo.key)
+                "这张照片提供的地点也会清除。手机相册不受影响。" else "只移除草稿中的照片，手机相册不受影响。") },
+            confirmButton = { TextButton({ removal = null; editor.remove(photo) }) { Text("确认移除", color = colors.error) } },
+            dismissButton = { TextButton({ removal = null }) { Text("取消") } })
+    }
+    preview?.let { start ->
+        androidx.compose.ui.window.Dialog({ preview = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            PhotoPager(draft.photos.size, start, { preview = null }, action = { page ->
+                if (page == 0) Text("首图", Modifier.padding(12.dp), color = Color.White)
+                else if (enabled) TextButton({
+                    val selected = draft.photos[page]
+                    editor.edit(draft.copy(photos = listOf(selected) + (draft.photos - selected)))
+                    preview = null
+                }) { Text("设为首图", color = Color.White) }
+            }) { page ->
+                AsyncImage(draft.photos[page].file(editor.directory), "草稿大图 ${page + 1}",
+                    Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
+        }
+    }
     fun leave() {
         if (waiting) return
         if (!editor.prefs.drafts && draft.hasChanges) discard = true else editor.leave()
@@ -119,9 +146,9 @@ internal fun EditorPage(editor: Editor, actions: MediaActions) {
                             }
                         )
                         if (draft.photos.isNotEmpty()) {
-                            PhotoStrip(editor)
-                            if (enabled && draft.photos.size > 1) {
-                                Text("共 ${draft.photos.size} 张 · 点照片设为首图", fontSize = 12.sp,
+                            PhotoStrip(editor, { focus.clearFocus(); preview = it }, { removal = it })
+                            if (enabled) {
+                                Text("共 ${draft.photos.size} 张 · 点开预览" + if (draft.photos.size > 1) "或设为首图" else "", fontSize = 12.sp,
                                     color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
                             }
                         }
@@ -156,16 +183,17 @@ internal fun EditorPage(editor: Editor, actions: MediaActions) {
 }
 
 @Composable
-private fun PhotoStrip(editor: Editor) {
+private fun PhotoStrip(editor: Editor, preview: (Int) -> Unit, remove: (Attachment) -> Unit) {
     LazyRow(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         itemsIndexed(editor.draft.photos, key = { _, photo -> photo.key }) { i, photo ->
             Box(Modifier.size(106.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.outlineVariant)) {
                 AsyncImage(photo.file(editor.directory), "已选照片 ${i+1}", Modifier.fillMaxSize()
-                    .clickable(enabled = editor.editable && i > 0, onClickLabel = "设为首图") {
-                        val before = editor.draft
-                        editor.edit(before.copy(photos = listOf(photo) + (before.photos - photo)))
-                    }, contentScale = ContentScale.Crop)
-                if (editor.editable) IconButton({ editor.remove(photo) },
+                    .clickable(enabled = editor.editable, onClickLabel = "预览照片") { preview(i) },
+                    contentScale = ContentScale.Crop)
+                if (editor.editable && i == 0) Text("首图", Modifier.align(Alignment.BottomStart)
+                    .padding(6.dp).background(Color.Black.copy(.62f), CircleShape).padding(8.dp, 2.dp),
+                    color = Color.White, fontSize = 12.sp)
+                if (editor.editable) IconButton({ remove(photo) },
                     Modifier.align(Alignment.TopEnd).semantics { contentDescription = "移除第 ${i+1} 张" }) {
                     Box(Modifier.size(28.dp).background(Color.Black.copy(.55f), CircleShape), contentAlignment = Alignment.Center) {
                         Text("×", color = Color.White, fontSize = 20.sp)

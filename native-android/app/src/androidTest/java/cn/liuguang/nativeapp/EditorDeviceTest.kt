@@ -68,6 +68,39 @@ class EditorDeviceTest {
         }
     }
 
+    @Test fun draftPreviewKeepsOrderUntilConfirmed() {
+        val editor = Editor(context, -91, LumoApi(transport = transport), "test", scope, queue) { error("auth") }
+        val photos = List(2) { files.importStream(sample().inputStream()) }
+        val draft = Draft(text = "晚风", photos = photos)
+        try {
+            files.save(draft)
+            compose.runOnIdle { editor.open() }
+            compose.setContent { LumoTheme { EditorPage(editor, MediaActions({}, {}, {})) } }
+            compose.waitUntil(6000) { editor.loaded }
+            compose.onNodeWithContentDescription("已选照片 1").performClick()
+            compose.onNodeWithContentDescription("草稿大图 1").performTouchInput { doubleClick() }
+            compose.onNodeWithText("恢复大小").performClick()
+            compose.onNodeWithContentDescription("草稿大图 1").performTouchInput { swipeLeft() }
+            compose.onNodeWithText("2 / 2").assertIsDisplayed()
+            compose.onNodeWithText("关闭").performClick()
+            assertEquals(photos, editor.draft.photos)
+            compose.onNodeWithContentDescription("已选照片 2").performClick()
+            compose.onNodeWithText("设为首图").performClick()
+            assertEquals(photos.reversed(), editor.draft.photos)
+            compose.onNodeWithContentDescription("移除第 1 张").performClick()
+            compose.onNodeWithText("取消").performClick()
+            assertEquals(photos.reversed(), editor.draft.photos)
+            compose.onNodeWithContentDescription("移除第 1 张").performClick()
+            compose.onNodeWithText("确认移除").performClick()
+            assertEquals(photos.take(1), editor.draft.photos)
+            assertEquals("晚风", editor.draft.text)
+        } finally {
+            compose.runOnIdle { editor.close() }
+            scope.cancel()
+            files.clear(draft)
+        }
+    }
+
     @Test fun photoDraftIsPrivateAndRestorable() {
         val draft = Draft(text = "只在本机", photos = listOf(files.importStream(sample().inputStream())))
         try {

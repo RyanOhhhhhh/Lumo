@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -169,30 +170,52 @@ private fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, origina
 @Composable
 private fun PhotoViewer(data: RemoteEntry, reader: JournalReader, start: Int, close: () -> Unit) {
     val photos = data.entry.photos
-    val pager = rememberPagerState(initialPage = start, pageCount = { photos.size })
-    var original by remember(pager.currentPage) { mutableStateOf(false) }
+    var original by remember { mutableStateOf<Int?>(null) }
+    PhotoPager(photos.size, start, close, action = { page ->
+        TextButton({ original = if (original == page) null else page }) {
+            Text(if (original == page) "看展示图" else "查看原图", color = Color.White)
+        }
+    }, onPageChange = { original = null }) { page ->
+        val photo = photos[page]
+        LargePhoto(reader, photo, data.links.getValue(photo.id), original == page, "照片 ${page + 1}")
+    }
+}
+
+@Composable
+internal fun PhotoPager(
+    count: Int, start: Int, close: () -> Unit, action: @Composable (Int) -> Unit,
+    onPageChange: () -> Unit = {}, content: @Composable (Int) -> Unit
+) {
+    val pager = rememberPagerState(initialPage = start, pageCount = { count })
+    LaunchedEffect(pager.currentPage) { onPageChange() }
     var scale by remember(pager.currentPage) { mutableFloatStateOf(1f) }
     var offset by remember(pager.currentPage) { mutableStateOf(Offset.Zero) }
     Column(Modifier.fillMaxSize().background(Color(0xFF191615)).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(close) { Text("关闭", color = Color.White) }
             Spacer(Modifier.weight(1f))
-            Text("${pager.currentPage + 1} / ${photos.size}", color = Color.White)
+            Text("${pager.currentPage + 1} / $count", color = Color.White)
             Spacer(Modifier.weight(1f))
-            TextButton({ original = !original }) { Text(if (original) "看展示图" else "查看原图", color = Color.White) }
+            action(pager.currentPage)
         }
         HorizontalPager(pager, Modifier.weight(1f), userScrollEnabled = scale <= 1f) { page ->
-            val photo = photos[page]
             val current = page == pager.currentPage
-            val zoom = rememberTransformableState { factor, pan, _ ->
-                scale = (scale * factor).coerceIn(1f, 5f)
-                offset = if (scale == 1f) Offset.Zero else offset + pan
+            var bounds by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+            fun clamp(point: Offset): Offset {
+                val x = bounds.width * (scale - 1) / 2
+                val y = bounds.height * (scale - 1) / 2
+                return Offset(point.x.coerceIn(-x, x), point.y.coerceIn(-y, y))
             }
-            Box(Modifier.fillMaxSize().clipToBounds()
-                .pointerInput(page) {
-                    detectTapGestures(onDoubleTap = {
+            val zoom = rememberTransformableState { factor, pan, _ ->
+                val previous = scale
+                scale = (scale * factor).coerceIn(1f, 5f)
+                offset = clamp(offset * (scale / previous) + pan)
+            }
+            Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { bounds = it }
+                .pointerInput(page, current) {
+                    detectTapGestures(onDoubleTap = { tap ->
                         scale = if (scale > 1f) 1f else 2.5f
-                        offset = Offset.Zero
+                        offset = clamp((Offset(size.width / 2f, size.height / 2f) - tap) * (scale - 1f))
                     })
                 }
                 .transformable(state = zoom, canPan = { scale > 1f })
@@ -206,8 +229,13 @@ private fun PhotoViewer(data: RemoteEntry, reader: JournalReader, start: Int, cl
                         translationY = offset.y.coerceIn(-dy, dy)
                     }
                 }) {
-                LargePhoto(reader, photo, data.links.getValue(photo.id), current && original, "照片 ${page + 1}")
+                content(page)
             }
         }
+        if (scale > 1f) TextButton({ scale = 1f; offset = Offset.Zero }, Modifier.align(Alignment.CenterHorizontally)) {
+            Text("恢复大小", color = Color.White)
+        } else Text("双击放大 · 双指缩放" + if (count > 1) " · 左右滑动切换" else "",
+            Modifier.align(Alignment.CenterHorizontally).padding(vertical = 14.dp),
+            color = Color.White.copy(.75f), fontSize = 12.sp)
     }
 }
