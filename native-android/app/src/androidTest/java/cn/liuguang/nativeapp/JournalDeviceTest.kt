@@ -170,6 +170,13 @@ class JournalDeviceTest {
             compose.onAllNodesWithContentDescription("2026-12-01 的照片").assertCountEquals(2)
             compose.onNodeWithText("足迹").performClick()
             compose.onNodeWithText("  1 条").assertExists()
+            compose.onNodeWithText("全部年月 ▾").performClick()
+            compose.onNodeWithText("2026 年").performClick()
+            compose.onNodeWithText("12 月").performClick()
+            compose.onNodeWithText("2026 年 12 月 ▾").assertExists()
+            compose.onNodeWithText("省级地区", substring = true).performClick()
+            compose.onNodeWithText("足迹统计").assertIsDisplayed()
+            compose.onNodeWithText("关闭").performClick()
             compose.onNodeWithText("＋").performClick()
             compose.onNodeWithText("查看全部").performClick()
             preview("footprints")
@@ -185,6 +192,57 @@ class JournalDeviceTest {
             compose.onNodeWithText("‹  返回时光").performClick()
             compose.onNodeWithText("查看全部").assertExists()
         } finally { reader.close() }
+    }
+
+    @Test fun manualMapSelectionRequiresAction() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(404).message("missing")
+                .body("".toResponseBody()).build()
+        }.build()
+        val reader = JournalReader(context,-187,LumoApi(transport=client),"fixture",memory())
+        var selected: Point? = null
+        try {
+            compose.setContent { LumoTheme { LocationPicker(reader, null, {}) { selected = it } } }
+            compose.onNodeWithText("使用此位置").assertIsNotEnabled()
+            compose.onNodeWithTag("pick-map").performTouchInput { click(center) }
+            compose.onNodeWithText("使用此位置").assertIsEnabled().performClick()
+            assertEquals(35.0, requireNotNull(selected).lat, .1)
+            assertEquals(105.0, requireNotNull(selected).lng, .1)
+        } finally { reader.close() }
+    }
+
+    @Test fun lockNeedsVerificationOnReentryAndSharingRejectsUnsafeInputs() {
+        val prefs = context.getSharedPreferences("test-privacy", 0)
+        prefs.edit().clear().apply()
+        try {
+            val gate = Privacy(prefs)
+            assertFalse(gate.enabled)
+            gate.pending = Verification.ENABLE
+            gate.success()
+            assertTrue(gate.enabled)
+            assertFalse(gate.locked)
+            gate.background()
+            assertTrue(gate.locked && Privacy(prefs).locked)
+            assertNull(gate.success())
+            assertTrue(gate.locked)
+            gate.pending = Verification.ENTER
+            gate.success()
+            assertFalse(gate.locked)
+            gate.pending = Verification.DISABLE
+            gate.success()
+            assertFalse(Privacy(prefs).locked)
+            val intent = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).setType("image/*")
+            fun share(vararg values: String): Incoming? {
+                intent.putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM,
+                    ArrayList(values.map { android.net.Uri.parse(it) }))
+                return incoming(intent, 7L)
+            }
+            assertEquals(2, share("content://media/1","content://media/1","content://media/2")!!.photos.size)
+            assertTrue(runCatching { share("file:///tmp/image") }.isFailure)
+            assertTrue(runCatching { share("content://cn.liuguang.nativeapp.camera/originals/private") }.isFailure)
+            assertTrue(runCatching { share(*(1..21).map { "content://media/$it" }.toTypedArray()) }.isFailure)
+            assertEquals(Incoming(emptyList(),7L), incoming(android.content.Intent(QUICK_NOTE),7L))
+        } finally { prefs.edit().clear().apply() }
     }
 
     @Test fun storageClearsOnlyCurrentThumbnails() {

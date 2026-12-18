@@ -101,6 +101,33 @@ class EditorDeviceTest {
         }
     }
 
+    @Test fun sharingRequiresConfirmationAndPreservesExistingDraft() {
+        val editor = Editor(context, -91, LumoApi(transport = transport), "test", scope, queue) { error("auth") }
+        val image = sample().copyTo(context.cacheDir.resolve("camera").apply { mkdirs() }.resolve("shared.jpg"), overwrite = true)
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".camera", image)
+        val note = Draft(text = "原有文字")
+        files.save(note)
+        val incoming = androidx.compose.runtime.mutableStateOf<Incoming?>(Incoming(listOf(uri),-91L))
+        try {
+            compose.setContent { LumoTheme {
+                incoming.value?.let { IncomingPrompt(it, "测试", editor) { incoming.value = null } }
+            } }
+            compose.onNodeWithText("取消").performClick()
+            assertEquals(note, files.load())
+            assertFalse(editor.visible)
+            compose.runOnIdle { incoming.value = Incoming(listOf(uri), -91L) }
+            compose.onNodeWithText("添加到草稿").performClick()
+            compose.waitUntil(8000) { editor.loaded && !editor.importing && editor.draft.photos.size == 1 }
+            assertEquals(note.text, editor.draft.text)
+            assertFalse(calls.contains("/api/entries"))
+        } finally {
+            compose.runOnIdle { editor.close() }
+            scope.cancel()
+            files.clear(editor.draft)
+            image.delete()
+        }
+    }
+
     @Test fun photoDraftIsPrivateAndRestorable() {
         val draft = Draft(text = "只在本机", photos = listOf(files.importStream(sample().inputStream())))
         try {

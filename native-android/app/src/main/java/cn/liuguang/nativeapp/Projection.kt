@@ -7,9 +7,16 @@ internal data class Pin(val entry: Entry, val x: Double, val y: Double)
 // Match frontend/src/geo.ts for the GCJ-02 basemap only. Never change saved WGS84 coordinates.
 internal fun Entry.pin(): Pin? {
     if (photos.isEmpty()) return null
-    var lat = story.lat ?: return null
-    var lon = story.lng ?: return null
+    val lat = story.lat ?: return null
+    val lon = story.lng ?: return null
     if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+    val (x,y) = Point(lat, lon).project()
+    return Pin(this, x, y)
+}
+
+internal fun Point.project(): Pair<Double, Double> {
+    var lat = this.lat
+    var lon = lng
     if (lon in 72.004..137.8347 && lat in 0.8293..55.8271) {
         val x = lon - 105
         val y = lat - 35
@@ -25,5 +32,17 @@ internal fun Entry.pin(): Pin? {
         lon += dx*180*sqrt(m)/(6378245*cos(r)*PI)
     }
     val angle = lat.coerceIn(-85.05112878,85.05112878)*PI/180
-    return Pin(this, (lon+180)/360, (1-asinh(tan(angle))/PI)/2)
+    return (lon+180)/360 to (1-asinh(tan(angle))/PI)/2
+}
+
+internal fun unproject(x: Double, y: Double): Point {
+    fun latitude(v: Double) = atan(sinh(PI * (1 - 2*v))) * 180 / PI
+    val target = Point(latitude(y), x*360-180)
+    var guess = target
+    repeat(6) {
+        val (gx, gy) = guess.project()
+        guess = Point((guess.lat + target.lat - latitude(gy)).coerceIn(-90.0,90.0),
+            (guess.lng + (x-gx)*360).coerceIn(-180.0,180.0))
+    }
+    return guess
 }

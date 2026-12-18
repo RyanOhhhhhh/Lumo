@@ -45,7 +45,7 @@ internal fun JournalPage(
 ) {
     var entries by remember(reader) { mutableStateOf<List<Entry>>(emptyList()) }
     var selection by remember(reader) { mutableStateOf<Entry?>(null) }
-    var profile by remember(reader) { mutableStateOf(false) }
+    var profile by androidx.compose.runtime.saveable.rememberSaveable(home.member.id) { mutableStateOf(false) }
     var revision by remember(reader) { mutableIntStateOf(0) }
     var syncing by remember(reader) { mutableStateOf(true) }
     var showQueue by remember(reader) { mutableStateOf(false) }
@@ -62,13 +62,15 @@ internal fun JournalPage(
     var revisionLoaded by remember(reader) { mutableIntStateOf(0) }
     var message by remember(reader) { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
-    var tab by remember(reader) { mutableIntStateOf(0) }
+    var tab by androidx.compose.runtime.saveable.rememberSaveable(home.member.id) { mutableIntStateOf(0) }
     var beforeSearch by remember(reader) { mutableIntStateOf(0) }
     val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    val camera = remember(reader) { MapCamera() }
+    var period by remember(reader) { mutableStateOf(FootprintPeriod()) }
+    val camera = remember(reader, period) { MapCamera() }
     val photos = remember(entries) { entries.filter { it.photos.isNotEmpty() } }
     val photoCount = remember(photos) { photos.sumOf { it.photos.size } }
-    val pins = remember(entries) { entries.mapNotNull { it.pin() } }
+    val allPins = remember(entries) { entries.mapNotNull { it.pin() } }
+    val pins = remember(allPins, period) { allPins.filter(period::matches) }
     val scope = rememberCoroutineScope()
     var choosing by remember(reader) { mutableStateOf(false) }
     val grouped = remember(entries) {
@@ -81,8 +83,8 @@ internal fun JournalPage(
     val closedYears = grouped.keys.filter { yearOverrides[it] ?: (it != year) }
     var preferences by remember(reader) { mutableStateOf(false) }
     var display by remember(reader) { mutableStateOf(false) }
-    var storage by remember(reader) { mutableStateOf(false) }
-    var about by remember(reader) { mutableStateOf(false) }
+    var storage by androidx.compose.runtime.saveable.rememberSaveable(home.member.id) { mutableStateOf(false) }
+    var about by androidx.compose.runtime.saveable.rememberSaveable(home.member.id) { mutableStateOf(false) }
     var personal by remember(reader) { mutableStateOf(false) }
     var accountInfo by remember(reader) { mutableStateOf<AccountProfile?>(null) }
     LaunchedEffect(profile, personal, reader) {
@@ -203,6 +205,16 @@ internal fun JournalPage(
                                 }
                             }
                         }
+                        LocalPrivacy.current?.let { (enabled, toggle) ->
+                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("隐私锁")
+                                    Text("本机所有账号共用，启动及从后台返回需验证。开启后禁止截屏。",
+                                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                }
+                                Switch(enabled, { toggle() })
+                            }
+                        }
                         account()
                     }
                     JournalNav(5) { if (it != 5) { tab = it; profile = false } }
@@ -266,7 +278,10 @@ internal fun JournalPage(
                 if (tab == 1) JournalRefresh(refreshable, syncing, { revision++ }) {
                     PhotoWall(photos, reader, revisionLoaded, grid) { selection = it }
                 }
-                else if (tab == 2) Footprints(pins, camera, reader, revisionLoaded, home.offline) { selection = it }
+                else if (tab == 2) {
+                    FootprintTools(allPins, pins, period) { period = it }
+                    Footprints(pins, camera, reader, revisionLoaded, home.offline) { selection = it }
+                }
                 else if (tab == 3) {
                     if (home.offline) Text("联网后可查看生活总结", Modifier.padding(24.dp))
                     else ReportsPage(reader, reports, expired, synced)

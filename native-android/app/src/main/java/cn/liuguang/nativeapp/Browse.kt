@@ -134,7 +134,7 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
             }
         }
         var failed by remember(frame, offline) { mutableStateOf(false) }
-        Box(Modifier.fillMaxSize().pointerInput(w, h) {
+        Box(Modifier.fillMaxSize().pointerInput(camera, w, h) {
             detectTransformGestures { center, pan, scale, _ ->
                 val old = camera.world
                 camera.zoom = (camera.zoom + log2(scale.toDouble())).coerceIn(1.0, 18.0)

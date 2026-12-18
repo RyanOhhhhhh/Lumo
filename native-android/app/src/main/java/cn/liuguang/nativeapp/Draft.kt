@@ -11,7 +11,7 @@ internal data class Point(val lat: Double, val lng: Double) {
     init { require(lat in -90.0..90.0 && lng in -180.0..180.0) }
 }
 
-internal data class Place(val point: Point, val photoKey: String? = null, val label: String? = null)
+internal data class Place(val point: Point, val photoKey: String? = null, val label: String? = null, val manual: Boolean = false)
 internal data class Attachment(
     val key: String, val mime: String, val gps: Point? = null, val taken: LocalDateTime? = null
 ) {
@@ -70,7 +70,7 @@ internal data class Draft(
         put("offset", offset)
         put("entry", entryId)
         put("uploaded", uploaded)
-        place?.let { put("place", pointJson(it.point).put("photo", it.photoKey).put("label", it.label)) }
+        place?.let { put("place", pointJson(it.point).put("photo", it.photoKey).put("label", it.label).put("manual", it.manual)) }
         put("photos", JSONArray().apply {
             photos.forEach { photo ->
                 put(JSONObject().put("key", photo.key).put("mime", photo.mime)
@@ -92,7 +92,7 @@ internal data class Draft(
                 text = data.getString("text"), mood = data.stringOrNull("mood"),
                 time = data.stringOrNull("time")?.let { LocalDateTime.parse(it) },
                 place = data.optJSONObject("place")?.let {
-                    Place(it.point(), it.stringOrNull("photo"), it.stringOrNull("label"))
+                    Place(it.point(), it.stringOrNull("photo"), it.stringOrNull("label"), it.optBoolean("manual"))
                 },
                 photos = List(files.length()) { index ->
                     val file = files.getJSONObject(index)

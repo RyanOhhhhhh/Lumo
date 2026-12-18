@@ -42,13 +42,14 @@ internal fun chooseDate(context: Context, current: LocalDateTime?, done: (LocalD
 }
 
 @Composable
-internal fun EditorPage(editor: Editor, actions: MediaActions) {
+internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalReader? = null) {
     val colors = MaterialTheme.colorScheme
     val draft = editor.draft
     val enabled = editor.editable
     val waiting = editor.importing || editor.sending
     var discard by remember { mutableStateOf(false) }
     var mood by remember { mutableStateOf(false) }
+    var picking by remember(editor) { mutableStateOf(false) }
     var preview by remember(editor) { mutableStateOf<Int?>(null) }
     var removal by remember(editor) { mutableStateOf<Attachment?>(null) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -81,6 +82,10 @@ internal fun EditorPage(editor: Editor, actions: MediaActions) {
         if (!editor.prefs.drafts && draft.hasChanges) discard = true else editor.leave()
     }
     BackHandler { leave() }
+    if (picking && reader != null) LocationPicker(reader, draft.place?.point, { picking = false }) {
+        editor.select(Place(it, manual = true))
+        picking = false
+    }
     if (discard) AlertDialog(
         onDismissRequest = { discard = false },
         title = { Text(if (draft.started) "停止重试？" else "放弃这份草稿？") },
@@ -166,6 +171,9 @@ internal fun EditorPage(editor: Editor, actions: MediaActions) {
                         TimeSection(editor)
                         HorizontalDivider(color = colors.outlineVariant)
                         LocationSection(editor, actions.locate)
+                        if (reader != null && !editor.offline) TextButton({ picking = true }, enabled = enabled) {
+                            Text("地图选点")
+                        }
                     }
                 }
                 Text(when {
@@ -240,7 +248,7 @@ private fun LocationSection(editor: Editor, locate: () -> Unit) {
         }
     }
     if (place != null) {
-        val source = if (place.photoKey != null) "照片位置" else "当前定位"
+        val source = when { place.manual -> "地图选点位置"; place.photoKey != null -> "照片位置"; else -> "当前定位" }
         val name = if (editor.lookingUp) "正在解析地点…" else place.label ?: "地点未解析"
         Text("$source · $name", Modifier.padding(bottom = 8.dp), color = colors.onSurfaceVariant)
     } else {

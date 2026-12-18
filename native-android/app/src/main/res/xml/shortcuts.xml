@@ -1,0 +1,6 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="write_note" android:shortcutShortLabel="@string/quick_note" android:icon="@mipmap/ic_launcher">
+        <intent android:action="cn.liuguang.nativeapp.WRITE_NOTE"
+            android:targetPackage="cn.liuguang.nativeapp" android:targetClass="cn.liuguang.nativeapp.MainActivity" />
+    </shortcut>
+</shortcuts>

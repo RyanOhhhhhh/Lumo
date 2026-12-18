@@ -9,6 +9,27 @@ import org.junit.Test
 
 class JournalTest {
     private val server = MockWebServer()
+    @Test fun mapChoiceConvertsToStoredWgsAndKeepsManualSource() {
+        for (point in listOf(Point(31.2304,121.4737),Point(27.8,114.38),Point(51.5,-.12),Point(-34.0,151.0))) {
+            val (x,y) = point.project()
+            val restored = unproject(x,y)
+            assertEquals(point.lat, restored.lat, .000001)
+            assertEquals(point.lng, restored.lng, .000001)
+        }
+        val draft = Draft(text = "散步", place = Place(Point(31.2,121.4),manual = true))
+        assertEquals(draft, Draft.decode(draft.encode()))
+    }
+
+    @Test fun regionAndPeriodUseSavedNamesAndLocalTime() {
+        assertEquals("江西省" to "宜春市", region("宜阳小区 袁州区 宜春市 江西省"))
+        assertEquals("上海市" to "上海市", region("外滩 黄浦区 上海市"))
+        assertEquals(null to null, region("湖边超市"))
+        val entry = parseEntry(JSONObject(row)).entry
+        val pin = Pin(entry,0.0,0.0)
+        assertTrue(FootprintPeriod(2026,12).matches(pin))
+        assertTrue(FootprintPeriod(2026).matches(pin))
+        assertFalse(FootprintPeriod(2026,11).matches(pin))
+    }
     private val api = LumoApi(server.url("/api").toString())
     private val row = """{"id":11,"content":"日出","happened_at":"2026-11-30T16:30:00.000123","happened_tz_offset":480,"media":[]}"""
     private fun reply(json: String) = server.enqueue(MockResponse().setBody(json))

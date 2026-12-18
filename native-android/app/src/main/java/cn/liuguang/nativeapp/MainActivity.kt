@@ -28,21 +28,49 @@ class MainActivity : FragmentActivity() {
     private val model by viewModels<LumoModel>()
     private lateinit var prompt: BiometricPrompt
 
-    private fun unlock() {
+    private fun unlock() = verify(Verification.OFFLINE)
+
+    private fun verify(action: Verification) {
+        if (model.unlockPending) return
         val methods = BiometricManager.Authenticators.BIOMETRIC_WEAK or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
         if (BiometricManager.from(this).canAuthenticate(methods) != BiometricManager.BIOMETRIC_SUCCESS) {
-            Toast.makeText(this, "请先在系统设置中启用锁屏验证，或联网登录", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "请先在系统设置中启用锁屏密码或生物识别", Toast.LENGTH_LONG).show()
             return
         }
+        model.privacy.pending = action
         model.unlockPending = true
         prompt.authenticate(BiometricPrompt.PromptInfo.Builder()
-            .setTitle("解锁留光").setSubtitle("查看此账号在手机上保存的记录")
+            .setTitle(when (action) {
+                Verification.ENABLE -> "开启留光隐私锁"
+                Verification.DISABLE -> "关闭留光隐私锁"
+                else -> "解锁留光"
+            }).setSubtitle("使用本机锁屏验证或生物识别")
             .setAllowedAuthenticators(methods).build())
+    }
+
+    private fun secure() {
+        val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+        if (model.privacy.enabled) window.addFlags(flag) else window.clearFlags(flag)
+    }
+
+    private fun receive(source: android.content.Intent) {
+        try {
+            incoming(source, model.editor?.user)?.let { model.incomingRequest = it }
+        } catch (_: Exception) {
+            Toast.makeText(this, "无法读取分享内容，请一次分享 1 至 20 张图片", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        secure()
+        if (savedInstanceState == null) receive(intent)
         val shareDir = java.io.File(cacheDir, "shared-images")
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
@@ -55,11 +83,17 @@ class MainActivity : FragmentActivity() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     model.unlockPending = false
-                    model.unlockOffline()
+                    when (model.privacy.success()) {
+                        Verification.OFFLINE -> model.unlockOffline()
+                        Verification.ENTER -> model.resume()
+                        Verification.ENABLE, Verification.DISABLE -> secure()
+                        null -> Unit
+                    }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     model.unlockPending = false
+                    model.privacy.pending = null
                 }
             })
         enableEdgeToEdge()
@@ -67,62 +101,87 @@ class MainActivity : FragmentActivity() {
             LumoTheme {
                 val editor = model.editor
                 val actions = rememberMediaActions(editor) { model.pending = it }
-                val home = model.screen as? Screen.Home
-                val reader = model.reader
-                if (home != null && reader != null && editor != null) {
-                    LaunchedEffect(home.offline, editor) {
-                        if (home.offline) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                            while (isActive) {
-                                delay(15000)
-                                model.checkOffline(home)
-                            }
-                        }
+                val privacy = model.privacy
+                val state = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                if (privacy.locked) PrivacyGate { verify(Verification.ENTER) }
+                else state.SaveableStateProvider("unlocked") {
+                    val toggle: () -> Unit = { verify(if (privacy.enabled) Verification.DISABLE else Verification.ENABLE) }
+                    androidx.compose.runtime.CompositionLocalProvider(LocalPrivacy provides (privacy.enabled to toggle)) {
+                        Unlocked(editor, actions)
                     }
-                    LaunchedEffect(editor, editor.published) {
-                        if (editor.published > 0) {
-                            editor.acknowledge()
-                            if (!editor.prefs.stay) Toast.makeText(applicationContext, "已保存，等待同步", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    val result = model.pending
-                    LaunchedEffect(editor, result, editor.loaded) {
-                        if (result == null) return@LaunchedEffect
-                        if (result.owner != home.member.id) {
-                            result.camera?.delete()
-                        } else {
-                            if (!editor.loaded) {
-                                editor.open()
-                                return@LaunchedEffect
-                            }
-                            when (result.location) {
-                                true -> editor.locate()
-                                false -> editor.notice = "没有定位权限，仍可发布"
-                                null -> editor.importPhotos(result.selected, result.camera)
-                            }
-                        }
-                        model.pending = null
-                    }
-                    if (editor.visible) EditorPage(editor, actions)
-                    else JournalPage(home, reader, model::expired, editor::open, editor.outbox,
-                        reconnect = model::refresh, synced = { model.refreshTotals(editor.user) }, editor = editor,
-                        renamed = model::renamed, passwordChanged = model::passwordChanged) {
-                        ProfileActions(model::refresh, model::logout)
-                    }
-                } else {
-                    LumoPage(model.screen, model.busy, model.connection,
-                        model::check, model::login, model::refresh, model::logout, ::unlock)
                 }
             }
         }
     }
 
+    @androidx.compose.runtime.Composable
+    private fun Unlocked(editor: Editor?, actions: MediaActions) {
+        val home = model.screen as? Screen.Home
+        val reader = model.reader
+        if (home != null && reader != null && editor != null) {
+            LaunchedEffect(home.offline, editor) {
+                if (home.offline) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    while (isActive) {
+                        delay(15000)
+                        model.checkOffline(home)
+                    }
+                }
+            }
+            LaunchedEffect(editor, editor.published) {
+                if (editor.published > 0) {
+                    editor.acknowledge()
+                    if (!editor.prefs.stay) Toast.makeText(applicationContext, "已保存，等待同步", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val result = model.pending
+            LaunchedEffect(editor, result, editor.loaded) {
+                if (result == null) return@LaunchedEffect
+                if (result.owner != home.member.id) {
+                    result.camera?.delete()
+                } else {
+                    if (!editor.loaded) {
+                        editor.open()
+                        return@LaunchedEffect
+                    }
+                    when (result.location) {
+                        true -> editor.locate()
+                        false -> editor.notice = "没有定位权限，仍可发布"
+                        null -> editor.importPhotos(result.selected, result.camera)
+                    }
+                }
+                model.pending = null
+            }
+            model.incomingRequest?.let { request ->
+                IncomingPrompt(request, home.member.name, editor) {
+                    if (model.incomingRequest === request) model.incomingRequest = null
+                }
+            }
+            if (editor.visible) EditorPage(editor, actions, reader)
+            else JournalPage(home, reader, model::expired, editor::open, editor.outbox,
+                reconnect = model::refresh, synced = { model.refreshTotals(editor.user) }, editor = editor,
+                renamed = model::renamed, passwordChanged = model::passwordChanged) {
+                ProfileActions(model::refresh, model::logout)
+            }
+        } else {
+            LumoPage(model.screen, model.busy, model.connection,
+                model::check, model::login, model::refresh, model::logout, ::unlock)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
-        model.resume()
+        if (!model.privacy.locked && !model.unlockPending) model.resume()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) model.privacy.background()
+        super.onStop()
     }
 }
 
 internal class LumoModel(app: Application) : AndroidViewModel(app) {
+    val privacy = Privacy(app.getSharedPreferences("privacy", 0))
+    var incomingRequest by mutableStateOf<Incoming?>(null)
     private val api = LumoApi()
     private val tokens = TokenStore(app)
     private val identity = OfflineIdentity(app)
