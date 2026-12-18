@@ -35,6 +35,31 @@ class JournalTest {
     private fun reply(json: String) = server.enqueue(MockResponse().setBody(json))
     @After fun stop() = server.shutdown()
 
+    @Test fun memoriesCountDistinctDatesAndOnlyEarlierAnniversaries() {
+        val story = parseEntry(JSONObject(row)).entry.story
+        fun day(id: Long, date: String) = Entry(story.copy(id = id, happenedAt = date + "T04:00:00"),
+            listOf(Photo(id,id,0,50,50)))
+        val all = listOf(day(1,"2024-02-28"),day(2,"2024-02-29"),day(3,"2024-02-29"),
+            day(4,"2024-03-01"),day(5,"2024-03-04"),day(6,"2025-03-01"))
+        val review = YearReview(all,2024)
+        assertEquals(4,review.dates.size)
+        assertEquals(5,review.photos)
+        assertEquals(3,review.longest)
+        assertEquals(3,review.months[2])
+        val today = java.time.LocalDate.of(2025,3,1)
+        assertEquals(listOf(all[3]), all.anniversaries(today))
+        assertEquals(all[3], widgetEntry(all,today))
+        assertNull(widgetEntry(listOf(all[5]),today))
+        assertEquals(2, all.anniversaries(java.time.LocalDate.of(2028,2,29)).size)
+    }
+
+    @Test fun remindersAlwaysScheduleNextLocalTime() {
+        val now = java.time.ZonedDateTime.parse("2026-12-31T20:00:00+08:00[Asia/Shanghai]")
+        assertEquals(now.plusHours(1), nextReminder(now,21*60))
+        assertEquals(now.plusDays(1), nextReminder(now,20*60))
+        assertEquals(now.plusHours(4), nextReminder(now,0))
+    }
+
     @Test fun dateAtCaptureAndOldMood() {
         val entry = parseEntry(JSONObject(row)).entry
         assertEquals("2026-12-01T00:30:00.000123", entry.localTime.toString())

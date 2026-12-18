@@ -194,6 +194,66 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun calendarMemoryAndYearLinksOpenSameEntry() {
+        val db = memory()
+        val today = java.time.LocalDate.now()
+        val last = today.minusYears(1)
+        val source = parseEntry(JSONObject(text)).entry
+        db.journal().replace(listOf(
+            source.copy(story = source.story.copy(happenedAt = "${last}T04:00:00",content = "去年散步")),
+            source.copy(story = source.story.copy(id = 42,happenedAt = "${today}T04:00:00",content = "今天散步"))
+        ))
+        val reader = JournalReader(context,-201,LumoApi(),"fixture",db)
+        try {
+            compose.setContent { LumoTheme {
+                JournalPage(Screen.Home(Member(-201,"测试"),null,null,true),reader,{}) {}
+            } }
+            compose.waitUntil(8000) { compose.onAllNodesWithText("今天散步").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("日历").performClick()
+            compose.onNodeWithText("$today · 1 条").assertExists()
+            preview("calendar")
+            compose.onNodeWithText("那年今日").performClick()
+            compose.onNodeWithText("去年散步").assertExists()
+            compose.onNodeWithText("年度统计").performClick()
+            compose.onNodeWithText("${last.year} 年").performClick()
+            compose.onNodeWithText("1 天留下了记录").assertExists()
+            preview("review")
+            compose.onNodeWithText("${last.monthValue} 月").performScrollTo().performClick()
+            compose.onNodeWithText("$last · 1 条").assertExists()
+            compose.onNodeWithText("去年散步").performScrollTo().performClick()
+            compose.onNodeWithText("‹  返回时光").performClick()
+            compose.onNodeWithText("$last · 1 条").assertExists()
+        } finally { reader.close() }
+    }
+
+    @Test fun dailyControlsAndWidgetRemainPrivateUntilConfirmed() {
+        val prefs = context.daily()
+        assertFalse(prefs.contains("widget"))
+        compose.setContent { LumoTheme { DailySettings(-201L) {} } }
+        compose.onAllNodes(isToggleable())[1].performScrollTo().performClick()
+        compose.onNodeWithText("允许桌面显示照片？").assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        assertFalse(prefs.contains("widget"))
+        compose.onNodeWithText("提醒时间", substring = true).performClick()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        assertFalse(prefs.getBoolean("remind",false))
+    }
+
+    @Test fun posterSharesAllPagesUsingReadOnlyUris() {
+        val longText = "## 傍晚\n湖边的风。\n".repeat(100)
+        val pages = runBlocking { renderSummary(context, Summary(1,"今年",longText,false,12)) }
+        try {
+            assertTrue(pages.size > 1)
+            assertTrue(pages.all { it.file.length() > 0 && it.height <= 5000 })
+            val send = posterShare(context,pages).getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)!!
+            assertEquals(android.content.Intent.ACTION_SEND_MULTIPLE,send.action)
+            val list = send.getParcelableArrayListExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM)!!
+            assertEquals(pages.size,list.size)
+            assertTrue(list.all { it.scheme == "content" })
+            assertEquals(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,send.flags)
+        } finally { pages.forEach { it.file.delete() } }
+    }
+
     @Test fun manualMapSelectionRequiresAction() {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(404).message("missing")
@@ -657,6 +717,9 @@ class JournalDeviceTest {
             compose.onNodeWithText("春风吹过").assertDoesNotExist()
             compose.onNodeWithText("2026 年 6 月 2 日").performClick()
             compose.onNodeWithText("春风吹过").assertExists()
+            compose.onAllNodesWithText("分享长图")[0].performClick()
+            compose.waitUntil(8000) { compose.onAllNodesWithContentDescription("总结长图第 1 页").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("取消").performClick()
             compose.onNodeWithText("生成").performClick()
             compose.onNodeWithText("取消").performClick()
             compose.onNodeWithText("我的").performClick()

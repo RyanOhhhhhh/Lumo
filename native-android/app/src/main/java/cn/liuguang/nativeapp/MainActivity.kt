@@ -55,6 +55,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun receive(source: android.content.Intent) {
+        if (source.action == MEMORIES && source.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            model.memoryRequested = true
+            return
+        }
         try {
             incoming(source, model.editor?.user)?.let { model.incomingRequest = it }
         } catch (_: Exception) {
@@ -86,7 +90,10 @@ class MainActivity : FragmentActivity() {
                     when (model.privacy.success()) {
                         Verification.OFFLINE -> model.unlockOffline()
                         Verification.ENTER -> model.resume()
-                        Verification.ENABLE, Verification.DISABLE -> secure()
+                        Verification.ENABLE, Verification.DISABLE -> {
+                            secure()
+                            if (model.privacy.enabled) MemoryWidget.hide(applicationContext)
+                        }
                         null -> Unit
                     }
                 }
@@ -159,7 +166,8 @@ class MainActivity : FragmentActivity() {
             if (editor.visible) EditorPage(editor, actions, reader)
             else JournalPage(home, reader, model::expired, editor::open, editor.outbox,
                 reconnect = model::refresh, synced = { model.refreshTotals(editor.user) }, editor = editor,
-                renamed = model::renamed, passwordChanged = model::passwordChanged) {
+                renamed = model::renamed, passwordChanged = model::passwordChanged,
+                memoryRequested = model.memoryRequested, consumed = { model.memoryRequested = false }) {
                 ProfileActions(model::refresh, model::logout)
             }
         } else {
@@ -180,6 +188,7 @@ class MainActivity : FragmentActivity() {
 }
 
 internal class LumoModel(app: Application) : AndroidViewModel(app) {
+    var memoryRequested by mutableStateOf(false)
     val privacy = Privacy(app.getSharedPreferences("privacy", 0))
     var incomingRequest by mutableStateOf<Incoming?>(null)
     private val api = LumoApi()
@@ -298,9 +307,11 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
                 action()
             }
             if (result is Screen.SignIn || (result is Screen.Home && editor?.user != result.member.id)) {
+                if (result is Screen.SignIn || editor != null) MemoryWidget.hide(getApplication<Application>())
                 editor?.close()
                 editor = null
                 if (result is Screen.SignIn) {
+                    memoryRequested = false
                     pending?.camera?.delete()
                     pending = null
                 }

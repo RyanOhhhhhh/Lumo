@@ -1,0 +1,192 @@
+package cn.liuguang.nativeapp
+
+import android.app.DatePickerDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.time.MonthDay
+import java.time.YearMonth
+
+internal fun List<Entry>.anniversaries(day: LocalDate) = filter {
+    val date = it.localTime.toLocalDate()
+    date.year < day.year && MonthDay.from(date) == MonthDay.from(day)
+}
+
+internal class YearReview(entries: List<Entry>, year: Int) {
+    val rows = entries.filter { it.localTime.year == year }
+    val months = rows.groupingBy { it.localTime.monthValue }.eachCount()
+    val photos = rows.sumOf { it.photos.size }
+    val dates = rows.map { it.localTime.toLocalDate() }.toSortedSet()
+    val longest: Int
+    val moods = rows.mapNotNull { it.story.mood }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
+    init {
+        var previous: LocalDate? = null
+        var run = 0
+        var best = 0
+        for (day in dates) {
+            run = if (previous?.plusDays(1) == day) run + 1 else 1
+            previous = day
+            best = maxOf(best, run)
+        }
+        longest = best
+    }
+}
+
+internal class MemoryState {
+    var section by mutableIntStateOf(-1)
+    var date by mutableStateOf(LocalDate.now())
+    var year by mutableIntStateOf(date.year)
+    var surprise by mutableStateOf<Long?>(null)
+    val scroll = LazyListState()
+    fun show(index: Int) {
+        section = index
+        scroll.requestScrollToItem(0)
+    }
+}
+
+@Composable
+internal fun MemoryLinks(state: MemoryState) {
+    Row(Modifier.fillMaxWidth().widthIn(max = 660.dp).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly) {
+        listOf("日历","那年今日","年度统计").forEachIndexed { index, label ->
+            TextButton({ state.show(index) }, colors = ButtonDefaults.textButtonColors(
+                containerColor = if (state.section == index) MaterialTheme.colorScheme.primary.copy(.1f)
+                    else androidx.compose.ui.graphics.Color.Transparent)) { Text(label) }
+        }
+    }
+}
+
+@Composable
+internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: JournalReader, revision: Int,
+                        offline: Boolean, open: (Entry) -> Unit) {
+    val today = LocalDate.now()
+    val byDay = remember(entries) { entries.groupBy { it.localTime.toLocalDate() } }
+    val date = state.date
+    val month = YearMonth.from(date)
+    val years = remember(entries, today) { (entries.map { it.localTime.year } + today.year).distinct().sortedDescending() }
+    val review = remember(entries, state.year) { YearReview(entries, state.year) }
+    val memories = remember(entries, today) { entries.anniversaries(today) }
+    val earlier = remember(entries, today) { entries.filter { it.localTime.toLocalDate() < today } }
+    val surprise = earlier.firstOrNull { it.story.id == state.surprise }
+    val matches = when (state.section) {
+        0 -> byDay[date].orEmpty()
+        1 -> if (surprise != null) listOf(surprise) else memories
+        else -> emptyList()
+    }
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    BackHandler { state.show(-1) }
+    Column(Modifier.safeDrawingPadding().fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.widthIn(max = 660.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ state.show(-1) }) { Text("‹  返回时光") }
+            Spacer(Modifier.weight(1f))
+            if (offline) Text("仅本机缓存", Modifier.padding(end = 14.dp), fontSize = 12.sp)
+        }
+        MemoryLinks(state)
+        LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth(), state = state.scroll,
+            contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (state.section) {
+                0 -> item {
+                    ToolCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton({ state.date = date.minusMonths(1) }) { Text("上月") }
+                            TextButton({
+                                DatePickerDialog(context, { _, y, m, d -> state.date = LocalDate.of(y,m+1,d) },
+                                    date.year, date.monthValue-1, date.dayOfMonth).show()
+                            }, Modifier.weight(1f)) { Text("${month.year} 年 ${month.monthValue} 月") }
+                            TextButton({ state.date = date.plusMonths(1) }) { Text("下月") }
+                        }
+                        Row { for (day in "一二三四五六日") Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            Text(day.toString(), color = colors.onSurfaceVariant, fontSize = 13.sp)
+                        } }
+                        val first = month.atDay(1).dayOfWeek.value - 1
+                        repeat((first + month.lengthOfMonth() + 6) / 7) { week ->
+                            Row {
+                                repeat(7) { weekday ->
+                                    val d = week * 7 + weekday - first + 1
+                                    val day = if (d in 1..month.lengthOfMonth()) month.atDay(d) else null
+                                    val selected = day == date
+                                    val recorded = byDay.containsKey(day)
+                                    Box(Modifier.weight(1f).height(40.dp).background(when {
+                                        selected -> colors.primary
+                                        recorded -> colors.primary.copy(.10f)
+                                        else -> androidx.compose.ui.graphics.Color.Transparent
+                                    }, CircleShape).clickable(enabled = day != null) { if (day != null) state.date = day },
+                                        contentAlignment = Alignment.Center) {
+                                        if (day != null) {
+                                            Text(d.toString(), color = if (selected) colors.onPrimary else colors.onSurface,
+                                                fontWeight = if (recorded) FontWeight.Bold else FontWeight.Normal)
+                                            if (recorded) Spacer(Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp)
+                                                .size(4.dp).background(if (selected) colors.onPrimary else colors.primary, CircleShape))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("$date · ${matches.size} 条", Modifier.weight(1f))
+                            TextButton({ state.date = today }) { Text("今天") }
+                        }
+                    }
+                }
+                1 -> item {
+                    ToolCard {
+                        Text(if (surprise != null) "往日拾光" else "${today.monthValue} 月 ${today.dayOfMonth} 日 · 那年今日",
+                            style = MaterialTheme.typography.titleLarge)
+                        if (matches.isEmpty()) Text("往年的今天还没有记录。")
+                        Row {
+                            if (earlier.isNotEmpty()) FilledTonalButton({
+                                state.surprise = (earlier.filterNot { it == surprise }.randomOrNull() ?: earlier.first()).story.id
+                            }) { Text("随机回看") }
+                            if (surprise != null) TextButton({ state.surprise = null }) { Text("回到那年今日") }
+                        }
+                    }
+                }
+                2 -> item {
+                    ToolCard {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            years.forEach { year ->
+                                FilterChip(state.year == year, { state.year = year }, { Text("$year 年") })
+                            }
+                        }
+                        Text("${review.dates.size} 天留下了记录", fontWeight = FontWeight.Bold, fontSize = 23.sp)
+                        Text("${review.rows.size} 条记录 · ${review.photos} 张照片 · 最长连续 ${review.longest} 天")
+                        if (review.moods.isNotEmpty()) Text(review.moods.take(3).joinToString("   ") { "${it.key.moodLabel()} ${it.value} 次" })
+                        HorizontalDivider()
+                        Text("每月记录 · 点击月份打开日历", style = MaterialTheme.typography.labelLarge)
+                        val max = review.months.values.maxOrNull() ?: 1
+                        for (m in 1..12) {
+                            val total = review.months[m] ?: 0
+                            Row(Modifier.fillMaxWidth().clickable(enabled = total > 0) {
+                                state.date = review.dates.last { it.monthValue == m }
+                                state.show(0)
+                            }.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("$m 月", Modifier.width(52.dp), fontSize = 14.sp)
+                                Box(Modifier.weight(1f).height(10.dp).background(colors.primary.copy(.06f), CircleShape)) {
+                                    Box(Modifier.fillMaxWidth(total.toFloat()/max).fillMaxHeight().background(colors.primary, RoundedCornerShape(10.dp)))
+                                }
+                                Text(total.toString(), Modifier.padding(start = 14.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            items(matches, key = { it.story.id }) { entry ->
+                if (state.section == 1) Text(entry.localTime.toLocalDate().toString(), color = colors.primary)
+                StoryCard(entry, reader, revision, Modifier.fillMaxWidth()) { open(entry) }
+            }
+        }
+    }
+}

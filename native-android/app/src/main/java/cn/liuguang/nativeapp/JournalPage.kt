@@ -41,6 +41,7 @@ internal fun JournalPage(
     write: (() -> Unit)? = null, outbox: Outbox? = null,
     reconnect: () -> Unit = {}, synced: () -> Unit = {}, editor: Editor? = null,
     renamed: (Member) -> Unit = {}, passwordChanged: () -> Unit = {},
+    memoryRequested: Boolean = false, consumed: () -> Unit = {},
     account: @Composable () -> Unit
 ) {
     var entries by remember(reader) { mutableStateOf<List<Entry>>(emptyList()) }
@@ -103,6 +104,8 @@ internal fun JournalPage(
     val searching = query.isNotBlank() || filters.active
     val searchList = rememberLazyListState()
     val reports = remember(reader) { ReportState() }
+    val memories = remember(reader) { MemoryState() }
+    var daily by androidx.compose.runtime.saveable.rememberSaveable(home.member.id) { mutableStateOf(false) }
     val latest = entries.firstOrNull()?.let { YearMonth.from(it.localTime) }
     val expanded = remember(reader, latest) {
         mutableStateListOf<YearMonth>().apply { latest?.let { add(it) } }
@@ -141,6 +144,20 @@ internal fun JournalPage(
 
     val selected = selection
     val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(memoryRequested, syncing) {
+        if (memoryRequested && !syncing) {
+            daily = false
+            profile = false
+            selection = null
+            tab = 0
+            memories.surprise = widgetEntry(entries, LocalDate.now())?.story?.id
+            memories.show(1)
+            consumed()
+        }
+    }
+    LaunchedEffect(entries, syncing, revisionLoaded, storage) {
+        if (!syncing && context.daily().getLong("widget",0L) == home.member.id) MemoryWidget.refresh(context)
+    }
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         when {
@@ -156,6 +173,7 @@ internal fun JournalPage(
                 accountInfo = info
                 renamed(Member(home.member.id, info.name))
             }
+            daily -> DailySettings(home.member.id) { daily = false }
             storage -> DataPage(reader, home.offline, expired) { storage = false }
             about -> AboutPage { about = false }
             display -> DisplayPage { display = false }
@@ -187,7 +205,7 @@ internal fun JournalPage(
                         Spacer(Modifier.height(16.dp))
                         Column(Modifier.clip(RoundedCornerShape(22.dp)).background(colors.surface)) {
                             listOf("记录偏好", "外观与阅读", "已隐藏", "回收站 · 管理员登录",
-                                "存储与导出", "关于留光与更新").forEachIndexed { index, title ->
+                                "存储与导出", "关于留光与更新", "桌面与提醒").forEachIndexed { index, title ->
                                 if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.outlineVariant.copy(.55f))
                                 val available = index == 1 || index >= 4 || !home.offline
                                 Row(Modifier.fillMaxWidth().clickable(enabled = available) {
@@ -198,6 +216,7 @@ internal fun JournalPage(
                                         3 -> trash = true
                                         4 -> storage = true
                                         5 -> about = true
+                                        6 -> daily = true
                                     }
                                 }.padding(18.dp, 15.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(title, Modifier.weight(1f), color = if (available) colors.onSurface else colors.onSurfaceVariant)
@@ -240,6 +259,7 @@ internal fun JournalPage(
                     message = "这条记录已不可见"
                 }
             }
+            memories.section >= 0 -> MemoryPage(memories, entries, reader, revisionLoaded, home.offline) { selection = it }
             else -> Column(Modifier.safeDrawingPadding().fillMaxSize()) {
                 BackHandler(tab == 4) { tab = beforeSearch }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -271,6 +291,7 @@ internal fun JournalPage(
                     else TextButton({ beforeSearch = tab; tab = 4 }) { Text("搜索") }
                 }
                 QueueBanner(rows) { showQueue = true }
+                if (tab == 0) MemoryLinks(memories)
                 if (home.offline) Text("离线浏览 · 仅显示本机缓存", Modifier.padding(6.dp), color = colors.onSurfaceVariant)
                 val refreshable = !home.offline && tab in 0..1
                 if (syncing && !refreshable) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
@@ -458,7 +479,7 @@ private fun Timeline(
 }
 
 @Composable
-private fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modifier: Modifier, open: () -> Unit) {
+internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modifier: Modifier, open: () -> Unit) {
     val s = entry.story
     val colors = MaterialTheme.colorScheme
     Surface(onClick = open, modifier = modifier, shape = RoundedCornerShape(20.dp), color = colors.surface,
