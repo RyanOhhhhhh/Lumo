@@ -183,7 +183,7 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                         YearHeatmap(review)
                         Text("每月记录 · 点击月份打开日历", style = MaterialTheme.typography.labelLarge)
                         val max = review.months.values.maxOrNull() ?: 1
-                        for (m in 1..12) {
+                        for (m in 12 downTo 1) {
                             val total = review.months[m] ?: 0
                             Row(Modifier.fillMaxWidth().clickable(enabled = total > 0) {
                                 state.date = review.dates.last { it.monthValue == m }

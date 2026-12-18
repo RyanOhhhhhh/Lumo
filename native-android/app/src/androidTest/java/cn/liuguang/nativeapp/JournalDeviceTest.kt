@@ -60,6 +60,15 @@ class JournalDeviceTest {
         }
     }
 
+    @Test fun fingerprintButtonRequestsVerification() {
+        var requests = 0
+        compose.setContent { PrivacyGate { requests++ } }
+        compose.onNodeWithText("轻触解锁").assertIsDisplayed()
+        compose.onNodeWithContentDescription("解锁留光").assertHasClickAction().performClick()
+        compose.runOnIdle { assertEquals(1, requests) }
+        preview("fingerprint")
+    }
+
     private fun preview(name: String) {
         if (InstrumentationRegistry.getArguments().getString("preview") != "yes") return
         compose.waitForIdle()
@@ -293,6 +302,10 @@ class JournalDeviceTest {
             compose.onNodeWithText("${days.size + 1} 天留下了记录").assertExists()
             compose.onNodeWithText("全年记录热力图").assertIsDisplayed()
             preview("review")
+            compose.onNodeWithText("12 月").performScrollTo()
+            compose.onNodeWithText("11 月").performScrollTo()
+            assertTrue(compose.onNodeWithText("12 月").fetchSemanticsNode().boundsInRoot.top <
+                compose.onNodeWithText("11 月").fetchSemanticsNode().boundsInRoot.top)
             compose.onNodeWithText("${last.monthValue} 月").performScrollTo().performClick()
             compose.onNodeWithText("$last · 1 条").assertExists()
             compose.onNodeWithText("去年散步").performScrollTo().performClick()
