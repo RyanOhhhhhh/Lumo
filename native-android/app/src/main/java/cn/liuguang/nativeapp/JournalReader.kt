@@ -6,6 +6,7 @@ import coil.request.CachePolicy
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import java.io.Closeable
 
 internal class JournalReader(
@@ -35,11 +36,15 @@ internal class JournalReader(
     }
     private val orders = PhotoOrders(context, userId)
     private val updates = Mutex()
-    private val loads = Array(12) { Mutex() }
+    private val loads = Array(128) { Mutex() }
+    private val downloads = kotlinx.coroutines.sync.Semaphore(4)
     private val cacheWrite = Mutex()
     @Volatile private var cacheGeneration = 0L
     @Volatile private var links = emptyMap<Long, Links>()
     val images = ImageLoader.Builder(context)
+        .memoryCache(coil.memory.MemoryCache.Builder(context)
+            .maxSizeBytes(minOf(Runtime.getRuntime().maxMemory() / 6, 40L * 1024 * 1024).toInt())
+            .build())
         .okHttpClient(api.client)
         .diskCachePolicy(CachePolicy.DISABLED)
         .build()
@@ -65,6 +70,8 @@ internal class JournalReader(
         require(uri.scheme == "content")
         api.exportRecords(token, format, { requireNotNull(app.contentResolver.openOutputStream(uri, "wt")) }) { ensureActive() }
     }
+
+    suspend fun totals() = withContext(Dispatchers.IO) { api.stats(token) }
 
     suspend fun local() = withContext(Dispatchers.IO) { dao.entries().map(orders::applyTo) }
 
@@ -193,7 +200,11 @@ internal class JournalReader(
                 if (generation != cacheGeneration) return@withLock null
                 dao.thumbnail(id)?.let { return@withLock it }
                 val link = links[id] ?: return@withLock null
-                val bytes = api.thumb(id, link.thumb)
+                val bytes = downloads.withPermit {
+                    ensureActive()
+                    if (generation != cacheGeneration) return@withLock null
+                    api.thumb(id, link.thumb)
+                }
                 ensureActive()
                 cacheWrite.withLock {
                     if (generation == cacheGeneration) dao.saveIfVisible(Thumbnail(id, bytes))
@@ -209,14 +220,16 @@ internal class JournalReader(
 
     suspend fun fillThumbnails(): Boolean = withContext(Dispatchers.IO) {
         val generation = cacheGeneration
-        val missing = links.keys - dao.cachedIds().toSet()
+        val cached = dao.cachedIds().toSet()
+        val missing = links.keys.asSequence().filterNot { it in cached }
         var failures = 0
-        missing.chunked(3).forEach { batch ->
+        // Leave at least two download slots available for visible photos.
+        missing.chunked(2).forEach { batch ->
             if (generation != cacheGeneration) return@withContext true
             val fetched = batch.map { async { loadThumbnail(it, generation) != null } }.awaitAll()
             if (generation != cacheGeneration) return@withContext true
             failures += fetched.count { !it }
-            // Stop after two batches' worth of missing photos if connectivity drops.
+            // Bound wasted requests if connectivity drops.
             if (failures >= 6) return@withContext false
         }
         failures == 0

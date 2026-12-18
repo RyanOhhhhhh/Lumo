@@ -208,6 +208,8 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
     var connection by mutableStateOf<String?>(null)
         private set
     private var checking = false
+    private var verifying: kotlinx.coroutines.Job? = null
+    private var loadingTotals: kotlinx.coroutines.Job? = null
     var unlockPending = false
 
     fun resume() {
@@ -216,13 +218,15 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
         val home = screen as? Screen.Home
         if (home != null && !home.offline) {
             // Keep the current composition and reader during same-session verification.
-            viewModelScope.launch {
+            if (verifying?.isActive == true) return
+            val active = reader
+            verifying = viewModelScope.launch {
                 val verified = withContext(Dispatchers.IO) {
                     val token = runCatching { tokens.read() }.getOrNull()
                     if (token == null || identity.member(token)?.id != home.member.id) false
                     else try { api.me(token).id == home.member.id } catch (_: Exception) { false }
                 }
-                if (!verified && (screen as? Screen.Home)?.member?.id == home.member.id && !busy) refresh()
+                if (!verified && reader === active && (screen as? Screen.Home)?.member?.id == home.member.id && !busy) refresh()
             }
             return
         }
@@ -279,13 +283,21 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshTotals(user: Long) {
         val current = screen as? Screen.Home ?: return
-        if (current.member.id != user) return
-        viewModelScope.launch {
+        val active = reader ?: return
+        if (current.member.id != user || current.offline) return
+        loadingTotals?.cancel()
+        loadingTotals = viewModelScope.launch {
             try {
-                val totals = withContext(Dispatchers.IO) { api.stats(requireNotNull(tokens.read())) }
-                if (screen === current) screen = current.copy(totals = totals, warning = null)
+                val totals = active.totals()
+                val visible = screen as? Screen.Home ?: return@launch
+                if (reader === active) screen = visible.copy(totals = totals, warning = null)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (screen === current && e.needsLogin()) expired()
+                val visible = screen as? Screen.Home ?: return@launch
+                if (reader !== active) return@launch
+                if (e.needsLogin()) expired()
+                else screen = visible.copy(warning = "概览暂时无法更新，请稍后刷新")
             }
         }
     }
@@ -301,6 +313,8 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
         if (lock) screen = Screen.Checking
         viewModelScope.launch {
             val old = reader
+            loadingTotals?.cancel()
+            verifying?.cancel()
             reader = null
             val result = withContext(Dispatchers.IO) {
                 old?.close()
@@ -340,6 +354,8 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
                 }
             } else result
             busy = false
+            if (result is Screen.Home && !result.offline && result.totals == null && result.warning == null)
+                refreshTotals(result.member.id)
         }
     }
 }

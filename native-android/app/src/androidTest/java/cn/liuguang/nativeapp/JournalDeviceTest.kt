@@ -30,6 +30,36 @@ class JournalDeviceTest {
 
     private fun memory() = Room.inMemoryDatabaseBuilder(context, JournalDb::class.java).build()
 
+    @Test fun interruptedSyncRetainsEntriesAndPhotosUntilRecovery() = runBlocking {
+        var stage = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val body = when {
+                req.url.encodedPath.contains("/media/") -> byteArrayOf(1,2).toResponseBody("image/jpeg".toMediaType())
+                req.url.queryParameter("cursor") != null -> throw java.io.IOException("offline")
+                stage == 0 -> """{"items":[$item],"total":1}""".toResponseBody()
+                stage == 1 -> """{"items":[$text],"total":2,"next_cursor":"next"}""".toResponseBody()
+                else -> """{"items":[$text],"total":1}""".toResponseBody()
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body).build()
+        }.build()
+        val db = memory()
+        val reader = JournalReader(context,-219,LumoApi(transport=client),"fixture",db)
+        try {
+            reader.refresh()
+            assertNotNull(reader.thumbnail(8))
+            stage = 1
+            assertTrue(runCatching { reader.refresh() }.exceptionOrNull() is java.io.IOException)
+            assertEquals(1L, reader.local().single().story.id)
+            assertArrayEquals(byteArrayOf(1,2), db.journal().thumbnail(8))
+            stage = 2
+            reader.refresh()
+            assertEquals(2L, reader.local().single().story.id)
+        } finally {
+            reader.close()
+        }
+    }
+
     private fun preview(name: String) {
         if (InstrumentationRegistry.getArguments().getString("preview") != "yes") return
         compose.waitForIdle()

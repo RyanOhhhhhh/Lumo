@@ -68,7 +68,8 @@ internal class Session(private val api: LumoApi, private val tokens: Tokens, pri
         }
         return try {
             identity?.bind(token, member)
-            Screen.Home(member, api.stats(token), null)
+            // A returning user can read the local journal as soon as /auth/me succeeds.
+            Screen.Home(member, if (fresh) api.stats(token) else null, null)
         } catch (e: Exception) {
             if (e.revoked()) logout("登录已失效，请重新登录")
             else Screen.Home(member, null, explain(e))

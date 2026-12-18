@@ -43,7 +43,6 @@ class OfflineIdentityTest {
             server.enqueue(MockResponse().setResponseCode(503))
             assertFalse((session.restore() as Screen.Locked).canUnlock)
             server.enqueue(MockResponse().setBody("""{"id":7,"nickname":"小林","is_active":true}"""))
-            server.enqueue(MockResponse().setBody("""{"entry_count":3,"media_count":2,"report_count":0}"""))
             assertFalse((session.restore() as Screen.Home).offline)
             val tls = LumoApi(transport = OkHttpClient.Builder().addInterceptor { throw SSLHandshakeException("test") }.build())
             assertFalse((Session(tls, tokens, identity).restore() as Screen.Locked).canUnlock)

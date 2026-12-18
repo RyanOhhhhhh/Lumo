@@ -75,7 +75,7 @@ class JournalTest {
         val other = JSONObject(row).put("id", 12)
         reply("""{"items":[$row],"next_cursor":"a&b+","total":2}""")
         reply("""{"items":[$other],"next_cursor":null,"total":2}""")
-        assertEquals(listOf(11L,12L), api.journal("t").map { it.entry.story.id })
+        assertEquals(listOf(11L,12L), journal().map { it.entry.story.id })
         assertEquals("Bearer t", server.takeRequest().getHeader("Authorization"))
         assertEquals("a&b+", server.takeRequest().requestUrl!!.queryParameter("cursor"))
         reply(row)
@@ -83,11 +83,44 @@ class JournalTest {
         assertEquals("/api/entries/11", server.takeRequest().path)
     }
 
+    private fun journal() = kotlinx.coroutines.runBlocking { api.journal("t") }
+
+    @Test fun retriesOnlyFailedPageOnce() {
+        val other = JSONObject(row).put("id", 12)
+        reply("""{"items":[$row],"next_cursor":"next","total":2}""")
+        server.enqueue(MockResponse().setResponseCode(503))
+        reply("""{"items":[$other],"total":2}""")
+        assertEquals(2, journal().size)
+        server.takeRequest()
+        val failed = server.takeRequest()
+        assertEquals("next", failed.requestUrl!!.queryParameter("cursor"))
+        assertEquals(failed.path, server.takeRequest().path)
+        for (status in listOf(401,403,429,504,504)) server.enqueue(MockResponse().setResponseCode(status))
+        for (status in listOf(401,403,429,504))
+            assertEquals(status, assertThrows(ApiFailure::class.java) { journal() }.status)
+        assertEquals(8, server.requestCount)
+    }
+
+    @Test fun previewBudget() {
+        assertEquals(2048, previewEdge(128L shl 20))
+        assertEquals(4096, previewEdge(1024L shl 20))
+    }
+
     @Test fun cannotReplaceCacheFromPartialOrRepeatedPages() {
         reply("""{"items":[$row],"total":2}""")
-        assertThrows(IllegalStateException::class.java) { api.journal("t") }
-        repeat(2) { reply("""{"items":[$row],"next_cursor":"same"}""") }
-        assertThrows(IllegalStateException::class.java) { api.journal("t") }
+        assertThrows(IllegalStateException::class.java) { journal() }
+        val other = JSONObject(row).put("id", 12)
+        for (last in listOf(
+            """{"items":[$other],"next_cursor":"same","total":3}""",
+            """{"items":[$other],"total":2}""",
+            """{"items":[$row,$other],"total":3}""",
+            """{"items":[],"next_cursor":"new","total":3}""",
+            """{"items":[$other]}"""
+        )) {
+            reply("""{"items":[$row],"next_cursor":"same","total":3}""")
+            reply(last)
+            assertThrows(IllegalStateException::class.java) { journal() }
+        }
         assertThrows(IllegalArgumentException::class.java) {
             parseEntry(JSONObject(row).put("status","hidden"))
         }

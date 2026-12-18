@@ -46,12 +46,11 @@ class SessionTest {
             assertEquals("Bearer session1", request.getHeader("Authorization"))
         }
         reply(profile)
-        reply(totals)
-        assertEquals(home, session.restore())
+        assertEquals(home.copy(totals = null), session.restore())
         session.logout()
         assertNull(saved)
         assertEquals(Screen.SignIn(), session.restore())
-        assertEquals(5, server.requestCount)
+        assertEquals(4, server.requestCount)
     }
 
     @Test fun failureAfterLoginNeverSavesUnverifiedToken() {
@@ -81,13 +80,14 @@ class SessionTest {
     }
 
     @Test fun statsFailureIsNotShownAsZero() {
-        saved = "previous"
+        reply("""{"access_token":"first"}""")
         reply(profile)
         reply("invalid response", 502)
-        assertNull((session.restore() as Screen.Home).totals)
+        assertNull((session.signIn("lin","pass") as Screen.Home).totals)
+        reply("""{"access_token":"next"}""")
         reply(profile)
         reply("{}", 403)
-        assertTrue(session.restore() is Screen.SignIn)
+        assertTrue(session.signIn("lin","pass") is Screen.SignIn)
         assertNull(saved)
     }
 

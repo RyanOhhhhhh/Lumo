@@ -138,7 +138,8 @@ internal class LumoApi(
         execute(request, uploads).getLong("id")
     }
 
-    fun journal(token: String, active: () -> Unit = {}): List<RemoteEntry> {
+    suspend fun journal(token: String, active: () -> Unit = {}): List<RemoteEntry> {
+        var expected: Int? = null
         val entries = linkedMapOf<Long, RemoteEntry>()
         val cursors = mutableSetOf<String>()
         var cursor: String? = null
@@ -146,15 +147,28 @@ internal class LumoApi(
             active()
             val url = "$base/entries".toHttpUrl().newBuilder().addQueryParameter("limit", "80")
             cursor?.let { url.addQueryParameter("cursor", it) }
-            val page = call("/entries?" + url.build().encodedQuery, token)
+            val path = "/entries?" + url.build().encodedQuery
+            val page = try {
+                call(path, token)
+            } catch (e: IOException) {
+                if (e is javax.net.ssl.SSLException ||
+                    (e is ApiFailure && e.status !in 502..504)) throw e
+                kotlinx.coroutines.delay(550)
+                active()
+                call(path, token)
+            }
+            check(!page.isNull("total"))
+            val total = page.getInt("total")
+            check(total >= 0 && (expected == null || expected == total))
+            expected = total
             val items = page.getJSONArray("items")
             for (index in 0 until items.length()) {
                 val entry = parseEntry(items.getJSONObject(index))
-                entries[entry.entry.story.id] = entry
+                check(entries.put(entry.entry.story.id, entry) == null)
             }
             cursor = if (page.isNull("next_cursor")) null else page.getString("next_cursor")
             check(cursor == null || (cursor.isNotBlank() && cursors.add(cursor)))
-            if (cursor == null && !page.isNull("total")) check(page.getInt("total") == entries.size)
+            check(if (cursor == null) entries.size == total else items.length() > 0 && entries.size < total)
         } while (cursor != null)
         return entries.values.toList()
     }
@@ -266,7 +280,9 @@ internal class LumoApi(
 
     fun thumb(id: Long, relative: String): ByteArray {
         val url = mediaUrl(id, "thumb", relative)
-        return client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+        val request = client.newCall(Request.Builder().url(url).build())
+        request.timeout().timeout(8, java.util.concurrent.TimeUnit.SECONDS)
+        return request.execute().use { response ->
             if (!response.isSuccessful) throw ApiFailure(response.code)
             val body = requireNotNull(response.body)
             require(body.contentType()?.type == "image" && !body.source().request(1024 * 1024))

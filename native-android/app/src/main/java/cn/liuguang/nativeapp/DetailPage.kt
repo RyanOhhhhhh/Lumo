@@ -164,7 +164,10 @@ private fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, origina
     val request = remember(urls, original, retry) {
         val url = runCatching { reader.imageUrl(photo, urls, original) }.getOrNull()
         ImageRequest.Builder(context).data(url).apply {
-            if (original) size(4096, 4096)
+            if (original) {
+                val edge = previewEdge(Runtime.getRuntime().maxMemory())
+                size(edge, edge)
+            }
         }.build()
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
