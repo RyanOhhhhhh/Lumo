@@ -119,9 +119,10 @@ internal class JournalReader(
         updates.withLock {
             val remote = api.journal(token) { ensureActive() }
             ensureActive()
-            dao.replace(remote.map { it.entry })
+            val snapshot = remote.map { it.entry }
+            dao.replace(snapshot)
             links = buildMap { remote.forEach { putAll(it.links) } }
-            dao.entries().map(orders::applyTo)
+            snapshot.chronological().map(orders::applyTo)
         }
     }
 

@@ -11,6 +11,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -24,11 +26,12 @@ internal fun List<Entry>.anniversaries(day: LocalDate) = filter {
     date.year < day.year && MonthDay.from(date) == MonthDay.from(day)
 }
 
-internal class YearReview(entries: List<Entry>, year: Int) {
+internal class YearReview(entries: List<Entry>, val year: Int) {
     val rows = entries.filter { it.localTime.year == year }
     val months = rows.groupingBy { it.localTime.monthValue }.eachCount()
     val photos = rows.sumOf { it.photos.size }
-    val dates = rows.map { it.localTime.toLocalDate() }.toSortedSet()
+    val daily = rows.groupingBy { it.localTime.toLocalDate() }.eachCount()
+    val dates = daily.keys.toSortedSet()
     val longest: Int
     val moods = rows.mapNotNull { it.story.mood }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
     init {
@@ -72,14 +75,15 @@ internal fun MemoryLinks(state: MemoryState) {
 internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: JournalReader, revision: Int,
                         offline: Boolean, open: (Entry) -> Unit) {
     val today = LocalDate.now()
-    val byDay = remember(entries) { entries.groupBy { it.localTime.toLocalDate() } }
+    val byDay by remember(entries) { lazy { entries.groupBy { it.localTime.toLocalDate() } } }
     val date = state.date
     val month = YearMonth.from(date)
-    val years = remember(entries, today) { (entries.map { it.localTime.year } + today.year).distinct().sortedDescending() }
-    val review = remember(entries, state.year) { YearReview(entries, state.year) }
-    val memories = remember(entries, today) { entries.anniversaries(today) }
-    val earlier = remember(entries, today) { entries.filter { it.localTime.toLocalDate() < today } }
-    val surprise = earlier.firstOrNull { it.story.id == state.surprise }
+    val years by remember(entries, today) { lazy { (entries.map { it.localTime.year } + today.year).distinct().sortedDescending() } }
+    val selectedYear = state.year
+    val review by remember(entries, selectedYear) { lazy { YearReview(entries, selectedYear) } }
+    val memories by remember(entries, today) { lazy { entries.anniversaries(today) } }
+    val earlier by remember(entries, today) { lazy { entries.filter { it.localTime.toLocalDate() < today } } }
+    val surprise = remember(entries, today, state.surprise) { state.surprise?.let { id -> earlier.firstOrNull { it.story.id == id } } }
     val matches = when (state.section) {
         0 -> byDay[date].orEmpty()
         1 -> if (surprise != null) listOf(surprise) else memories
@@ -95,7 +99,7 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
             if (offline) Text("仅本机缓存", Modifier.padding(end = 14.dp), fontSize = 12.sp)
         }
         MemoryLinks(state)
-        LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth(), state = state.scroll,
+        LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth().pageMotion(state.section), state = state.scroll,
             contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (state.section) {
                 0 -> item {
@@ -118,17 +122,28 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                                     val d = week * 7 + weekday - first + 1
                                     val day = if (d in 1..month.lengthOfMonth()) month.atDay(d) else null
                                     val selected = day == date
-                                    val recorded = byDay.containsKey(day)
-                                    Box(Modifier.weight(1f).height(40.dp).background(when {
+                                    val records = day?.let { byDay[it] }.orEmpty()
+                                    val recorded = records.isNotEmpty()
+                                    val cover = records.firstNotNullOfOrNull { it.photos.firstOrNull() }
+                                    val shape = RoundedCornerShape(12.dp)
+                                    Box(Modifier.weight(1f).height(44.dp).padding(horizontal = 1.dp)
+                                        .then(if (selected) Modifier.border(2.dp,colors.primary,shape) else Modifier)
+                                        .clip(shape).background(when {
                                         selected -> colors.primary
                                         recorded -> colors.primary.copy(.10f)
                                         else -> androidx.compose.ui.graphics.Color.Transparent
-                                    }, CircleShape).clickable(enabled = day != null) { if (day != null) state.date = day },
+                                    }).clickable(enabled = day != null) { if (day != null) state.date = day },
                                         contentAlignment = Alignment.Center) {
                                         if (day != null) {
-                                            Text(d.toString(), color = if (selected) colors.onPrimary else colors.onSurface,
+                                            if (cover != null) key(cover.id) {
+                                                Box(Modifier.fillMaxSize().padding(if (selected) 3.dp else 0.dp).clip(RoundedCornerShape(10.dp))) {
+                                                    Cover(cover,reader,revision,"$day 日历封面",placeholder = false)
+                                                    Box(Modifier.fillMaxSize().background(Color.Black.copy(.45f)))
+                                                }
+                                            }
+                                            Text(d.toString(), color = if (cover != null) Color.White else if (selected) colors.onPrimary else colors.onSurface,
                                                 fontWeight = if (recorded) FontWeight.Bold else FontWeight.Normal)
-                                            if (recorded) Spacer(Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp)
+                                            if (recorded && cover == null) Spacer(Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp)
                                                 .size(4.dp).background(if (selected) colors.onPrimary else colors.primary, CircleShape))
                                         }
                                     }
@@ -165,6 +180,7 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                         Text("${review.rows.size} 条记录 · ${review.photos} 张照片 · 最长连续 ${review.longest} 天")
                         if (review.moods.isNotEmpty()) Text(review.moods.take(3).joinToString("   ") { "${it.key.moodLabel()} ${it.value} 次" })
                         HorizontalDivider()
+                        YearHeatmap(review)
                         Text("每月记录 · 点击月份打开日历", style = MaterialTheme.typography.labelLarge)
                         val max = review.months.values.maxOrNull() ?: 1
                         for (m in 1..12) {

@@ -69,7 +69,8 @@ class ReminderReceiver : BroadcastReceiver() {
 }
 
 internal fun widgetEntry(entries: List<Entry>, today: LocalDate): Entry? {
-    val past = entries.filter { it.photos.isNotEmpty() && it.localTime.toLocalDate() < today }.chronological()
+    // Both the journal and the widget DAO return newest-first entries.
+    val past = entries.filter { it.photos.isNotEmpty() && it.localTime.toLocalDate() < today }
     val pool = past.anniversaries(today).ifEmpty { past }
     return if (pool.isEmpty()) null else pool[Math.floorMod(today.toEpochDay(), pool.size.toLong()).toInt()]
 }

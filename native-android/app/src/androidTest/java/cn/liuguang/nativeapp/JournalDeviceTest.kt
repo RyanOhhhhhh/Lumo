@@ -93,6 +93,35 @@ class JournalDeviceTest {
         }
     }
 
+    @Test fun largeSnapshotOnlyWritesDifferencesAndRollsBackConflicts() {
+        val db = memory()
+        try {
+            val dao = db.journal()
+            val base = parseEntry(JSONObject(text)).entry
+            val rows = List(3000) { i ->
+                val id = i + 1L
+                Entry(base.story.copy(id = id), listOf(Photo(id,id,0,300,200)))
+            }
+            assertEquals(6000,dao.replace(rows))
+            dao.put(Thumbnail(1,byteArrayOf(1)))
+            dao.put(Thumbnail(3000,byteArrayOf(2)))
+            assertEquals(0,dao.replace(rows))
+            val changed = rows.toMutableList()
+            changed[0] = rows.first().copy(story = rows.first().story.copy(content = "新文字"))
+            assertEquals(1,dao.replace(changed))
+            changed[0] = changed.first().copy(photos = listOf(Photo(2,1,0,300,200)))
+            assertTrue(runCatching { dao.replace(changed) }.isFailure)
+            assertEquals(3000,dao.photos().size)
+            assertEquals(1L,dao.photos().single { it.storyId == 1L }.id)
+            changed[0] = rows.first().copy(story = rows.first().story.copy(content = "新文字"))
+            assertEquals(1800,dao.replace(changed.take(1200)))
+            assertEquals(1200,dao.stories().size)
+            assertEquals("新文字",dao.stories().single { it.id == 1L }.content)
+            assertNotNull(dao.thumbnail(1))
+            assertNull(dao.thumbnail(3000))
+        } finally { db.close() }
+    }
+
     @Test fun replacementIsAtomicAndPrunesHiddenPhotos() {
         val db = memory()
         val other = memory()
@@ -199,24 +228,40 @@ class JournalDeviceTest {
         val today = java.time.LocalDate.now()
         val last = today.minusYears(1)
         val source = parseEntry(JSONObject(text)).entry
-        db.journal().replace(listOf(
-            source.copy(story = source.story.copy(happenedAt = "${last}T04:00:00",content = "去年散步")),
-            source.copy(story = source.story.copy(id = 42,happenedAt = "${today}T04:00:00",content = "今天散步"))
-        ))
+        val past = source.copy(story = source.story.copy(happenedAt = "${last}T04:00:00",content = "去年散步"),
+            photos = listOf(Photo(71,source.story.id,0,200,200)))
+        val now = source.copy(story = source.story.copy(id = 42,happenedAt = "${today}T04:00:00",content = "今天散步"),
+            photos = listOf(Photo(72,42,0,200,200)))
+        val days = (1 until last.dayOfYear step 4).map { day ->
+            source.copy(story = source.story.copy(id = day+100L, happenedAt = "${last.withDayOfYear(day)}T04:00:00"))
+        }
+        db.journal().replace(listOf(past,now) + days)
+        val picture = ByteArrayOutputStream().apply {
+            BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher_foreground)
+                .compress(Bitmap.CompressFormat.PNG,100,this)
+        }.toByteArray()
+        for (id in listOf(71L,72L)) db.journal().put(Thumbnail(id,picture))
         val reader = JournalReader(context,-201,LumoApi(),"fixture",db)
         try {
             compose.setContent { LumoTheme {
                 JournalPage(Screen.Home(Member(-201,"测试"),null,null,true),reader,{}) {}
             } }
             compose.waitUntil(8000) { compose.onAllNodesWithText("今天散步").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("1 年前的今天").assertIsDisplayed()
+            preview("home18")
+            compose.onNodeWithText("1 年前的今天").performClick()
+            compose.onNodeWithText("去年散步").assertExists()
+            compose.onNodeWithText("‹  返回时光").performClick()
             compose.onNodeWithText("日历").performClick()
             compose.onNodeWithText("$today · 1 条").assertExists()
+            compose.waitUntil(8000) { compose.onAllNodesWithContentDescription("$today 日历封面").fetchSemanticsNodes().isNotEmpty() }
             preview("calendar")
             compose.onNodeWithText("那年今日").performClick()
             compose.onNodeWithText("去年散步").assertExists()
             compose.onNodeWithText("年度统计").performClick()
             compose.onNodeWithText("${last.year} 年").performClick()
-            compose.onNodeWithText("1 天留下了记录").assertExists()
+            compose.onNodeWithText("${days.size + 1} 天留下了记录").assertExists()
+            compose.onNodeWithText("全年记录热力图").assertIsDisplayed()
             preview("review")
             compose.onNodeWithText("${last.monthValue} 月").performScrollTo().performClick()
             compose.onNodeWithText("$last · 1 条").assertExists()

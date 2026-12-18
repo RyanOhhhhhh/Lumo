@@ -15,12 +15,12 @@ internal abstract class JournalDao {
     @Query("SELECT COUNT(*) FROM Thumbnail") abstract fun thumbnailCount(): Int
     @Query("DELETE FROM Thumbnail") abstract fun clearThumbnails()
     @Query("SELECT id FROM Thumbnail") abstract fun cachedIds(): List<Long>
-    @Query("DELETE FROM Story") abstract fun clearStories()
-    @Query("DELETE FROM Photo") abstract fun clearPhotos()
+    @Query("DELETE FROM Story WHERE id IN (:ids)") abstract fun removeStories(ids: List<Long>)
+    @Query("DELETE FROM Photo WHERE storyId IN (:ids)") abstract fun removePhotoGroups(ids: List<Long>)
     @Query("DELETE FROM Thumbnail WHERE id NOT IN (SELECT id FROM Photo)") abstract fun prune()
     @Query("DELETE FROM Photo WHERE storyId = :id") abstract fun removePhotos(id: Long)
     @Query("DELETE FROM Story WHERE id = :id") abstract fun removeStory(id: Long)
-    @Insert abstract fun insertStories(items: List<Story>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) abstract fun insertStories(items: List<Story>)
     @Insert abstract fun insertPhotos(items: List<Photo>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) abstract fun put(image: Thumbnail)
 
@@ -32,12 +32,24 @@ internal abstract class JournalDao {
 
     // Only replace the snapshot after all pages have been verified.
     @Transaction
-    open fun replace(items: List<Entry>) {
-        clearPhotos()
-        clearStories()
-        insertStories(items.map { it.story })
-        insertPhotos(items.flatMap { it.photos })
-        prune()
+    open fun replace(items: List<Entry>): Int {
+        val old = stories().associateBy { it.id }
+        val oldPhotos = photos().groupBy { it.storyId }
+        val incoming = items.associateBy { it.story.id }
+        require(incoming.size == items.size)
+        val removed = old.keys - incoming.keys
+        val stories = items.mapNotNull { it.story.takeUnless { story -> old[story.id] == story } }
+        val changes = items.filter { oldPhotos[it.story.id].orEmpty() != it.photos }
+        val drop = removed.filter { it in oldPhotos } + changes.mapNotNull {
+            it.story.id.takeIf(oldPhotos::containsKey)
+        }
+        for (ids in removed.chunked(500)) removeStories(ids)
+        for (ids in drop.chunked(500)) removePhotoGroups(ids)
+        if (stories.isNotEmpty()) insertStories(stories)
+        if (changes.isNotEmpty()) insertPhotos(changes.flatMap { it.photos })
+        if (drop.isNotEmpty()) prune()
+        // Count story mutations and changed photo groups, not individual SQL rows.
+        return removed.size + stories.size + changes.size
     }
 
     @Transaction

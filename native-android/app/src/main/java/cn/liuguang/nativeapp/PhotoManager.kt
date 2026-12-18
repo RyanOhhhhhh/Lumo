@@ -1,6 +1,8 @@
 package cn.liuguang.nativeapp
 
 import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -167,8 +169,18 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
             }
         }, state = list, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
             itemsIndexed(photos, key = { _, photo -> photo.id }) { index, photo ->
-                val motion = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
-                Card(motion.fillMaxWidth().graphicsLayer { alpha = if (dragging == index) .45f else 1f },
+                val animate = LocalDisplay.current.motion
+                val motion = if (animate) Modifier.animateItem() else Modifier
+                val emphasis by animateFloatAsState(when (index) {
+                    dragging -> -1f
+                    targetIndex -> 1f
+                    else -> 0f
+                }, tween(if (animate) 160 else 0), label = "拖动目标")
+                Card(motion.fillMaxWidth().graphicsLayer {
+                    alpha = 1f + emphasis.coerceAtMost(0f) * .55f
+                    scaleX = 1f + emphasis * .022f
+                    scaleY = scaleX
+                },
                     border = if (targetIndex == index) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null) {
                     Column(Modifier.padding(10.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

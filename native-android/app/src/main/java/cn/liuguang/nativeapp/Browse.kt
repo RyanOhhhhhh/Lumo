@@ -29,11 +29,11 @@ import coil.compose.AsyncImage
 import kotlin.math.*
 
 @Composable
-private fun Cover(photo: Photo, reader: JournalReader, revision: Int, label: String) {
+internal fun Cover(photo: Photo, reader: JournalReader, revision: Int, label: String, placeholder: Boolean = true) {
     val bytes by produceState<ByteArray?>(null, reader, photo.id, revision) { value = reader.thumbnail(photo.id) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
         if (bytes != null) AsyncImage(bytes, label, reader.images, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text("照片", fontSize = 12.sp)
+        else if (placeholder) Text("照片", fontSize = 12.sp)
     }
 }
 

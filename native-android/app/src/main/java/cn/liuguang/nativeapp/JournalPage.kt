@@ -68,10 +68,11 @@ internal fun JournalPage(
     val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     var period by remember(reader) { mutableStateOf(FootprintPeriod()) }
     val camera = remember(reader, period) { MapCamera() }
-    val photos = remember(entries) { entries.filter { it.photos.isNotEmpty() } }
-    val photoCount = remember(photos) { photos.sumOf { it.photos.size } }
-    val allPins = remember(entries) { entries.mapNotNull { it.pin() } }
-    val pins = remember(allPins, period) { allPins.filter(period::matches) }
+    val snapshot = entries
+    val photos by remember(snapshot) { lazy { snapshot.filter { it.photos.isNotEmpty() } } }
+    val photoCount by remember(snapshot) { lazy { photos.sumOf { it.photos.size } } }
+    val allPins by remember(snapshot) { lazy { snapshot.mapNotNull { it.pin() } } }
+    val pins by remember(snapshot, period) { lazy { allPins.filter(period::matches) } }
     val scope = rememberCoroutineScope()
     var choosing by remember(reader) { mutableStateOf(false) }
     val grouped = remember(entries) {
@@ -79,7 +80,9 @@ internal fun JournalPage(
             list.groupBy { YearMonth.from(it.localTime) }
         }
     }
-    val year = LocalDate.now().year
+    val today = LocalDate.now()
+    val year = today.year
+    val highlight = remember(entries, today) { dailyHighlight(entries, today) }
     val yearOverrides = remember(reader, year) { mutableStateMapOf<Int, Boolean>() }
     val closedYears = grouped.keys.filter { yearOverrides[it] ?: (it != year) }
     var preferences by remember(reader) { mutableStateOf(false) }
@@ -262,14 +265,15 @@ internal fun JournalPage(
             memories.section >= 0 -> MemoryPage(memories, entries, reader, revisionLoaded, home.offline) { selection = it }
             else -> Column(Modifier.safeDrawingPadding().fillMaxSize()) {
                 BackHandler(tab == 4) { tab = beforeSearch }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth().pageMotion(tab)) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (choosing) {
                     MonthPicker(grouped, { choosing = false }) { month ->
                         choosing = false
                         yearOverrides[month.year] = false
                         if (month !in expanded) expanded.add(month)
-                        val target = monthIndex(grouped, closedYears - month.year, expanded, month, latest, showAll)
+                        val target = monthIndex(grouped, closedYears - month.year, expanded, month, latest, showAll) +
+                            if (highlight == null) 0 else 1
                         scope.launch { list.scrollToItem(target) }
                     }
                 }
@@ -329,7 +333,7 @@ internal fun JournalPage(
                             if (!syncing && message == null) Text(if (home.offline) "还没有已缓存的记录" else "还没有记录", color = colors.onSurfaceVariant)
                             if (!syncing && message != null) TextButton({ revision++ }) { Text("重试") }
                         }
-                    } else Timeline(grouped, reader, revisionLoaded, list, closedYears,
+                    } else Timeline(grouped, reader, revisionLoaded, list, highlight, closedYears,
                         { yearOverrides[it] = it !in closedYears }, expanded,
                         latest, showAll, { showAll = !showAll }) { selection = it }
                 }
@@ -408,13 +412,16 @@ private fun MonthPicker(grouped: CalendarEntries, dismiss: () -> Unit, select: (
 
 @Composable
 private fun Timeline(
-    grouped: CalendarEntries, reader: JournalReader, revision: Int, state: LazyListState,
+    grouped: CalendarEntries, reader: JournalReader, revision: Int, state: LazyListState, highlight: Entry?,
     years: List<Int>, toggleYear: (Int) -> Unit, expanded: MutableList<YearMonth>, latest: YearMonth?,
     showAll: Boolean, togglePreview: () -> Unit, open: (Entry) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxSize(), state = state,
         contentPadding = PaddingValues(start = 16.dp, end = 18.dp, bottom = 104.dp)) {
+        if (highlight != null) item("daily-memory") {
+            HomeMemory(highlight, reader, revision) { open(highlight) }
+        }
         grouped.forEach { (year, byMonth) ->
             item("year-$year") {
                 val heading = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
@@ -441,10 +448,11 @@ private fun Timeline(
                 }
                 val preview = month == latest && items.size > PREVIEW_COUNT
                 val visible = if (preview && !showAll) items.take(PREVIEW_COUNT) else items
-                if (month in expanded) visible.forEachIndexed { i, entry ->
-                    val day = entry.localTime.toLocalDate()
-                    val first = i == 0 || items[i - 1].localTime.toLocalDate() != day
-                    item("entry-${entry.story.id}") {
+                if (month in expanded) {
+                    itemsIndexed(visible, key = { _, entry -> "entry-${entry.story.id}" },
+                        contentType = { _, _ -> "story" }) { i, entry ->
+                        val day = entry.localTime.toLocalDate()
+                        val first = i == 0 || items[i - 1].localTime.toLocalDate() != day
                         val card = if (LocalDisplay.current.motion) Modifier.animateItem(tween(170), tween(220), tween(130)) else Modifier
                         Row(card.fillMaxWidth().height(IntrinsicSize.Min)) {
                             Column(Modifier.width(45.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
