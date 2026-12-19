@@ -65,8 +65,10 @@ private suspend fun readAlbum(resolver: ContentResolver, tree: Uri): List<AlbumT
     cameraTiles(files)
 }
 
+internal data class AlbumBatch(val uris: List<Uri>, val pairs: List<PhotoPair>? = null)
+
 @Composable
-internal fun rememberAlbumPicker(owner: Long, system: () -> Unit, select: (List<Uri>) -> Unit): () -> Unit {
+internal fun rememberAlbumPicker(owner: Long, system: () -> Unit, select: (AlbumBatch) -> Unit): () -> Unit {
     val context = LocalContext.current
     val resolver = context.contentResolver
     val prefs = remember { context.getSharedPreferences("camera-albums", Context.MODE_PRIVATE) }
@@ -138,7 +140,7 @@ internal fun rememberAlbumPicker(owner: Long, system: () -> Unit, select: (List<
 }
 
 @Composable
-internal fun AlbumGrid(rows: List<AlbumTile>, uri: (String) -> Uri, done: (List<Uri>) -> Unit) {
+internal fun AlbumGrid(rows: List<AlbumTile>, uri: (String) -> Uri, done: (AlbumBatch) -> Unit) {
     val chosen = remember(rows) { mutableStateListOf<AlbumTile>() }
     val context = LocalContext.current
     Column(Modifier.fillMaxSize()) {
@@ -169,7 +171,15 @@ internal fun AlbumGrid(rows: List<AlbumTile>, uri: (String) -> Uri, done: (List<
         }
         Row(Modifier.fillMaxWidth().padding(bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Text("已选 ${chosen.size} 张 · 实况 ${chosen.count { it.clip != null }} 张",Modifier.weight(1f))
-            Button({ done(chosen.flatMap { tile -> listOfNotNull(uri(tile.photo.id),tile.clip?.let { uri(it.id) }) }) },
+            Button({
+                val uris = mutableListOf<Uri>()
+                val pairs = chosen.map { tile ->
+                    val index = uris.size
+                    uris.add(uri(tile.photo.id))
+                    PhotoPair(index, tile.clip?.let { uris.add(uri(it.id)); index + 1 })
+                }
+                done(AlbumBatch(uris, pairs))
+            },
                 enabled=chosen.isNotEmpty()) { Text("完成") }
         }
     }

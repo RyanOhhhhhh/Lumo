@@ -5,6 +5,15 @@ import org.junit.Test
 import java.io.File
 
 class MotionTest {
+    @Test fun vendorTrailerBeforeRealMp4() {
+        val photo = File.createTempFile("camera", ".jpg")
+        try {
+            val jpeg = byteArrayOf(-1,-40,-1,-39) + "camera-extra-data".toByteArray()
+            photo.writeBytes(jpeg)
+            photo.appendBytes(File("src/androidTest/assets/motion-fixture.mp4").readBytes())
+            assertEquals(jpeg.size.toLong(), motionOffset(photo))
+        } finally { photo.delete() }
+    }
     @Test fun albumHidesStandaloneMoviesAndNeverGuessesDuplicates() {
         val tiles = cameraTiles(listOf("A.jpg","a.MP4","B.png","C.mp4","D.JPG","d.mp4","D.MP4",".hidden.jpg")
             .mapIndexed { i,name -> AlbumFile(i.toString(),name,i.toLong()) })

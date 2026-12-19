@@ -46,7 +46,7 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
     val colors = MaterialTheme.colorScheme
     val draft = editor.draft
     val enabled = editor.editable
-    val openAlbum = rememberAlbumPicker(editor.user, actions.pick) { editor.importPhotos(it) }
+    val openAlbum = rememberAlbumPicker(editor.user, actions.pick) { editor.importPhotos(it.uris, matched = it.pairs) }
     val waiting = editor.importing || editor.sending
     var discard by remember { mutableStateOf(false) }
     var mood by remember { mutableStateOf(false) }

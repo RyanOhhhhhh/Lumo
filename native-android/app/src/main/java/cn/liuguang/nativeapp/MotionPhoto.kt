@@ -35,20 +35,54 @@ internal fun ContentResolver.pairs(uris: List<Uri>): List<PhotoPair> =
         Picked(index, name, mime?.startsWith("video/") == true || name.endsWith(".mp4", true))
     })
 
+// A second JPEG gain map or a vendor trailer may separate the JPEG and MP4.
+// Require both metadata and media boxes before accepting a non-adjacent ftyp.
+private fun RandomAccessFile.completeMovie(offset: Long): Boolean {
+    var position = offset
+    val end = length()
+    var media = false
+    var metadata = false
+    repeat(512) {
+        if (end - position < 8) return false
+        seek(position)
+        val length32 = readInt().toLong() and 0xffffffffL
+        val type = readInt()
+        val size = when (length32) {
+            0L -> end - position
+            1L -> if (end - position >= 16) readLong() else return false
+            else -> length32
+        }
+        if (size < filePointer - position || size > end - position) return false
+        if (size > filePointer - position) {
+            if (type == 0x6d646174) media = true // mdat
+            if (type == 0x6d6f6f76) metadata = true // moov
+        }
+        if (media && metadata) return true
+        position += size
+    }
+    return false
+}
+
 // Keep JPEG (including gain map) byte-for-byte. The movie starts at its ISO BMFF ftyp box.
 internal fun motionOffset(file: File): Long? = RandomAccessFile(file, "r").use { input ->
     if (input.length() < 20 || input.readUnsignedShort() != 0xffd8) return null
     val block = ByteArray(65536 + 11)
     var base = 0L
+    var jpegEnd = false
     while (base < input.length()) {
         input.seek(base)
         val n = input.read(block)
         if (n < 12) break
         for (i in 0..n-12) {
+            if (block[i] == (-1).toByte() && block[i+1] == (-39).toByte()) jpegEnd = true
             if (block[i+4] != 102.toByte() || block[i+5] != 116.toByte() ||
                 block[i+6] != 121.toByte() || block[i+7] != 112.toByte()) continue
             val offset = base + i
             if (offset < 2) continue
+            input.seek(offset)
+            val size = input.readInt()
+            if (size !in 16..4096 || offset + size >= input.length()) continue
+            if (jpegEnd && input.completeMovie(offset)) return offset
             // Some exporters align the video to a block boundary with zero padding.
             var prior = offset - 1
             input.seek(prior)
@@ -60,9 +94,7 @@ internal fun motionOffset(file: File): Long? = RandomAccessFile(file, "r").use {
             if (last != 0xd9 || prior < 1) continue
             input.seek(prior - 1)
             if (input.read() != 0xff) continue
-            input.seek(offset)
-            val size = input.readInt()
-            if (size in 16..4096 && offset + size < input.length()) return offset
+            return offset
         }
         base += 65536
     }
@@ -83,13 +115,18 @@ internal fun appendClip(dest: File, clip: java.io.InputStream) {
             }
         }
     }
-    if (motionOffset(dest) != start) throw PhotoIssue("请搭配原始 JPG 和同名 MP4，已有实况无需重复配对")
+    if (dest.length() == start) throw PhotoIssue("实况视频为空，请确认原视频已下载到手机")
+    val found = motionOffset(dest)
+    if (found == null || found < start) throw PhotoIssue("实况合成失败：未找到独立 MP4 片段，请检查视频格式")
     val metadata = MediaMetadataRetriever()
     try {
-        dest.inputStream().use { metadata.setDataSource(it.fd, start, dest.length()-start) }
+        dest.inputStream().use { metadata.setDataSource(it.fd, found, dest.length()-found) }
         val duration = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-        if (duration !in 1L..10000L || metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) != "yes")
-            throw PhotoIssue("实况需要时长不超过 10 秒的 MP4 视频")
+        if (duration > 10000L) throw PhotoIssue("实况视频超过 10 秒，无法添加")
+        if (duration <= 0L || metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == null)
+            throw PhotoIssue("实况视频无法解析，请确认手机能播放对应 MP4")
+    } catch (e: RuntimeException) {
+        throw PhotoIssue("本机无法解码实况视频，请检查 MP4 格式")
     } finally {
         metadata.release()
     }

@@ -47,15 +47,15 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var selected by remember { mutableStateOf(emptyList<Uri>()) }
+    var selected by remember { mutableStateOf(AlbumBatch(emptyList())) }
     var target by remember { mutableStateOf<Photo?>(null) }
-    val picker = rememberLauncherForActivityResult(PickMultipleVisualMedia(20)) { selected = it.distinct() }
+    val picker = rememberLauncherForActivityResult(PickMultipleVisualMedia(20)) { selected = AlbumBatch(it.distinct()) }
     val openAlbum = rememberAlbumPicker(outbox.owner, {
         try { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) }
         catch (_: Exception) { error = "无法打开相册" }
     }) { selected = it }
     val documents = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) {
-        if (it.distinct().size > 20) error = "一次最多选择 20 个文件" else selected = it.distinct()
+        if (it.distinct().size > 20) error = "一次最多选择 20 个文件" else selected = AlbumBatch(it.distinct())
     }
     val list = rememberLazyListState()
     fun runChange(action: suspend () -> Unit) {
@@ -83,16 +83,16 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
         if (to == 0) list.requestScrollToItem(0)
     }
     BackHandler { if (!busy) close() }
-    if (selected.isNotEmpty()) AlertDialog(onDismissRequest = { selected = emptyList() },
+    if (selected.uris.isNotEmpty()) AlertDialog(onDismissRequest = { selected = AlbumBatch(emptyList()) },
         title = { Text("追加所选照片？") },
         text = { Text("照片会加入同步队列，联网后自动上传到这条记录。如果记录没有照片和位置，服务器可能从第一张照片补充地点。") },
-        dismissButton = { TextButton({ selected = emptyList() }) { Text("取消") } },
+        dismissButton = { TextButton({ selected = AlbumBatch(emptyList()) }) { Text("取消") } },
         confirmButton = {
             TextButton({
                 val batch = selected
-                selected = emptyList()
+                selected = AlbumBatch(emptyList())
                 runChange {
-                    outbox.append(entry, batch)
+                    outbox.append(entry, batch.uris, batch.pairs)
                     android.widget.Toast.makeText(context, "照片已加入同步队列", android.widget.Toast.LENGTH_SHORT).show()
                     queued()
                 }

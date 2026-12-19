@@ -21,13 +21,13 @@ internal class Outbox(
 
     suspend fun contains(key: String) = withContext(Dispatchers.IO) { dao.find(owner, key) != null }
 
-    suspend fun append(entry: Entry, uris: List<android.net.Uri>) = withContext(Dispatchers.IO) {
+    suspend fun append(entry: Entry, uris: List<android.net.Uri>, matched: List<PhotoPair>? = null) = withContext(Dispatchers.IO) {
         if (uris.size !in 1..40) throw PhotoIssue("一次可追加 1 到 20 张照片")
         val files = DraftFiles(context, owner, false)
         val photos = mutableListOf<Attachment>()
         try {
-            val selected = uris.distinct()
-            val pairs = files.pairs(selected)
+            val selected = if (matched == null) uris.distinct() else uris
+            val pairs = matched ?: files.pairs(selected)
             if (pairs.size !in 1..20) throw PhotoIssue("一次可追加 1 到 20 张照片")
             for (pair in pairs) {
                 ensureActive()

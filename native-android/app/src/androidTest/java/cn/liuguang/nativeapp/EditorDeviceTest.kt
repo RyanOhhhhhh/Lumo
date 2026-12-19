@@ -57,10 +57,10 @@ class EditorDeviceTest {
                 files[1].outputStream().use { input.copyTo(it) }
             }
             val rows = cameraTiles(files.mapIndexed { i,f -> AlbumFile(i.toString(),f.name,i.toLong()) })
-            var selected = emptyList<android.net.Uri>()
+            var batch = AlbumBatch(emptyList())
             compose.setContent { LumoTheme {
                 AlbumGrid(rows, { id -> androidx.core.content.FileProvider.getUriForFile(
-                    context, context.packageName + ".camera", files[id.toInt()]) }) { selected = it }
+                    context, context.packageName + ".camera", files[id.toInt()]) }) { batch = it }
             } }
             compose.onNodeWithText("实况").assertExists()
             compose.onNodeWithContentDescription("IMG_1.jpg").performClick()
@@ -69,7 +69,8 @@ class EditorDeviceTest {
             compose.onNodeWithText("完成").performClick()
             compose.waitForIdle()
             val drafts = DraftFiles(context, -780, false)
-            val pairs = drafts.pairs(selected)
+            val selected = batch.uris
+            val pairs = requireNotNull(batch.pairs)
             assertEquals(listOf(PhotoPair(0,1),PhotoPair(2)), pairs)
             for (pair in pairs) {
                 val result = drafts.importUri(selected[pair.image],pair.clip?.let { selected[it] }).file(drafts.dir)
@@ -85,6 +86,7 @@ class EditorDeviceTest {
             media.outputStream().use { src.copyTo(it) }
         }
         val image = sample().copyTo(dir.resolve("IMG_test.jpg"), overwrite = true)
+        image.appendBytes("camera-extra-data".toByteArray())
         val length = image.length()
         val files = DraftFiles(context, -780, false)
         val uris = listOf(media, image).map {

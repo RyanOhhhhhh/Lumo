@@ -180,7 +180,7 @@ internal class Editor(
         }
     }
 
-    fun importPhotos(uris: List<Uri>, camera: File? = null) {
+    fun importPhotos(uris: List<Uri>, camera: File? = null, matched: List<PhotoPair>? = null) {
         if (!editable || (uris.isEmpty() && camera == null)) return
         importing = true
         notice = null
@@ -189,7 +189,7 @@ internal class Editor(
             val previous = draft.photos.size
             try {
                 val pairs = if (camera != null) listOf(PhotoPair(0)) else
-                    withContext(Dispatchers.IO) { files.pairs(uris) }
+                    matched ?: withContext(Dispatchers.IO) { files.pairs(uris) }
                 for (pair in pairs) {
                     try {
                         val image = withContext(Dispatchers.IO) {
