@@ -94,6 +94,17 @@ internal fun DetailPage(
         return
     }
     BackHandler { if (viewer != null) viewer = null else back() }
+    if (index != null && data == null && entry.photos.isNotEmpty()) {
+        PhotoPager(entry.photos.size, index.coerceIn(entry.photos.indices), { viewer = null }, action = { page ->
+            MotionButton(entry.photos[page], library = reader.motion, offline = true) { error("offline") }
+        }) { page ->
+            val photo = entry.photos[page]
+            val bytes by produceState<ByteArray?>(null, photo.id) { value = reader.cachedThumbnail(photo.id) }
+            if (bytes == null) Text("此照片尚未缓存", color = Color.White)
+            else AsyncImage(bytes, "离线照片 ${page + 1}", reader.images, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        }
+        return
+    }
     if (index != null && data != null) {
         PhotoViewer(data, reader, index) { viewer = null }
         return
@@ -130,7 +141,7 @@ internal fun DetailPage(
                 SelectionContainer { Text(s.content, fontSize = 18.sp, lineHeight = 31.sp) }
             }
             if (offline && entry.photos.isNotEmpty()) item {
-                Text("离线时仅显示已缓存的缩略图", fontSize = 13.sp, color = colors.onSurfaceVariant)
+                Text("点开可浏览本机缩略图和已缓存的实况", fontSize = 13.sp, color = colors.onSurfaceVariant)
             }
             if (error != null) item {
                 TextButton({ attempt++ }) { Text("$error · 重试") }
@@ -139,13 +150,14 @@ internal fun DetailPage(
                 val signed = data?.links?.get(photo.id)
                 val ratio = (photo.width.toFloat() / photo.height.coerceAtLeast(1)).coerceIn(.55f, 2.2f)
                 Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(18.dp))
-                    .background(colors.outlineVariant.copy(.35f)).clickable(enabled = signed != null) { viewer = i },
+                    .background(colors.outlineVariant.copy(.35f)).clickable(enabled = signed != null || offline || error != null) { viewer = i },
                     contentAlignment = Alignment.Center) {
                     val bytes by produceState<ByteArray?>(null, reader, photo.id) { value = reader.thumbnail(photo.id) }
                     if (bytes != null) AsyncImage(bytes, null, reader.images,
                         Modifier.matchParentSize(), contentScale = ContentScale.Fit)
                     else if (offline) Text("此照片尚未缓存", color = colors.onSurfaceVariant)
                     if (signed != null) LargePhoto(reader, photo, signed, false, "查看照片 ${i+1}")
+                    MotionBadge(reader, photo)
                 }
             }
             if (data != null && !offline && canHide) item {
@@ -198,7 +210,7 @@ private fun PhotoViewer(data: RemoteEntry, reader: JournalReader, start: Int, cl
     var original by remember { mutableStateOf<Int?>(null) }
     PhotoPager(photos.size, start, close, action = { page ->
         val photo = photos[page]
-        MotionButton(photo.id, temporary = true) {
+        MotionButton(photo, temporary = true, library = reader.motion) {
             reader.originalFile(photo, data.links.getValue(photo.id)).file
         }
         TextButton({ original = if (original == page) null else page }) {

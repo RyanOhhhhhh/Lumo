@@ -122,7 +122,7 @@ internal class Outbox(
                 if (dao.claim(owner, id) == 0) return@withLock null
                 val member = api.me(sessionToken)
                 if (member.id != owner || !authorized()) return@withLock mark(Phase.SIGN_IN)
-                val sent = publish(row.draft(), directory, api, sessionToken) { progress ->
+                val sent = publish(row.draft(), directory, api, sessionToken, MotionLibrary(context, owner)) { progress ->
                     row = row.copy(payload = progress.encode(), phase = Phase.SENDING, reason = null)
                     check(dao.update(row) == 1)
                     ensureActive()

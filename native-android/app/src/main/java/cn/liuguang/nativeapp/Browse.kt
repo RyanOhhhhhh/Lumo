@@ -34,6 +34,7 @@ internal fun Cover(photo: Photo, reader: JournalReader, revision: Int, label: St
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
         if (bytes != null) AsyncImage(bytes, label, reader.images, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else if (placeholder) Text("照片", fontSize = 12.sp)
+        MotionBadge(reader, photo)
     }
 }
 

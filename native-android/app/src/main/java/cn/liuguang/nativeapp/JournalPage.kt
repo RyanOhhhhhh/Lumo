@@ -61,6 +61,7 @@ internal fun JournalPage(
         previousKeys = keys
     }
     var revisionLoaded by remember(reader) { mutableIntStateOf(0) }
+    var lastSync by remember(reader) { mutableStateOf<String?>(null) }
     var message by remember(reader) { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
     var tab by androidx.compose.runtime.saveable.rememberSaveable(home.member.id) { mutableIntStateOf(0) }
@@ -121,8 +122,10 @@ internal fun JournalPage(
         message = null
         try {
             if (revision == 0 || home.offline) entries = reader.local()
+            lastSync = reader.motion.lastSync()
             if (home.offline) return@LaunchedEffect
             entries = reader.refresh()
+            lastSync = reader.motion.lastSync()
             revisionLoaded++
         } catch (e: CancellationException) {
             throw e
@@ -133,8 +136,8 @@ internal fun JournalPage(
             syncing = false
         }
     }
-    LaunchedEffect(reader, revisionLoaded) {
-        if (revisionLoaded > 0) {
+    LaunchedEffect(reader, revisionLoaded, syncing) {
+        if (revisionLoaded > 0 && !syncing && message == null && !home.offline) {
             try {
                 if (!reader.fillThumbnails()) message = "部分照片未加载，请刷新重试"
             } catch (e: CancellationException) {
@@ -299,7 +302,17 @@ internal fun JournalPage(
                 if (home.offline) Text("离线浏览 · 仅显示本机缓存", Modifier.padding(6.dp), color = colors.onSurfaceVariant)
                 val refreshable = !home.offline && tab in 0..1
                 if (syncing && !refreshable) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-                message?.let { Text(it, Modifier.padding(12.dp), color = colors.error) }
+                if ((home.offline || message != null) && lastSync != null) {
+                    Text("上次完整同步  $lastSync", Modifier.padding(horizontal = 12.dp),
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+                message?.let {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(it, Modifier.weight(1f).padding(12.dp), color = colors.error)
+                        if (!syncing && !home.offline && entries.isNotEmpty())
+                            TextButton({ revision++ }) { Text("重试") }
+                    }
+                }
                 if (tab == 1) JournalRefresh(refreshable, syncing, { revision++ }) {
                     PhotoWall(photos, reader, revisionLoaded, grid) { selection = it }
                 }
@@ -515,6 +528,7 @@ internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modif
                         if (bytes != null) {
                             AsyncImage(bytes, "照片 ${index + 1}", reader.images, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
                         } else Text("照片", fontSize = 12.sp, color = colors.onSurfaceVariant)
+                        MotionBadge(reader, photo)
                         if (count > 3 && index == 2) Box(Modifier.matchParentSize().background(Color.Black.copy(.4f)),
                             contentAlignment = Alignment.Center) { Text("+${count - 3}", color = Color.White) }
                     }

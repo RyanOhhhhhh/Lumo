@@ -79,6 +79,28 @@ class EditorDeviceTest {
         } finally { files.forEach { it.delete() } }
     }
 
+    @Test fun offlinePlaybackNeverDownloadsOriginal() {
+        val library = MotionLibrary(context,-622)
+        val photo = Photo(55,2,0,320,240)
+        val clip = java.io.File.createTempFile("offline", ".mp4",context.cacheDir)
+        var requests = 0
+        try {
+            InstrumentationRegistry.getInstrumentation().context.assets.open("motion-fixture.mp4").use { src ->
+                clip.outputStream().use { src.copyTo(it) }
+            }
+            library.store(photo,clip)
+            compose.setContent { LumoTheme {
+                MotionButton(photo, library=library, offline=true) { requests++; clip }
+            } }
+            compose.waitUntil(10000) { compose.onAllNodesWithText("播放实况").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("播放实况").performClick()
+            compose.waitUntil(20000) { compose.onAllNodesWithText("开启声音").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("关闭").performClick()
+            compose.waitForIdle()
+            assertEquals(0, requests)
+        } finally { library.clear(); clip.delete() }
+    }
+
     @org.junit.Test fun pairedMotionRoundTrip() {
         val dir = context.cacheDir.resolve("camera").apply { mkdirs() }
         val media = dir.resolve("IMG_test.mp4")

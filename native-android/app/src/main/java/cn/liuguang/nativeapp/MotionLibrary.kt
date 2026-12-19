@@ -1,0 +1,88 @@
+package cn.liuguang.nativeapp
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import java.io.File
+import kotlinx.coroutines.*
+
+internal class MotionLibrary(context: Context, user: Long, private val limit: Long = 64L * 1024 * 1024) {
+    private val prefs = context.getSharedPreferences("$HOST-$user-motion", 0)
+    private val dir = context.cacheDir.resolve("$HOST-$user-motion")
+    private fun key(photo: Photo) = "${photo.storyId}-${photo.id}"
+    private fun clip(photo: Photo) = dir.resolve(key(photo) + ".mp4")
+
+    fun mark(story: Long, id: Long) {
+        prefs.edit().putBoolean("$story-$id", true).apply()
+    }
+
+    @Composable
+    fun known(photo: Photo): Boolean {
+        val name = key(photo)
+        return produceState(false, this, name) {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+                if (changed == name) value = prefs.getBoolean(name, false)
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            try {
+                value = withContext(Dispatchers.IO) { prefs.getBoolean(name, false) }
+                awaitCancellation()
+            } finally { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }.value
+    }
+
+    fun synced() { prefs.edit().putLong("sync",System.currentTimeMillis()).apply() }
+    suspend fun lastSync() = withContext(Dispatchers.IO) {
+        prefs.getLong("sync",0L).takeIf { it > 0 }?.let {
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(it))
+        }
+    }
+
+    fun cached(photo: Photo) = clip(photo).isFile
+    fun clips() = dir.listFiles()?.filter { it.extension == "mp4" }.orEmpty()
+    @Synchronized fun clear() {
+        for (file in clips()) check(file.delete() || !file.exists())
+    }
+    @Synchronized fun prune(ids: Set<String>) {
+        for (file in clips()) if (file.nameWithoutExtension !in ids) file.delete()
+    }
+    @Synchronized fun copyCached(photo: Photo, target: File): Boolean {
+        val source = clip(photo)
+        if (!source.isFile) return false
+        source.copyTo(target, overwrite = true)
+        source.setLastModified(System.currentTimeMillis())
+        return true
+    }
+    @Synchronized fun store(photo: Photo, source: File) {
+        mark(photo.storyId, photo.id)
+        if (source.length() !in 1..limit) return
+        dir.mkdirs()
+        val temp = File.createTempFile("part-", ".tmp", dir)
+        try {
+            source.copyTo(temp, overwrite = true)
+            check(temp.renameTo(clip(photo)))
+            val items = clips()
+            var total = items.sumOf { it.length() }
+            for (file in items.sortedBy { it.lastModified() }) {
+                if (total <= limit) break
+                val bytes = file.length()
+                if (file.delete()) total -= bytes
+            }
+        } finally { temp.delete() }
+    }
+}
+
+@Composable
+internal fun BoxScope.MotionBadge(reader: JournalReader, photo: Photo) {
+    if (reader.motion.known(photo)) Text("实况",
+        Modifier.align(Alignment.BottomStart).padding(5.dp).background(Color.Black.copy(alpha=.62f),CircleShape)
+            .padding(horizontal=7.dp,vertical=2.dp), color=Color.White, style=MaterialTheme.typography.labelSmall)
+}

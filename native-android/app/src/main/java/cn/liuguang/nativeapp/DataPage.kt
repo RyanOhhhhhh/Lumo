@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import java.time.LocalDate
 
-internal data class StorageUsage(val count: Int, val thumbnails: Long, val drafts: Long, val queued: Long)
+internal data class StorageUsage(val count: Int, val thumbnails: Long, val drafts: Long, val queued: Long, val clips: Long = 0)
 
 @Composable
 internal fun ToolPage(title: String, back: () -> Unit, busy: Boolean, content: @Composable ColumnScope.() -> Unit) {
@@ -46,6 +46,8 @@ internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Un
     var usage by remember(reader) { mutableStateOf<StorageUsage?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    var confirmClips by remember { mutableStateOf(false) }
+    val lastSync by produceState<String?>(null, reader) { value = reader.motion.lastSync() }
     var status by remember { mutableStateOf("") }
     fun read(clear: Boolean) {
         busy = true
@@ -82,11 +84,30 @@ internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Un
         text = { Text("重新联网加载前，离线时将看不到这些缩略图。记录、原图、照片顺序、草稿和待同步文件都会保留。") },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
         confirmButton = { TextButton({ confirm = false; read(true) }) { Text("确认清除") } })
+    if (confirmClips) AlertDialog(onDismissRequest = { confirmClips = false },
+        title = { Text("清除实况缓存？") },
+        text = { Text("只清除当前账号已播放的本机片段。联网后可重新播放，服务器原图和草稿不受影响。") },
+        dismissButton = { TextButton({ confirmClips = false }) { Text("取消") } },
+        confirmButton = { TextButton({
+            confirmClips = false
+            busy = true
+            scope.launch {
+                try {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { reader.motion.clear() }
+                    usage = reader.storage()
+                    status = "已清除实况缓存"
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { status = "清除失败，请重试" }
+                finally { busy = false }
+            }
+        }) { Text("清除片段") } })
     ToolPage("存储与导出", back, busy) {
         ToolCard {
             Text("本机 · 当前账号", style = MaterialTheme.typography.titleMedium)
+            lastSync?.let { Text("上次完整同步  $it",style = MaterialTheme.typography.bodySmall) }
             usage?.let { data ->
                 for ((label, size) in listOf("缩略图 · ${data.count} 张" to data.thumbnails,
+                    "实况缓存 · 上限 64 MB" to data.clips,
                     "草稿文件" to data.drafts, "待同步文件" to data.queued)) {
                     Row {
                         Text(label, Modifier.weight(1f))
@@ -98,6 +119,7 @@ internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Un
                 OutlinedButton({ confirm = true }, enabled = !busy && (usage?.count ?: 0) > 0) { Text("清除缩略图") }
                 TextButton({ read(false) }, enabled = !busy) { Text("重新统计") }
             }
+            if ((usage?.clips ?: 0L) > 0L) OutlinedButton({ confirmClips = true }, enabled = !busy) { Text("清除实况缓存") }
             Text("仅统计以上内容，不含数据库空闲空间和已存入相册的照片。", style = MaterialTheme.typography.bodySmall)
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())

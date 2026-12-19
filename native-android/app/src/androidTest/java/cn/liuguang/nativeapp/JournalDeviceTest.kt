@@ -30,6 +30,29 @@ class JournalDeviceTest {
 
     private fun memory() = Room.inMemoryDatabaseBuilder(context, JournalDb::class.java).build()
 
+    @Test fun motionCacheIsolationBudgetAndCleanup() {
+        val first = MotionLibrary(context,-620,5L)
+        val other = MotionLibrary(context,-621,5L)
+        val file = java.io.File.createTempFile("clip-test", ".bin",context.cacheDir)
+        val one = Photo(91,3,0,10,10)
+        val two = one.copy(id=92)
+        try {
+            first.clear()
+            other.clear()
+            file.writeBytes(byteArrayOf(1,2,3,4))
+            first.store(one,file)
+            assertFalse(other.cached(one))
+            assertTrue(first.cached(one))
+            first.store(two,file)
+            assertEquals(1, first.clips().size)
+            other.store(one,file)
+            first.prune(emptySet())
+            assertTrue(first.clips().isEmpty())
+            assertTrue(other.copyCached(one,file))
+            assertArrayEquals(byteArrayOf(1,2,3,4),file.readBytes())
+        } finally { first.clear(); other.clear(); file.delete() }
+    }
+
     @Test fun interruptedSyncRetainsEntriesAndPhotosUntilRecovery() = runBlocking {
         var stage = 0
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -48,8 +71,11 @@ class JournalDeviceTest {
         try {
             reader.refresh()
             assertNotNull(reader.thumbnail(8))
+            val last = reader.motion.lastSync()
+            assertNotNull(last)
             stage = 1
             assertTrue(runCatching { reader.refresh() }.exceptionOrNull() is java.io.IOException)
+            assertEquals(last, reader.motion.lastSync())
             assertEquals(1L, reader.local().single().story.id)
             assertArrayEquals(byteArrayOf(1,2), db.journal().thumbnail(8))
             stage = 2

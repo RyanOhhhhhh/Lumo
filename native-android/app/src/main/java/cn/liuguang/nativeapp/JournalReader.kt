@@ -15,6 +15,7 @@ internal class JournalReader(
 ) : Closeable {
     private val dao = db.journal()
     private val app = context.applicationContext
+    val motion = MotionLibrary(app, userId)
     suspend fun profile() = withContext(Dispatchers.IO) { api.profile(token, userId) }
     suspend fun nickname(name: String) = withContext(Dispatchers.IO) { api.nickname(token, userId, name) }
     suspend fun changePassword(old: String, next: String) = withContext(Dispatchers.IO) {
@@ -53,7 +54,8 @@ internal class JournalReader(
         fun size(dir: java.io.File) = dir.listFiles()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
         val drafts = size(DraftFiles(app, userId, true).dir) + size(DraftFiles(app, userId, false).dir)
         val queue = size(app.noBackupFilesDir.resolve("$HOST-$userId-outbox"))
-        cacheWrite.withLock { StorageUsage(dao.thumbnailCount(), dao.thumbnailBytes(), drafts, queue) }
+        cacheWrite.withLock { StorageUsage(dao.thumbnailCount(), dao.thumbnailBytes(), drafts, queue,
+            motion.clips().sumOf { it.length() }) }
     }
 
     suspend fun clearThumbnails() = withContext(Dispatchers.IO) {
@@ -128,6 +130,9 @@ internal class JournalReader(
             ensureActive()
             val snapshot = remote.map { it.entry }
             dao.replace(snapshot)
+            motion.synced()
+            if (motion.clips().isNotEmpty()) motion.prune(snapshot.asSequence().flatMap { it.photos }
+                .map { "${it.storyId}-${it.id}" }.toSet())
             links = buildMap { remote.forEach { putAll(it.links) } }
             snapshot.chronological().map(orders::applyTo)
         }
@@ -191,6 +196,8 @@ internal class JournalReader(
             }
         }
     }
+
+    suspend fun cachedThumbnail(id: Long) = withContext(Dispatchers.IO) { dao.thumbnail(id) }
 
     suspend fun thumbnail(id: Long): ByteArray? = loadThumbnail(id, cacheGeneration)
 

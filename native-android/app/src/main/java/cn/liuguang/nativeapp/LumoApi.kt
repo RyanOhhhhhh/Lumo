@@ -131,11 +131,11 @@ internal class LumoApi(
         }
     }
 
-    fun upload(token: String, entry: Long, file: File, photo: Attachment) {
+    fun upload(token: String, entry: Long, file: File, photo: Attachment): Long {
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("file", photo.key, file.asRequestBody(photo.mime.toMediaType())).build()
         val request = write("/entries/$entry/media", token, photo.key).post(form).build()
-        execute(request, uploads).getLong("id")
+        return execute(request, uploads).getLong("id")
     }
 
     suspend fun journal(token: String, active: () -> Unit = {}): List<RemoteEntry> {

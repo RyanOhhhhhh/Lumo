@@ -23,7 +23,14 @@ internal fun hasMotion(file: File): Boolean = produceState(false, file) {
 }.value
 
 @Composable
-internal fun MotionButton(id: Any, temporary: Boolean = false, load: suspend () -> File) = key(id) {
+internal fun MotionButton(id: Any, temporary: Boolean = false, library: MotionLibrary? = null,
+    offline: Boolean = false, load: suspend () -> File) = key(id) {
+    val photoId = id as? Photo
+    val known = if (photoId != null && library != null) library.known(photoId) else false
+    val available by produceState(false, library, photoId, offline) {
+        if (offline && library != null && photoId != null)
+            value = withContext(Dispatchers.IO) { library.cached(photoId) }
+    }
     val context = LocalContext.current
     var requested by remember { mutableStateOf(false) }
     var movie by remember { mutableStateOf<File?>(null) }
@@ -32,9 +39,20 @@ internal fun MotionButton(id: Any, temporary: Boolean = false, load: suspend () 
         var source: File? = null
         var target: File? = null
         try {
-            source = load()
-            val photo = requireNotNull(source)
-            withContext(Dispatchers.IO) {
+            val hit = withContext(Dispatchers.IO) {
+                if (library == null || photoId == null) return@withContext false
+                val tmp = File.createTempFile("motion-", ".mp4", context.cacheDir)
+                target = tmp
+                if (library.copyCached(photoId,tmp)) true else {
+                    tmp.delete()
+                    target = null
+                    false
+                }
+            }
+            if (!hit && offline) throw java.io.IOException()
+            if (!hit) source = load()
+            if (!hit) withContext(Dispatchers.IO) {
+                val photo = requireNotNull(source)
                 val offset = motionOffset(photo) ?: return@withContext
                 val clip = File.createTempFile("motion-", ".mp4", context.cacheDir)
                 target = clip
@@ -42,12 +60,14 @@ internal fun MotionButton(id: Any, temporary: Boolean = false, load: suspend () 
                     stream.channel.position(offset)
                     clip.outputStream().use { output -> stream.copyTo(output) }
                 }
+                ensureActive()
+                if (photoId != null && library != null) runCatching { library.store(photoId,clip) }
             }
             if (target == null) {
                 still = true
                 Toast.makeText(context, "未检测到可播放的实况片段", Toast.LENGTH_SHORT).show()
             } else {
-                if (temporary) source.delete()
+                if (temporary) source?.delete()
                 movie = target
                 awaitCancellation()
             }
@@ -62,8 +82,8 @@ internal fun MotionButton(id: Any, temporary: Boolean = false, load: suspend () 
             requested = false
         }
     }
-    if (!still) TextButton({ requested = !requested }) {
-        Text(if (requested) "取消" else if (temporary) "查实况" else "播放", color = Color.White)
+    if (!still && (!offline || available)) TextButton({ requested = !requested }) {
+        Text(if (requested) "取消" else if (known || available) "播放实况" else if (temporary) "查实况" else "播放", color = Color.White)
     }
     movie?.let { file ->
         Dialog({ requested = false }) {
