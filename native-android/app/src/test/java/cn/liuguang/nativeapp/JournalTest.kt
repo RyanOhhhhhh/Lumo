@@ -126,6 +126,27 @@ class JournalTest {
         }
     }
 
+    @Test fun rangeCheckOnlyAcceptsExactSignedSuffix() {
+        val url = "/api/media/13/file?v=original&e=1&s=example"
+        val link = Links("","",url)
+        fun tail(bytes: ByteArray,range: String = "bytes 98-99/100",status: Int = 206) {
+            server.enqueue(MockResponse().setResponseCode(status).setHeader("Content-Type","image/jpeg")
+                .setHeader("Content-Range",range).setBody(okio.Buffer().write(bytes)))
+        }
+        tail(byteArrayOf(-1,-39))
+        assertFalse(api.mayHaveClip(13,link))
+        val req = server.takeRequest()
+        assertEquals("bytes=-2",req.getHeader("Range"))
+        assertNull(req.getHeader("Authorization"))
+        tail(byteArrayOf(1,2))
+        assertTrue(api.mayHaveClip(13,link))
+        tail(byteArrayOf(1,2),"bytes 0-1/100")
+        assertThrows(java.io.IOException::class.java) { api.mayHaveClip(13,link) }
+        tail(byteArrayOf(1,2),status=200)
+        assertThrows(java.io.IOException::class.java) { api.mayHaveClip(13,link) }
+        assertThrows(IllegalArgumentException::class.java) { api.mayHaveClip(14,link) }
+    }
+
     @Test fun signedThumbnailsAreSameServerAndNeverCarryBearer() {
         val path = "/api/media/13/file?v=thumb&e=1&s=example"
         server.enqueue(MockResponse().setHeader("Content-Type","image/jpeg").setBody("sample"))

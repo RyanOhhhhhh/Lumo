@@ -124,6 +124,7 @@ internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Un
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (status.isNotEmpty()) Text(status, color = MaterialTheme.colorScheme.primary)
+        MotionScanCard(reader, offline)
         ToolCard {
             Text("个人记录导出", style = MaterialTheme.typography.titleMedium)
             Text("包括已同步的隐藏记录和地点，不含回收站或本机待发记录。照片仅提供一小时有效的链接，文件请保存在可信位置。")

@@ -30,6 +30,65 @@ class JournalDeviceTest {
 
     private fun memory() = Room.inMemoryDatabaseBuilder(context, JournalDb::class.java).build()
 
+    @Test fun scanChecksOnlyCandidatesAndResumesAfterFailure() = runBlocking {
+        val owner = -9875L
+        val prefs = context.getSharedPreferences("$HOST-$owner-motion",0)
+        prefs.edit().clear().apply()
+        val clip = InstrumentationRegistry.getInstrumentation().context.assets.open("motion-fixture.mp4").use { it.readBytes() }
+        val jpg = ByteArrayOutputStream().use { stream ->
+            Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG,85,stream)
+            stream.toByteArray()
+        }
+        val calls = CopyOnWriteArrayList<String>()
+        var unmetered = true
+        var fail = true
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val reply = Response.Builder().request(req).protocol(Protocol.HTTP_1_1).message("OK")
+            if (req.url.encodedPath == "/api/entries") {
+                reply.code(200).body("""{"items":[$item],"total":1}""".toResponseBody()).build()
+            } else {
+                check(req.header("Authorization") == null)
+                val id = req.url.pathSegments[2]
+                val data = if (id == "8") jpg + clip else jpg
+                if (req.header("Range") == "bytes=-2") {
+                    calls.add("probe$id")
+                    if (id == "8" && fail) throw java.io.IOException("offline")
+                    val n = data.size
+                    reply.code(206).header("Content-Range","bytes ${n-2}-${n-1}/$n")
+                        .body(data.copyOfRange(n-2,n).toResponseBody("image/jpeg".toMediaType())).build()
+                } else {
+                    calls.add("full$id")
+                    reply.code(200).body(data.toResponseBody("image/jpeg".toMediaType())).build()
+                }
+            }
+        }.build()
+        val reader = JournalReader(context,owner,LumoApi(transport=client),"fixture",memory()) { unmetered }
+        try {
+            val photos = reader.refresh().single().photos
+            val url = Links("","","/api/media/8/file?v=original")
+            assertNull(reader.inspectMotion(photos.first(),url))
+            reader.motion.auto = true
+            unmetered = false
+            assertNull(reader.inspectMotion(photos.first(),url))
+            assertTrue(calls.isEmpty())
+            unmetered = true
+            var result: ScanProgress? = null
+            reader.scanMotion { result = it }
+            assertEquals(1,result?.failed)
+            assertNull(reader.motion.checked(photos.first()))
+            fail = false
+            reader.scanMotion { result = it }
+            assertEquals(ScanProgress(1,1,1,0),result)
+            assertEquals(true,reader.motion.checked(photos.first()))
+            assertEquals(false,reader.motion.checked(photos.last()))
+            assertEquals(1,calls.count { it == "probe9" })
+            assertEquals(listOf("full8"),calls.filter { it.startsWith("full") })
+            reader.scanMotion { result = it }
+            assertEquals(0,result?.total)
+        } finally { reader.close(); prefs.edit().clear().apply() }
+    }
+
     @Test fun motionCacheIsolationBudgetAndCleanup() {
         val first = MotionLibrary(context,-620,5L)
         val other = MotionLibrary(context,-621,5L)

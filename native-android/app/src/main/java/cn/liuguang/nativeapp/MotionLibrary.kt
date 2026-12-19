@@ -20,6 +20,19 @@ internal class MotionLibrary(context: Context, user: Long, private val limit: Lo
     private fun key(photo: Photo) = "${photo.storyId}-${photo.id}"
     private fun clip(photo: Photo) = dir.resolve(key(photo) + ".mp4")
 
+    var auto: Boolean
+        get() = prefs.getBoolean("auto",false)
+        set(value) { prefs.edit().putBoolean("auto",value).apply() }
+
+    fun checked(photo: Photo): Boolean? {
+        val name = key(photo)
+        return if (prefs.contains(name)) prefs.getBoolean(name,false) else null
+    }
+
+    fun recordCheck(photo: Photo, found: Boolean) {
+        if (found || checked(photo) != true) prefs.edit().putBoolean(key(photo),found).apply()
+    }
+
     fun mark(story: Long, id: Long) {
         prefs.edit().putBoolean("$story-$id", true).apply()
     }

@@ -148,6 +148,13 @@ internal fun DetailPage(
             }
             itemsIndexed(entry.photos, key = { _, photo -> photo.id }) { i, photo ->
                 val signed = data?.links?.get(photo.id)
+                LaunchedEffect(reader, photo.id, signed, offline) {
+                    if (!offline && signed != null) {
+                        try { reader.inspectMotion(photo,signed) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { /* Keep manual playback available. */ }
+                    }
+                }
                 val ratio = (photo.width.toFloat() / photo.height.coerceAtLeast(1)).coerceIn(.55f, 2.2f)
                 Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(18.dp))
                     .background(colors.outlineVariant.copy(.35f)).clickable(enabled = signed != null || offline || error != null) { viewer = i },

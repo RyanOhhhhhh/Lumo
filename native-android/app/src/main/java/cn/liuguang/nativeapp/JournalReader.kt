@@ -11,7 +11,8 @@ import java.io.Closeable
 
 internal class JournalReader(
     context: Context, private val userId: Long, private val api: LumoApi, private val token: String,
-    private val db: JournalDb = JournalDb.open(context, userId)
+    private val db: JournalDb = JournalDb.open(context, userId),
+    private val allowedNetwork: () -> Boolean = { context.applicationContext.unmetered() }
 ) : Closeable {
     private val dao = db.journal()
     private val app = context.applicationContext
@@ -194,6 +195,58 @@ internal class JournalReader(
                 if (error.status == 404) dao.update(id, null)
                 throw error
             }
+        }
+    }
+
+    private val detection = Mutex()
+
+    suspend fun inspectMotion(photo: Photo, signed: Links, automatic: Boolean = true): Boolean? =
+        withContext(Dispatchers.IO) {
+            detection.withLock {
+                motion.checked(photo)?.let { return@withLock it }
+                if ((automatic && !motion.auto) || !allowedNetwork()) return@withLock null
+                val candidate = api.mayHaveClip(photo.id,signed)
+                ensureActive()
+                val found = if (!candidate) false else {
+                    if (!allowedNetwork()) return@withLock null
+                    var source: OriginalFile? = null
+                    try {
+                        source = originalFile(photo,signed)
+                        ensureActive()
+                        motionOffset(source.file) != null
+                    } finally { source?.file?.delete() }
+                }
+                ensureActive()
+                motion.recordCheck(photo,found)
+                found
+            }
+        }
+
+    suspend fun scanMotion(report: (ScanProgress) -> Unit) {
+        val targets = withContext(Dispatchers.IO) {
+            check(allowedNetwork())
+            dao.photos().filter { motion.checked(it) == null }
+        }
+        var found = 0
+        var failed = 0
+        var consecutive = 0
+        report(ScanProgress(0,targets.size,0,0))
+        for ((index,photo) in targets.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            val link = links[photo.id] ?: throw java.io.IOException("Missing link")
+            val match = try { inspectMotion(photo,link,false) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                failed++
+                consecutive++
+                report(ScanProgress(index+1,targets.size,found,failed))
+                if (consecutive >= 3) throw java.io.IOException("Paused")
+                continue
+            }
+            checkNotNull(match)
+            consecutive = 0
+            if (match) found++
+            report(ScanProgress(index+1,targets.size,found,failed))
         }
     }
 
