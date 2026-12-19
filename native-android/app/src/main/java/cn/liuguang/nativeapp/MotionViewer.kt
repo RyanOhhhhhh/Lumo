@@ -15,7 +15,7 @@ import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.*
 import java.io.File
 
-internal const val MOTION_HINT = "照片和实况可混选。若实况变成静态图，用「选文件」同时选同名 JPG 和 MP4。原图含视频和声音。"
+internal const val MOTION_HINT = "「选照片」连接相机文件夹后，带实况标记的照片会自动包含视频和声音。"
 
 @Composable
 internal fun hasMotion(file: File): Boolean = produceState(false, file) {

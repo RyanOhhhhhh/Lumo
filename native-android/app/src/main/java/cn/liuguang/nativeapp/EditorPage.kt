@@ -46,6 +46,7 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
     val colors = MaterialTheme.colorScheme
     val draft = editor.draft
     val enabled = editor.editable
+    val openAlbum = rememberAlbumPicker(editor.user, actions.pick) { editor.importPhotos(it) }
     val waiting = editor.importing || editor.sending
     var discard by remember { mutableStateOf(false) }
     var mood by remember { mutableStateOf(false) }
@@ -162,7 +163,7 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                         HorizontalDivider(color = colors.outlineVariant)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(actions.take, enabled = enabled) { Text("拍照") }
-                            TextButton(actions.pick, enabled = enabled) { Text("选照片") }
+                            TextButton(openAlbum, enabled = enabled) { Text("选照片") }
                             TextButton(actions.documents, enabled = enabled) { Text("选文件") }
                             Spacer(Modifier.weight(1f))
                             TextButton({ mood = true }, enabled = enabled) { Text(draft.mood?.moodLabel() ?: "选心情") }

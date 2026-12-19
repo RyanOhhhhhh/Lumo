@@ -5,6 +5,12 @@ import org.junit.Test
 import java.io.File
 
 class MotionTest {
+    @Test fun albumHidesStandaloneMoviesAndNeverGuessesDuplicates() {
+        val tiles = cameraTiles(listOf("A.jpg","a.MP4","B.png","C.mp4","D.JPG","d.mp4","D.MP4",".hidden.jpg")
+            .mapIndexed { i,name -> AlbumFile(i.toString(),name,i.toLong()) })
+        assertEquals(listOf("D.JPG","B.png","A.jpg"),tiles.map { it.photo.name })
+        assertEquals(listOf(null,null,"a.MP4"),tiles.map { it.clip?.name })
+    }
     private fun pick(i: Int, name: String) = Picked(i,name,name.endsWith(".mp4",true))
 
     @Test fun mixedSelectionPreservesPhotoOrder() {

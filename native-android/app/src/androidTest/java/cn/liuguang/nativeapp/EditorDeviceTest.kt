@@ -47,6 +47,37 @@ class EditorDeviceTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val files = DraftFiles(context, -91, true)
 
+    @Test fun cameraAlbumPicksOneTilePerPair() {
+        val dir = context.cacheDir.resolve("camera").apply { mkdirs() }
+        val files = listOf("IMG_1.jpg","IMG_1.mp4","IMG_2.jpg").map { dir.resolve(it) }
+        try {
+            sample().copyTo(files[0],true)
+            sample().copyTo(files[2],true)
+            InstrumentationRegistry.getInstrumentation().context.assets.open("motion-fixture.mp4").use { input ->
+                files[1].outputStream().use { input.copyTo(it) }
+            }
+            val rows = cameraTiles(files.mapIndexed { i,f -> AlbumFile(i.toString(),f.name,i.toLong()) })
+            var selected = emptyList<android.net.Uri>()
+            compose.setContent { LumoTheme {
+                AlbumGrid(rows, { id -> androidx.core.content.FileProvider.getUriForFile(
+                    context, context.packageName + ".camera", files[id.toInt()]) }) { selected = it }
+            } }
+            compose.onNodeWithText("实况").assertExists()
+            compose.onNodeWithContentDescription("IMG_1.jpg").performClick()
+            compose.onNodeWithContentDescription("IMG_2.jpg").performClick()
+            compose.onNodeWithText("已选 2 张 · 实况 1 张").assertExists()
+            compose.onNodeWithText("完成").performClick()
+            compose.waitForIdle()
+            val drafts = DraftFiles(context, -780, false)
+            val pairs = drafts.pairs(selected)
+            assertEquals(listOf(PhotoPair(0,1),PhotoPair(2)), pairs)
+            for (pair in pairs) {
+                val result = drafts.importUri(selected[pair.image],pair.clip?.let { selected[it] }).file(drafts.dir)
+                try { assertEquals(pair.clip != null, motionOffset(result) != null) } finally { result.delete() }
+            }
+        } finally { files.forEach { it.delete() } }
+    }
+
     @org.junit.Test fun pairedMotionRoundTrip() {
         val dir = context.cacheDir.resolve("camera").apply { mkdirs() }
         val media = dir.resolve("IMG_test.mp4")
@@ -188,6 +219,7 @@ class EditorDeviceTest {
                 compose.onNodeWithText("拍照").performClick()
                 compose.waitUntil(180000) { editor.draft.photos.isNotEmpty() }
                 compose.onNodeWithText("选照片").performClick()
+                compose.onNodeWithText("系统相册").performClick()
                 compose.waitUntil(180000) { editor.draft.photos.size >= 2 }
                 compose.onNodeWithText("用当前位置").performScrollTo().performClick()
                 compose.waitUntil(60000) { editor.draft.place?.photoKey == null && editor.draft.place != null }

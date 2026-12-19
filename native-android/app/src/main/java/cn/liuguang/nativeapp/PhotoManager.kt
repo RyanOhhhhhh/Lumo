@@ -50,6 +50,10 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
     var selected by remember { mutableStateOf(emptyList<Uri>()) }
     var target by remember { mutableStateOf<Photo?>(null) }
     val picker = rememberLauncherForActivityResult(PickMultipleVisualMedia(20)) { selected = it.distinct() }
+    val openAlbum = rememberAlbumPicker(outbox.owner, {
+        try { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) }
+        catch (_: Exception) { error = "无法打开相册" }
+    }) { selected = it }
     val documents = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) {
         if (it.distinct().size > 20) error = "一次最多选择 20 个文件" else selected = it.distinct()
     }
@@ -118,10 +122,7 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
                 try { documents.launch(arrayOf("image/*", "video/mp4")) }
                 catch (_: Exception) { error = "无法打开文件选择器" }
             }, enabled = !busy) { Text("选文件") }
-            Button({
-                try { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) }
-                catch (_: Exception) { error = "无法打开相册" }
-            }, enabled = !busy) { Text("追加照片") }
+            Button(openAlbum, enabled = !busy) { Text("追加照片") }
         }
         Text("管理照片 · ${photos.size} 张", style = MaterialTheme.typography.headlineSmall)
         Text(MOTION_HINT, style = MaterialTheme.typography.bodySmall)
