@@ -231,7 +231,7 @@ internal fun JournalPage(
                             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("隐私锁")
-                                    Text("本机所有账号共用，启动及从后台返回需验证。开启后禁止截屏。",
+                                    Text("本机所有账号共用。离开满 10 分钟或退出后再打开需验证。开启后禁止截屏。",
                                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                                 }
                                 Switch(enabled, { toggle() })

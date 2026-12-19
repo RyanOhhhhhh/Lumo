@@ -50,6 +50,9 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
     var selected by remember { mutableStateOf(emptyList<Uri>()) }
     var target by remember { mutableStateOf<Photo?>(null) }
     val picker = rememberLauncherForActivityResult(PickMultipleVisualMedia(20)) { selected = it.distinct() }
+    val documents = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) {
+        if (it.distinct().size > 20) error = "一次最多选择 20 个文件" else selected = it.distinct()
+    }
     val list = rememberLazyListState()
     fun runChange(action: suspend () -> Unit) {
         if (busy) return
@@ -111,6 +114,10 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(close, enabled = !busy) { Text("‹  返回详情") }
+            TextButton({
+                try { documents.launch(arrayOf("image/*", "video/mp4")) }
+                catch (_: Exception) { error = "无法打开文件选择器" }
+            }, enabled = !busy) { Text("选文件") }
             Button({
                 try { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) }
                 catch (_: Exception) { error = "无法打开相册" }

@@ -17,7 +17,8 @@ internal data class MediaResult(
     val camera: File? = null, val location: Boolean? = null
 )
 
-internal data class MediaActions(val take: () -> Unit, val pick: () -> Unit, val locate: () -> Unit)
+internal data class MediaActions(val take: () -> Unit, val pick: () -> Unit, val locate: () -> Unit,
+    val documents: () -> Unit = pick)
 
 // Register at the activity root. Returning from a picker may temporarily show the authentication screen.
 @Composable
@@ -34,6 +35,11 @@ internal fun rememberMediaActions(active: Editor?, deliver: (MediaResult) -> Uni
     }
     val picker = rememberLauncherForActivityResult(PickMultipleVisualMedia(20)) { uris ->
         if (uris.isNotEmpty()) deliver(MediaResult(owner, selected = uris))
+    }
+    val documents = rememberLauncherForActivityResult(OpenMultipleDocuments()) { selected ->
+        val batch = selected.distinct()
+        if (batch.size > 20) android.widget.Toast.makeText(context, "一次最多选择 20 个文件", android.widget.Toast.LENGTH_LONG).show()
+        else if (batch.isNotEmpty()) deliver(MediaResult(owner, selected = batch))
     }
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) { result ->
         deliver(MediaResult(owner, location = result.values.any { it }))
@@ -62,6 +68,7 @@ internal fun rememberMediaActions(active: Editor?, deliver: (MediaResult) -> Uni
             }
         },
         pick = { launch { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) } },
+        documents = { launch { documents.launch(arrayOf("image/*", "video/mp4")) } },
         locate = {
             launch { editor ->
                 if (context.granted(Manifest.permission.ACCESS_COARSE_LOCATION)) editor.locate()

@@ -28,6 +28,11 @@ class MotionTest {
             assertNull(motionOffset(tmp))
             tmp.appendBytes(byteArrayOf(0,0,0,20) + "ftypisom".toByteArray() + ByteArray(36))
             assertEquals(image.size.toLong(), motionOffset(tmp))
+            val video = tmp.readBytes().copyOfRange(image.size, tmp.length().toInt())
+            tmp.writeBytes(image + ByteArray(256) + video)
+            assertEquals(image.size + 256L, motionOffset(tmp))
+            tmp.writeBytes(image + byteArrayOf(1,2,3) + video)
+            assertNull(motionOffset(tmp))
         } finally { tmp.delete() }
     }
 }

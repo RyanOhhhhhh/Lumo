@@ -19,10 +19,24 @@ internal class Privacy(private val prefs: SharedPreferences) {
     var locked by mutableStateOf(enabled)
         private set
     var pending: Verification? = null
-    fun background() { if (enabled) locked = true }
+    // Deliberately process-local. A new task must authenticate even inside the grace period.
+    private var leftAt: Long? = null
+    fun background(now: Long = android.os.SystemClock.elapsedRealtime()) {
+        if (enabled && !locked && leftAt == null) leftAt = now
+    }
+    fun foreground(now: Long = android.os.SystemClock.elapsedRealtime()) {
+        val start = leftAt ?: return
+        leftAt = null
+        if (enabled && now - start !in 0L until 600_000L) locked = true
+    }
+    fun exit() {
+        leftAt = null
+        if (enabled) locked = true
+    }
     fun success(): Verification? {
         val action = pending ?: return null
         pending = null
+        if (action != Verification.OFFLINE) leftAt = null
         when (action) {
             Verification.ENABLE, Verification.DISABLE -> {
                 enabled = action == Verification.ENABLE

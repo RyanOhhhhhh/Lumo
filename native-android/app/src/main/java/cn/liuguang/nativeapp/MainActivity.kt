@@ -109,6 +109,11 @@ class MainActivity : FragmentActivity() {
                 val editor = model.editor
                 val actions = rememberMediaActions(editor) { model.pending = it }
                 val privacy = model.privacy
+                // Registered before nested screens so their own Back handlers take precedence.
+                androidx.activity.compose.BackHandler(enabled = privacy.enabled && !privacy.locked) {
+                    privacy.exit()
+                    moveTaskToBack(true)
+                }
                 val state = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 if (privacy.locked) PrivacyGate { verify(Verification.ENTER) }
                 else state.SaveableStateProvider("unlocked") {
@@ -177,12 +182,14 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onStart() {
+        model.privacy.foreground()
         super.onStart()
         if (!model.privacy.locked && !model.unlockPending) model.resume()
     }
 
     override fun onStop() {
-        if (!isChangingConfigurations) model.privacy.background()
+        if (isFinishing) model.privacy.exit()
+        else if (!isChangingConfigurations) model.privacy.background()
         super.onStop()
     }
 }

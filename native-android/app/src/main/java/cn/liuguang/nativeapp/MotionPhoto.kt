@@ -49,8 +49,18 @@ internal fun motionOffset(file: File): Long? = RandomAccessFile(file, "r").use {
                 block[i+6] != 121.toByte() || block[i+7] != 112.toByte()) continue
             val offset = base + i
             if (offset < 2) continue
-            input.seek(offset - 2)
-            if (input.readUnsignedShort() != 0xffd9) continue
+            // Some exporters align the video to a block boundary with zero padding.
+            var prior = offset - 1
+            input.seek(prior)
+            var last = input.read()
+            while (last == 0 && prior > 1 && offset - prior <= 4096) {
+                input.seek(--prior)
+                last = input.read()
+            }
+            if (last != 0xd9 || prior < 1) continue
+            input.seek(prior - 1)
+            if (input.read() != 0xff) continue
+            input.seek(offset)
             val size = input.readInt()
             if (size in 16..4096 && offset + size < input.length()) return offset
         }

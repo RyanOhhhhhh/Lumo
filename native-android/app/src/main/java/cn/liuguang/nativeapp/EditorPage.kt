@@ -163,6 +163,7 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(actions.take, enabled = enabled) { Text("拍照") }
                             TextButton(actions.pick, enabled = enabled) { Text("选照片") }
+                            TextButton(actions.documents, enabled = enabled) { Text("选文件") }
                             Spacer(Modifier.weight(1f))
                             TextButton({ mood = true }, enabled = enabled) { Text(draft.mood?.moodLabel() ?: "选心情") }
                         }
