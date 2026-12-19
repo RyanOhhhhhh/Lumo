@@ -8,11 +8,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 
@@ -51,42 +46,8 @@ internal fun PrivacyGate(unlock: () -> Unit) {
             Lake(Modifier.widthIn(max = 480.dp).fillMaxWidth().aspectRatio(400f / 184))
             Text("留光已锁定", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(18.dp))
-            FilledIconButton(
-                onClick = unlock,
-                modifier = Modifier.size(84.dp).semantics { contentDescription = "解锁留光" }
-            ) {
-                FingerprintMark()
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("轻触解锁", style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(unlock) { Text("验证并解锁") }
         }
-    }
-}
-
-@Composable
-private fun FingerprintMark() {
-    val ink = LocalContentColor.current
-    androidx.compose.foundation.Canvas(Modifier.size(46.dp)) {
-        val u = size.minDimension / 48f
-        val ridges = Path().apply {
-            moveTo(12*u, 8*u)
-            cubicTo(19*u, 2*u, 29*u, 2*u, 36*u, 8*u)
-            moveTo(5*u, 23*u)
-            cubicTo(9*u, 5*u, 39*u, 5*u, 43*u, 23*u)
-            moveTo(7*u, 35*u)
-            cubicTo(11*u, 31*u, 8*u, 24*u, 14*u, 19*u)
-            cubicTo(22*u, 12*u, 37*u, 16*u, 37*u, 28*u)
-            cubicTo(37*u, 31*u, 39*u, 33*u, 41*u, 34*u)
-            moveTo(13*u, 40*u)
-            cubicTo(20*u, 32*u, 13*u, 22*u, 24*u, 22*u)
-            cubicTo(34*u, 22*u, 27*u, 34*u, 37*u, 39*u)
-            moveTo(19*u, 44*u)
-            cubicTo(22*u, 40*u, 24*u, 35*u, 24*u, 28*u)
-            moveTo(26*u, 39*u)
-            quadraticTo(28*u, 42*u, 30*u, 44*u)
-        }
-        drawPath(ridges, ink, style = Stroke(2.5f*u, cap = StrokeCap.Round))
     }
 }
 

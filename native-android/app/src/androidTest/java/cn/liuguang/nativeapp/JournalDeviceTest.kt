@@ -60,13 +60,13 @@ class JournalDeviceTest {
         }
     }
 
-    @Test fun fingerprintButtonRequestsVerification() {
+    @Test fun unlockButtonRequestsVerification() {
         var requests = 0
         compose.setContent { PrivacyGate { requests++ } }
-        compose.onNodeWithText("轻触解锁").assertIsDisplayed()
-        compose.onNodeWithContentDescription("解锁留光").assertHasClickAction().performClick()
+        compose.onNodeWithText("留光已锁定").assertIsDisplayed()
+        compose.onNodeWithText("验证并解锁").assertHasClickAction().performClick()
         compose.runOnIdle { assertEquals(1, requests) }
-        preview("fingerprint")
+        preview("privacy")
     }
 
     private fun preview(name: String) {
