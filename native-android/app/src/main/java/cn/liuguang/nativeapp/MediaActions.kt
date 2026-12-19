@@ -61,7 +61,7 @@ internal fun rememberMediaActions(active: Editor?, deliver: (MediaResult) -> Uni
                 camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.camera", output))
             }
         },
-        pick = { launch { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) } },
+        pick = { launch { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) } },
         locate = {
             launch { editor ->
                 if (context.granted(Manifest.permission.ACCESS_COARSE_LOCATION)) editor.locate()

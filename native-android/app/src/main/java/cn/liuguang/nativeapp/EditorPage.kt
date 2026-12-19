@@ -65,6 +65,8 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
         androidx.compose.ui.window.Dialog({ preview = null },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             PhotoPager(draft.photos.size, start, { preview = null }, action = { page ->
+                val local = draft.photos[page].file(editor.directory)
+                if (hasMotion(local)) MotionButton(local) { local }
                 if (page == 0) Text("首图", Modifier.padding(12.dp), color = Color.White)
                 else if (enabled) TextButton({
                     val selected = draft.photos[page]
@@ -164,6 +166,7 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                             Spacer(Modifier.weight(1f))
                             TextButton({ mood = true }, enabled = enabled) { Text(draft.mood?.moodLabel() ?: "选心情") }
                         }
+                        Text(MOTION_HINT, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                 }
                 Surface(color = colors.surface, shape = RoundedCornerShape(20.dp)) {
@@ -198,6 +201,9 @@ private fun PhotoStrip(editor: Editor, preview: (Int) -> Unit, remove: (Attachme
                 AsyncImage(photo.file(editor.directory), "已选照片 ${i+1}", Modifier.fillMaxSize()
                     .clickable(enabled = editor.editable, onClickLabel = "预览照片") { preview(i) },
                     contentScale = ContentScale.Crop)
+                if (hasMotion(photo.file(editor.directory))) Text("实况",
+                    Modifier.align(Alignment.BottomStart).background(Color.Black.copy(alpha=.65f)).padding(4.dp),
+                    color = Color.White, fontSize = 12.sp)
                 if (editor.editable && i == 0) Text("首图", Modifier.align(Alignment.BottomStart)
                     .padding(6.dp).background(Color.Black.copy(.62f), CircleShape).padding(8.dp, 2.dp),
                     color = Color.White, fontSize = 12.sp)

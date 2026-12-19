@@ -47,6 +47,35 @@ class EditorDeviceTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val files = DraftFiles(context, -91, true)
 
+    @org.junit.Test fun pairedMotionRoundTrip() {
+        val dir = context.cacheDir.resolve("camera").apply { mkdirs() }
+        val media = dir.resolve("IMG_test.mp4")
+        InstrumentationRegistry.getInstrumentation().context.assets.open("motion-fixture.mp4").use { src ->
+            media.outputStream().use { src.copyTo(it) }
+        }
+        val image = sample().copyTo(dir.resolve("IMG_test.jpg"), overwrite = true)
+        val length = image.length()
+        val files = DraftFiles(context, -780, false)
+        val uris = listOf(media, image).map {
+            androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".camera", it)
+        }
+        val pair = files.pairs(uris).single()
+        val photo = files.importUri(uris[pair.image], uris[requireNotNull(pair.clip)]).file(files.dir)
+        try {
+            assertArrayEquals(image.readBytes() + media.readBytes(), photo.readBytes())
+            org.junit.Assert.assertEquals(length, motionOffset(photo))
+            org.junit.Assert.assertEquals(length + media.length(), photo.length())
+            compose.setContent { LumoTheme { MotionButton(photo) { photo } } }
+            compose.onNodeWithText("播放").performClick()
+            compose.waitUntil(20000) { compose.onAllNodesWithText("开启声音").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("开启声音").performClick()
+            compose.onNodeWithText("静音").assertExists()
+            compose.onNodeWithText("关闭").performClick()
+            compose.waitForIdle()
+            org.junit.Assert.assertTrue(photo.exists())
+        } finally { photo.delete(); image.delete(); media.delete() }
+    }
+
     private fun sample() = context.cacheDir.resolve("sample.jpg").apply {
         outputStream().use { output ->
             BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher_foreground)

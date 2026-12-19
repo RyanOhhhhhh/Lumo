@@ -44,9 +44,21 @@ internal class DraftFiles(context: Context, user: Long, persistent: Boolean) {
         draft.photos.forEach { it.file(dir).delete() }
     }
 
-    fun importUri(uri: Uri): Attachment {
+    fun pairs(uris: List<Uri>) = resolver.pairs(uris)
+
+    fun importUri(uri: Uri, clip: Uri? = null): Attachment {
         require(uri.scheme == "content")
-        return importStream(resolver.openInputStream(uri) ?: throw PhotoIssue("无法打开所选照片"))
+        val photo = importStream(resolver.openInputStream(uri) ?: throw PhotoIssue("无法打开所选照片"))
+        if (clip != null) {
+            try {
+                require(clip.scheme == "content")
+                appendClip(photo.file(dir), resolver.openInputStream(clip) ?: throw PhotoIssue("无法读取实况视频"))
+            } catch (e: Exception) {
+                photo.file(dir).delete()
+                throw e as? PhotoIssue ?: PhotoIssue("无法合成实况，请检查 JPG 和 MP4")
+            }
+        }
+        return photo
     }
 
     fun importStream(input: InputStream): Attachment {

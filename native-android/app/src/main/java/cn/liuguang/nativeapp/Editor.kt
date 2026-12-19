@@ -188,10 +188,12 @@ internal class Editor(
             var failure: String? = null
             val previous = draft.photos.size
             try {
-                for (i in 0 until (if (camera == null) uris.size else 1)) {
+                val pairs = if (camera != null) listOf(PhotoPair(0)) else
+                    withContext(Dispatchers.IO) { files.pairs(uris) }
+                for (pair in pairs) {
                     try {
                         val image = withContext(Dispatchers.IO) {
-                            if (camera == null) files.importUri(uris[i])
+                            if (camera == null) files.importUri(uris[pair.image], pair.clip?.let { uris[it] })
                             else files.importStream(camera.inputStream())
                         }
                         draft = draft.copy(photos = draft.photos + image)
@@ -202,6 +204,8 @@ internal class Editor(
                         failure = (e as? PhotoIssue)?.reason ?: "部分照片读取失败，请重新选择"
                     }
                 }
+            } catch (e: PhotoIssue) {
+                failure = e.reason
             } finally {
                 importing = false
                 camera?.delete()

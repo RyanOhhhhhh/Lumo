@@ -26,9 +26,10 @@ internal class Outbox(
         val files = DraftFiles(context, owner, false)
         val photos = mutableListOf<Attachment>()
         try {
-            for (uri in uris.distinct()) {
+            val selected = uris.distinct()
+            for (pair in files.pairs(selected)) {
                 ensureActive()
-                photos.add(files.importUri(uri))
+                photos.add(files.importUri(selected[pair.image], pair.clip?.let { selected[it] }))
             }
             // A known entry ID makes publish() skip creation and only send these attachments.
             enqueue(Draft(entryId = entry.story.id, text = "追加照片 · ${entry.localTime.toLocalDate()}",

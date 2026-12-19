@@ -77,7 +77,7 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
     }
     BackHandler { if (!busy) close() }
     if (selected.isNotEmpty()) AlertDialog(onDismissRequest = { selected = emptyList() },
-        title = { Text("追加 ${selected.size} 张照片？") },
+        title = { Text("追加所选照片？") },
         text = { Text("照片会加入同步队列，联网后自动上传到这条记录。如果记录没有照片和位置，服务器可能从第一张照片补充地点。") },
         dismissButton = { TextButton({ selected = emptyList() }) { Text("取消") } },
         confirmButton = {
@@ -112,11 +112,12 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(close, enabled = !busy) { Text("‹  返回详情") }
             Button({
-                try { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+                try { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)) }
                 catch (_: Exception) { error = "无法打开相册" }
             }, enabled = !busy) { Text("追加照片") }
         }
         Text("管理照片 · ${photos.size} 张", style = MaterialTheme.typography.headlineSmall)
+        Text(MOTION_HINT, style = MaterialTheme.typography.bodySmall)
         Text("长按照片卡片上下拖动，松手排序。首张为封面。顺序仅保存在本机，追加与删除会同步。", color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

@@ -197,6 +197,10 @@ private fun PhotoViewer(data: RemoteEntry, reader: JournalReader, start: Int, cl
     val photos = data.entry.photos
     var original by remember { mutableStateOf<Int?>(null) }
     PhotoPager(photos.size, start, close, action = { page ->
+        val photo = photos[page]
+        MotionButton(photo.id, temporary = true) {
+            reader.originalFile(photo, data.links.getValue(photo.id)).file
+        }
         TextButton({ original = if (original == page) null else page }) {
             Text(if (original == page) "看展示图" else "查看原图", color = Color.White)
         }
