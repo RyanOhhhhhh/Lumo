@@ -89,6 +89,42 @@ class JournalDeviceTest {
         } finally { reader.close(); prefs.edit().clear().apply() }
     }
 
+    @Test fun deltaUsesCachedEntryThenDropsHiddenAndProtectsLocalEdits() = runBlocking {
+        val uid = -24001L
+        val stamp = "a".repeat(64)
+        val original = JSONObject(text).put("sync_stamp",stamp)
+        var calls = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val json = if (calls++ == 0) {
+                check(req.method == "GET")
+                """{"items":[$original],"total":1}"""
+            } else {
+                check(req.url.encodedPath == "/api/entries/changes")
+                val body = okio.Buffer()
+                req.body!!.writeTo(body)
+                check(JSONObject(body.readUtf8()).getString("2") == stamp)
+                if (calls == 2) """{"full":false,"keep":[2],"items":[],"total":1}"""
+                else """{"full":false,"keep":[],"items":[],"total":0}"""
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(json.toResponseBody()).build()
+        }.build()
+        val reader = JournalReader(context,uid,LumoApi(transport=client),"fixture",memory())
+        try {
+            val entry = reader.refresh().single()
+            val edit = LocalEdit(entry.localStamp(),"离线改过","湖边",entry.localTime,null)
+            reader.edits.save(2,edit)
+            assertEquals(edit,LocalEdits(context,uid).read(2))
+            assertNull(LocalEdits(context,uid-1).read(2))
+            assertNotEquals(edit.base,entry.copy(story=entry.story.copy(content="线上修改")).localStamp())
+            assertEquals(entry,reader.refresh().single())
+            assertTrue(reader.refresh().isEmpty())
+            assertTrue(reader.local().isEmpty())
+            assertEquals(3,calls)
+        } finally { reader.edits.save(2,null); reader.close() }
+    }
+
     @Test fun motionCacheIsolationBudgetAndCleanup() {
         val first = MotionLibrary(context,-620,5L)
         val other = MotionLibrary(context,-621,5L)

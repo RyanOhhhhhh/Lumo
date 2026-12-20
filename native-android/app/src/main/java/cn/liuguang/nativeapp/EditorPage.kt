@@ -58,7 +58,7 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
         AlertDialog(onDismissRequest = { removal = null },
             title = { Text("从草稿移除照片？") },
             text = { Text(if (draft.place?.photoKey == photo.key)
-                "这张照片提供的地点也会清除。手机相册不受影响。" else "只移除草稿中的照片，手机相册不受影响。") },
+                "移除后将按剩余照片顺序重新确定地点。手机相册不受影响。" else "只移除草稿中的照片，手机相册不受影响。") },
             confirmButton = { TextButton({ removal = null; editor.remove(photo) }) { Text("确认移除", color = colors.error) } },
             dismissButton = { TextButton({ removal = null }) { Text("取消") } })
     }
@@ -245,6 +245,19 @@ private fun ColumnScope.TimeSection(editor: Editor) {
 private fun LocationSection(editor: Editor, locate: () -> Unit) {
     val draft = editor.draft
     val place = draft.place
+    if (android.os.Build.VERSION.SDK_INT >= 29 && editor.prefs.photoInfo && !draft.skipPhotoLocation &&
+        editor.editable && draft.photos.none { it.gps != null }) {
+        val context = LocalContext.current
+        val permission = android.Manifest.permission.ACCESS_MEDIA_LOCATION
+        var allowed by remember { mutableStateOf(context.granted(permission)) }
+        val request = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            allowed = granted
+            if (granted && draft.photos.isNotEmpty()) editor.notice = "已授权，请重新选择照片读取拍摄地点"
+        }
+        if (!allowed) TextButton({ request.launch(permission) }) { Text("允许读取拍摄地点") }
+    }
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("地点", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
@@ -252,19 +265,29 @@ private fun LocationSection(editor: Editor, locate: () -> Unit) {
             Text(if (editor.finding) "定位中…" else "用当前位置")
         }
         if (place != null) TextButton({ editor.select(null) }, enabled = editor.editable) {
-            Text(if (draft.photos.isEmpty()) "清除" else "恢复默认")
+            Text("清除")
         }
     }
     if (place != null) {
-        val source = when { place.manual -> "地图选点位置"; place.photoKey != null -> "照片位置"; else -> "当前定位" }
+        val source = when {
+            place.manual -> "地图选点位置"
+            place.photoKey != null -> "照片 ${draft.photos.indexOfFirst { it.key == place.photoKey } + 1} 的位置"
+            else -> "当前定位"
+        }
         val name = if (editor.lookingUp) "正在解析地点…" else place.label ?: "地点未解析"
         Text("$source · $name", Modifier.padding(bottom = 8.dp), color = colors.onSurfaceVariant)
     } else {
-        Text(if (draft.photos.isEmpty()) "不定位也可以发布" else "未指定地点时，服务器会采用首张照片自带的定位（如有）。",
+        Text(if (draft.skipPhotoLocation) "本条记录已清除地点，不再自动定位"
+            else if (!editor.prefs.photoInfo || draft.photos.isEmpty()) "不定位也可以发布"
+            else "按顺序使用第一张带 GPS 的照片。未读到位置时可手动选点。",
             Modifier.padding(bottom = 9.dp), color = colors.onSurfaceVariant, fontSize = 13.sp)
     }
     if (editor.editable && draft.photos.any { it.gps != null }) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (editor.prefs.photoInfo && (draft.skipPhotoLocation || place?.automatic == false)) item {
+                FilterChip(false, { editor.select(draft.copy(place=null,skipPhotoLocation=false).orderedPlace(true)) },
+                    label = { Text("随照片顺序") })
+            }
             itemsIndexed(draft.photos) { i, photo ->
                 photo.gps?.let { gps ->
                     FilterChip(selected = place?.photoKey == photo.key,

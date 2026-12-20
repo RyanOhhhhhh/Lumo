@@ -31,7 +31,7 @@ internal data class Entry(val story: Story, val photos: List<Photo>) {
 
 // Signed URLs are short-lived capabilities. Only Story and Photo go into Room.
 internal data class Links(val thumb: String, val display: String, val original: String)
-internal data class RemoteEntry(val entry: Entry, val links: Map<Long, Links>)
+internal data class RemoteEntry(val entry: Entry, val links: Map<Long, Links>, val stamp: String = "")
 
 private fun JSONObject.text(name: String): String? =
     if (isNull(name)) null else getString(name).trim().ifBlank { null }
@@ -52,7 +52,7 @@ internal fun parseEntry(json: JSONObject): RemoteEntry {
         links[id] = Links(item.getString("thumb_url"), item.getString("display_url"), item.getString("original_url"))
         Photo(id, story.id, item.optInt("sort", i), item.getInt("width"), item.getInt("height"))
     }
-    return RemoteEntry(Entry(story, photos.sortedBy { it.position }), links)
+    return RemoteEntry(Entry(story, photos.sortedBy { it.position }), links, json.optString("sync_stamp",""))
 }
 
 internal val moods = mapOf(

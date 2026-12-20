@@ -80,8 +80,9 @@ internal class Editor(
                 loaded = true
                 notice = if (draft.started) "上次发布未完成，请继续上传"
                     else if (draft.hasChanges) "已恢复本机草稿" else null
-                if (!draft.started && draft.place == null && prefs.locate &&
-                    context.granted(android.Manifest.permission.ACCESS_COARSE_LOCATION)) locate()
+                followPhotos()
+                if (!draft.started && draft.place == null && !draft.skipPhotoLocation && prefs.locate &&
+                    context.granted(android.Manifest.permission.ACCESS_COARSE_LOCATION)) locate(automatic = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -116,9 +117,11 @@ internal class Editor(
 
     fun edit(next: Draft) {
         if (!editable) return
+        val photosChanged = draft.photos != next.photos
         draft = next
         notice = null
         autosave()
+        if (photosChanged) followPhotos()
     }
 
     fun leave() {
@@ -135,10 +138,15 @@ internal class Editor(
         visible = false
     }
 
-    fun select(place: Place?) {
+    private fun followPhotos() {
+        val next = draft.orderedPlace(prefs.photoInfo)
+        if (next != draft.place) select(next, fromOrder = true)
+    }
+
+    fun select(place: Place?, fromOrder: Boolean = false) {
         if (!editable) return
         stopLocation()
-        edit(draft.copy(place = place))
+        edit(draft.copy(place = place, skipPhotoLocation = place == null && !fromOrder))
         if (place == null || offline) return
         lookingUp = true
         resolving = scope.launch {
@@ -165,7 +173,7 @@ internal class Editor(
         finding = false
     }
 
-    fun locate() {
+    fun locate(automatic: Boolean = false) {
         if (!editable) return
         stopLocation()
         finding = true
@@ -175,7 +183,8 @@ internal class Editor(
             catch (_: Exception) { null }
             finding = false
             locating = null
-            if (point != null && editable) select(Place(point))
+            if (point != null && editable && (!automatic || draft.place == null && !draft.skipPhotoLocation))
+                select(Place(point, automatic = automatic))
             else notice = "未获取到位置，请检查系统定位，也可以直接发布"
         }
     }
@@ -186,14 +195,14 @@ internal class Editor(
         notice = null
         scope.launch {
             var failure: String? = null
-            val previous = draft.photos.size
             try {
                 val pairs = if (camera != null) listOf(PhotoPair(0)) else
                     matched ?: withContext(Dispatchers.IO) { files.pairs(uris) }
                 for (pair in pairs) {
                     try {
                         val image = withContext(Dispatchers.IO) {
-                            if (camera == null) files.importUri(uris[pair.image], pair.clip?.let { uris[it] })
+                            if (camera == null) files.importUri(uris[pair.image], pair.clip?.let { uris[it] },
+                                prefs.photoInfo && !draft.skipPhotoLocation)
                             else files.importStream(camera.inputStream())
                         }
                         draft = draft.copy(photos = draft.photos + image)
@@ -210,17 +219,13 @@ internal class Editor(
                 importing = false
                 camera?.delete()
             }
-            if (prefs.photoInfo && draft.place == null) {
-                val first = draft.photos.drop(previous).firstOrNull { it.gps != null }
-                if (first != null) select(Place(requireNotNull(first.gps), first.key))
-            }
+            followPhotos()
             if (failure != null) notice = failure
         }
     }
 
     fun remove(photo: Attachment) {
         if (!editable) return
-        if (draft.place?.photoKey == photo.key) select(null)
         edit(draft.copy(photos = draft.photos - photo))
         val write = saving
         scope.launch {
@@ -271,7 +276,10 @@ internal class Editor(
         scope.launch {
             try {
                 val original = draft
-                val ready = original.forQueue()
+                val ready = if (original.started) original else original.copy(
+                    place = original.orderedPlace(prefs.photoInfo),
+                    skipPhotoLocation = original.skipPhotoLocation || !prefs.photoInfo
+                ).forQueue()
                 save(ready)
                 draft = ready
                 try {

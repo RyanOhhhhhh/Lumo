@@ -346,7 +346,7 @@ class EditorDeviceTest {
             assertNull(editor.draft.time)
             assertEquals("relaxed", editor.draft.mood)
             compose.onNodeWithText("用拍摄时间", substring = true).performScrollTo().performClick()
-            compose.onNodeWithText("照片位置 · 湖边公园").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("照片 1 的位置 · 湖边公园").performScrollTo().assertIsDisplayed()
             preview("editor")
             compose.onNodeWithText("发布").performClick()
             compose.waitUntil(8000) { editor.published == 1 }

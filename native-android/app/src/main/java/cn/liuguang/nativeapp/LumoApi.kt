@@ -131,11 +131,24 @@ internal class LumoApi(
         }
     }
 
-    fun upload(token: String, entry: Long, file: File, photo: Attachment): Long {
+    fun upload(token: String, entry: Long, file: File, photo: Attachment, useLocation: Boolean = true): Long {
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("file", photo.key, file.asRequestBody(photo.mime.toMediaType())).build()
-        val request = write("/entries/$entry/media", token, photo.key).post(form).build()
+        val request = write("/entries/$entry/media", token, photo.key)
+            .header("Use-Photo-Location", useLocation.toString()).post(form).build()
         return execute(request, uploads).getLong("id")
+    }
+
+    fun changes(token: String, known: Map<Long,RemoteEntry>): List<RemoteEntry>? {
+        if (known.isEmpty()) return null
+        val request = JSONObject()
+        known.forEach { (id,row) -> request.put(id.toString(),row.stamp) }
+        val response = try { call("/entries/changes", token, request) }
+        catch (e: ApiFailure) {
+            if (e.status in listOf(404,405,413,422)) return null
+            throw e
+        }
+        return mergeChanges(known,response)
     }
 
     suspend fun journal(token: String, active: () -> Unit = {}): List<RemoteEntry> {

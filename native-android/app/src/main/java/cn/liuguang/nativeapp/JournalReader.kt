@@ -17,6 +17,8 @@ internal class JournalReader(
     private val dao = db.journal()
     private val app = context.applicationContext
     val motion = MotionLibrary(app, userId)
+    val edits = LocalEdits(app,userId)
+    private val manifest = JournalManifest(app, userId)
     suspend fun profile() = withContext(Dispatchers.IO) { api.profile(token, userId) }
     suspend fun nickname(name: String) = withContext(Dispatchers.IO) { api.nickname(token, userId, name) }
     suspend fun changePassword(old: String, next: String) = withContext(Dispatchers.IO) {
@@ -127,10 +129,13 @@ internal class JournalReader(
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
         updates.withLock {
-            val remote = api.journal(token) { ensureActive() }
+            val known = manifest.reusable(dao.entries(),dao.cachedIds().toSet())
+            ensureActive()
+            val remote = api.changes(token,known) ?: api.journal(token) { ensureActive() }
             ensureActive()
             val snapshot = remote.map { it.entry }
             dao.replace(snapshot)
+            manifest.save(remote)
             motion.synced()
             if (motion.clips().isNotEmpty()) motion.prune(snapshot.asSequence().flatMap { it.photos }
                 .map { "${it.storyId}-${it.id}" }.toSet())
@@ -233,7 +238,12 @@ internal class JournalReader(
         report(ScanProgress(0,targets.size,0,0))
         for ((index,photo) in targets.withIndex()) {
             currentCoroutineContext().ensureActive()
-            val link = links[photo.id] ?: throw java.io.IOException("Missing link")
+            if (!allowedNetwork()) throw java.io.IOException("Network changed")
+            val link = links[photo.id] ?: withContext(Dispatchers.IO) {
+                val refreshed = api.detail(token,photo.storyId).links
+                updates.withLock { links = links + refreshed }
+                refreshed[photo.id] ?: throw java.io.IOException("Missing link")
+            }
             val match = try { inspectMotion(photo,link,false) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) {

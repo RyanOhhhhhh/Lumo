@@ -16,6 +16,7 @@ internal class PhotoIssue(val reason: String) : IOException(reason)
 internal class DraftIssue : IOException()
 
 internal class DraftFiles(context: Context, user: Long, persistent: Boolean) {
+    private val app = context.applicationContext
     private val resolver = context.contentResolver
     val dir = File(if (persistent) context.noBackupFilesDir else context.cacheDir, "$HOST-$user-compose")
     private val state = AtomicFile(File(dir, "draft.json"))
@@ -46,9 +47,14 @@ internal class DraftFiles(context: Context, user: Long, persistent: Boolean) {
 
     fun pairs(uris: List<Uri>) = resolver.pairs(uris)
 
-    fun importUri(uri: Uri, clip: Uri? = null): Attachment {
+    fun importUri(uri: Uri, clip: Uri? = null, readLocation: Boolean = false): Attachment {
         require(uri.scheme == "content")
-        val photo = importStream(resolver.openInputStream(uri) ?: throw PhotoIssue("无法打开所选照片"))
+        val original = if (readLocation && android.os.Build.VERSION.SDK_INT >= 29 &&
+            uri.authority == android.provider.MediaStore.AUTHORITY &&
+            app.granted(android.Manifest.permission.ACCESS_MEDIA_LOCATION)) {
+            runCatching { resolver.openInputStream(android.provider.MediaStore.setRequireOriginal(uri)) }.getOrNull()
+        } else null
+        val photo = importStream(original ?: resolver.openInputStream(uri) ?: throw PhotoIssue("无法打开所选照片"))
         if (clip != null) {
             try {
                 require(clip.scheme == "content")

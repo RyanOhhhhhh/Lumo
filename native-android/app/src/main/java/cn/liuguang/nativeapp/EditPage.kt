@@ -27,12 +27,17 @@ internal fun Entry.changes(text: String, place: String, time: LocalDateTime, moo
 }
 
 @Composable
-internal fun EditPage(entry: Entry, reader: JournalReader, expired: () -> Unit, close: () -> Unit,
+internal fun EditPage(entry: Entry, reader: JournalReader, expired: () -> Unit, close: () -> Unit, offline: Boolean = false,
                       saved: (RemoteEntry?) -> Unit) {
-    var text by remember { mutableStateOf(entry.story.content) }
-    var place by remember { mutableStateOf(entry.story.place.orEmpty()) }
-    var mood by remember { mutableStateOf(entry.story.mood) }
-    var time by remember { mutableStateOf(entry.localTime) }
+    val id = entry.story.id
+    val pending = remember(id) { reader.edits.read(id) }
+    val base = remember(entry) { entry.localStamp() }
+    val conflict = pending != null && pending.base != base
+    var text by remember { mutableStateOf(pending?.text ?: entry.story.content) }
+    var place by remember { mutableStateOf(pending?.place ?: entry.story.place.orEmpty()) }
+    var mood by remember { mutableStateOf(if (pending != null) pending.mood else entry.story.mood) }
+    var time by remember { mutableStateOf(pending?.time ?: entry.localTime) }
+    var discardLocal by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -42,10 +47,21 @@ internal fun EditPage(entry: Entry, reader: JournalReader, expired: () -> Unit, 
     val context = LocalContext.current
     fun leave() {
         if (!busy) {
-            if (patch.length() > 0) confirm = true else close()
+            if (patch.length() > 0 && pending != LocalEdit(pending?.base ?: base,text,place,time,mood)) confirm = true else close()
         }
     }
     BackHandler { leave() }
+    if (discardLocal) AlertDialog(onDismissRequest={ discardLocal=false },
+        title={ Text("丢弃本机修改？") }, text={ Text("这条记录在服务器上的内容不会改变。") },
+        dismissButton={ TextButton({ discardLocal=false }) { Text("取消") } },
+        confirmButton={ TextButton({
+            discardLocal=false
+            scope.launch {
+                try { reader.edits.save(id,null); close() }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { error="未能清除本机修改" }
+            }
+        }) { Text("确认丢弃") } })
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("放弃这次修改？") },
         confirmButton = { TextButton(close) { Text("放弃修改") } },
         dismissButton = { TextButton({ confirm = false }) { Text("继续编辑") } })
@@ -58,7 +74,16 @@ internal fun EditPage(entry: Entry, reader: JournalReader, expired: () -> Unit, 
                 busy = true
                 error = null
                 scope.launch {
-                    try { saved(reader.edit(entry, patch)) }
+                    try {
+                        if (offline) {
+                            reader.edits.save(id,LocalEdit(base,text,place,time,mood))
+                            close()
+                        } else {
+                            val result = reader.edit(entry,patch)
+                            if (pending != null) reader.edits.save(id,null)
+                            saved(result)
+                        }
+                    }
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         when {
@@ -69,10 +94,16 @@ internal fun EditPage(entry: Entry, reader: JournalReader, expired: () -> Unit, 
                         }
                     } finally { busy = false }
                 }
-            }, enabled = !busy && patch.length() > 0 && (text.isNotBlank() || entry.photos.isNotEmpty())) {
-                Text(if (busy) "保存中" else "保存修改")
+            }, enabled = !busy && !conflict && patch.length() > 0 && (text.isNotBlank() || entry.photos.isNotEmpty())) {
+                Text(if (busy) "保存中" else if (offline) "保存到本机" else "保存修改")
             }
         }
+        if (offline) Text("仅保存在本机。联网后打开「继续修改」，核对并点「保存修改」提交。")
+        if (conflict) {
+            Text("原记录已经变化，已阻止覆盖。请先复制需要保留的本机修改，再丢弃并重新编辑。",color=MaterialTheme.colorScheme.error)
+            androidx.compose.foundation.text.selection.SelectionContainer { Text("当前正文 · ${entry.story.content}") }
+        }
+        if (pending != null) TextButton({ discardLocal=true },enabled=!busy) { Text("丢弃本机修改") }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), enabled = !busy,
             label = { Text("正文") }, minLines = 5)

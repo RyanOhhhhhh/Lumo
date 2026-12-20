@@ -8,6 +8,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class JournalTest {
+    @Test fun mergeKeepsOnlyAcknowledgedEntriesAndRejectsBrokenManifest() {
+        val saved = parseEntry(JSONObject(row)).copy(stamp="a".repeat(64))
+        val known = mapOf(11L to saved)
+        reply("""{"full":false,"keep":[11],"items":[],"total":1}""")
+        assertEquals(listOf(saved),api.changes("t",known))
+        val request = server.takeRequest()
+        assertEquals("/api/entries/changes",request.path)
+        assertEquals("a".repeat(64),JSONObject(request.body.readUtf8()).getString("11"))
+        val changed = JSONObject(row).put("id",12).put("sync_stamp","b".repeat(64))
+        assertEquals(12L,mergeChanges(known,JSONObject("""{"full":false,"keep":[],"items":[$changed],"total":1}"""))!!.single().entry.story.id)
+        assertNull(mergeChanges(known,JSONObject("""{"full":true}""")))
+        for (ids in listOf("[11,11]","[12]","[]")) {
+            assertThrows(IllegalStateException::class.java) {
+                mergeChanges(known,JSONObject("""{"full":false,"keep":$ids,"items":[],"total":1}"""))
+            }
+        }
+    }
+
     private val server = MockWebServer()
     @Test fun mapChoiceConvertsToStoredWgsAndKeepsManualSource() {
         for (point in listOf(Point(31.2304,121.4737),Point(27.8,114.38),Point(51.5,-.12),Point(-34.0,151.0))) {

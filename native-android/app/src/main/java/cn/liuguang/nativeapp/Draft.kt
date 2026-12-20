@@ -11,7 +11,8 @@ internal data class Point(val lat: Double, val lng: Double) {
     init { require(lat in -90.0..90.0 && lng in -180.0..180.0) }
 }
 
-internal data class Place(val point: Point, val photoKey: String? = null, val label: String? = null, val manual: Boolean = false)
+internal data class Place(val point: Point, val photoKey: String? = null, val label: String? = null,
+                          val manual: Boolean = false, val automatic: Boolean = false)
 internal data class Attachment(
     val key: String, val mime: String, val gps: Point? = null, val taken: LocalDateTime? = null
 ) {
@@ -34,8 +35,19 @@ internal data class Draft(
     // Freeze the request before the first network call, even if its response is lost.
     val offset: Int? = null,
     val entryId: Long? = null,
-    val uploaded: Int = 0
+    val uploaded: Int = 0,
+    val skipPhotoLocation: Boolean = false
 ) {
+    fun orderedPlace(enabled: Boolean): Place? {
+        if (started) return place
+        val existing = place?.takeIf { p -> p.photoKey == null || photos.any { it.key == p.photoKey } }
+        if (existing != null && !existing.automatic) return existing
+        if (!enabled || skipPhotoLocation) return existing?.takeIf { it.photoKey == null }
+        val first = photos.firstOrNull { it.gps != null } ?: return existing?.takeIf { it.photoKey == null }
+        return existing?.takeIf { it.photoKey == first.key }
+            ?: Place(requireNotNull(first.gps), first.key, automatic = true)
+    }
+
     val started get() = offset != null
     val publishable get() = text.isNotBlank() || photos.isNotEmpty()
     val hasChanges get() = publishable || mood != null || time != null || place != null
@@ -70,7 +82,9 @@ internal data class Draft(
         put("offset", offset)
         put("entry", entryId)
         put("uploaded", uploaded)
-        place?.let { put("place", pointJson(it.point).put("photo", it.photoKey).put("label", it.label).put("manual", it.manual)) }
+        put("skipPhotoLocation", skipPhotoLocation)
+        place?.let { put("place", pointJson(it.point).put("photo", it.photoKey).put("label", it.label)
+            .put("manual", it.manual).put("automatic", it.automatic)) }
         put("photos", JSONArray().apply {
             photos.forEach { photo ->
                 put(JSONObject().put("key", photo.key).put("mime", photo.mime)
@@ -91,8 +105,9 @@ internal data class Draft(
                 key = UUID.fromString(data.getString("key")).toString(),
                 text = data.getString("text"), mood = data.stringOrNull("mood"),
                 time = data.stringOrNull("time")?.let { LocalDateTime.parse(it) },
+                skipPhotoLocation = data.optBoolean("skipPhotoLocation"),
                 place = data.optJSONObject("place")?.let {
-                    Place(it.point(), it.stringOrNull("photo"), it.stringOrNull("label"), it.optBoolean("manual"))
+                    Place(it.point(), it.stringOrNull("photo"), it.stringOrNull("label"), it.optBoolean("manual"), it.optBoolean("automatic"))
                 },
                 photos = List(files.length()) { index ->
                     val file = files.getJSONObject(index)

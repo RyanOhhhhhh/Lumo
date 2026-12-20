@@ -19,6 +19,24 @@ class PublishTest {
         server.enqueue(MockResponse().setResponseCode(status).setBody(value))
     @After fun close() = server.shutdown()
 
+    @Test fun firstGpsFollowsOrderPreservesManualAndClear() {
+        fun image(gps: Point?) = Attachment(UUID.randomUUID().toString(),"image/jpeg",gps)
+        val a = image(null)
+        val b = image(Point(30.0,120.0))
+        val c = image(Point(31.0,121.0))
+        val draft = Draft(photos=listOf(a,b,c),place=Place(Point(1.0,2.0),automatic=true))
+        val picked = draft.orderedPlace(true)
+        assertEquals(b.key,picked?.photoKey)
+        val saved = Draft.decode(draft.copy(place=picked).encode())
+        assertEquals(c.key,saved.copy(photos=listOf(c,a,b)).orderedPlace(true)?.photoKey)
+        assertEquals(c.key,saved.copy(photos=listOf(a,c)).orderedPlace(true)?.photoKey)
+        assertNull(saved.copy(photos=listOf(a)).orderedPlace(true))
+        val manual = Place(Point(1.0,2.0),manual=true)
+        assertEquals(manual,saved.copy(place=manual).orderedPlace(true))
+        assertNull(Draft.decode(saved.copy(place=null,skipPhotoLocation=true).encode()).orderedPlace(true))
+        assertNull(saved.copy(place=null).orderedPlace(false))
+    }
+
     @Test fun serverClockOrExplicitLocalTime() {
         val zone = ZoneId.of("Asia/Shanghai")
         val instant = Draft(text = "  留光  ").start(zone).payload()

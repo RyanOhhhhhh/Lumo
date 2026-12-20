@@ -298,6 +298,10 @@ internal fun JournalPage(
                     else TextButton({ beforeSearch = tab; tab = 4 }) { Text("搜索") }
                 }
                 QueueBanner(rows) { showQueue = true }
+                val pendingChanges = remember(entries,reader.edits.ids) { entries.filter { it.story.id in reader.edits.ids } }
+                if (pendingChanges.isNotEmpty()) TextButton({ selection = pendingChanges.first() }) {
+                    Text("本机修改待提交 · ${pendingChanges.size} 条  ›")
+                }
                 if (tab == 0) MemoryLinks(memories)
                 if (home.offline) Text("离线浏览 · 仅显示本机缓存", Modifier.padding(6.dp), color = colors.onSurfaceVariant)
                 val refreshable = !home.offline && tab in 0..1

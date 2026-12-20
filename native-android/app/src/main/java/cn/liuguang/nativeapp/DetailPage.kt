@@ -86,7 +86,7 @@ internal fun DetailPage(
         return
     }
     if (editing) {
-        EditPage(entry, reader, expired, { editing = false }) {
+        EditPage(entry, reader, expired, { editing = false }, offline) {
             editing = false
             current = it
             changed(it?.entry)
@@ -115,7 +115,9 @@ internal fun DetailPage(
             TextButton(back) { Text("‹  返回时光") }
             Spacer(Modifier.weight(1f))
             if (s.edits > 0) Text("已编辑 ${s.edits} 次", fontSize = 12.sp, color = colors.onSurfaceVariant)
-            if (data != null && !offline) TextButton({ editing = true }) { Text("编辑") }
+            if (data != null || offline) TextButton({ editing = true }) {
+                Text(if (s.id in reader.edits.ids) "继续修改" else if (offline) "离线编辑" else "编辑")
+            }
             if (data != null && !offline && canHide) {
                 HideAction(entry, reader, expired, { changed(null) }) { onRemoved(false) }
             }
@@ -136,6 +138,9 @@ internal fun DetailPage(
                 OutlinedButton({ managing = true }, Modifier.fillMaxWidth(), enabled = canHide) {
                     Text(if (canHide) "管理照片 · ${entry.photos.size} 张" else "照片同步中")
                 }
+            }
+            if (s.id in reader.edits.ids) item {
+                Text("有本机修改尚未提交，下方仍显示上次同步的内容。", color = colors.primary)
             }
             if (s.content.isNotBlank()) item {
                 SelectionContainer { Text(s.content, fontSize = 18.sp, lineHeight = 31.sp) }

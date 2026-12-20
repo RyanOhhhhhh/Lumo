@@ -25,7 +25,7 @@ internal suspend fun publish(
     for (photo in current.photos.drop(current.uploaded)) {
         withContext(Dispatchers.IO) {
             val file = photo.file(directory)
-            val media = api.upload(token, id, file, photo)
+            val media = api.upload(token, id, file, photo, !current.skipPhotoLocation)
             // Local hints must never invalidate a successful server acknowledgement.
             if (motion != null) runCatching { if (motionOffset(file) != null) motion.mark(id, media) }
         }
