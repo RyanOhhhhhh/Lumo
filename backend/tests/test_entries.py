@@ -9,6 +9,35 @@ def _create(client: TestClient, headers: dict[str, str], **payload) -> dict:
     return resp.json()
 
 
+def test_sync_changes_honors_visibility_and_edits(client, user_headers, second_user, sample_jpeg):
+    entry = _create(client, user_headers, content="昨日")
+    eid = entry["id"]
+    known = {str(eid): entry["sync_stamp"], "999999": "0" * 64}
+    def changes():
+        response = client.post("/api/entries/changes", json=known, headers=user_headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+    before = changes()
+    assert not before["full"] and before["keep"] == [eid]
+    assert eid not in {row["id"] for row in before["items"]}
+    other = client.post("/api/entries/changes", json=known,
+                        headers={"Authorization": "Bearer " + second_user["token"]}).json()
+    assert eid not in other["keep"] and eid not in {row["id"] for row in other["items"]}
+    upload = client.post(f"/api/entries/{eid}/media", headers=user_headers,
+                         files={"file": ("pic.jpg", sample_jpeg, "image/jpeg")})
+    assert upload.status_code == 201
+    changed = next(row for row in changes()["items"] if row["id"] == eid)
+    assert changed["media"][0]["id"] == upload.json()["id"]
+    known[str(eid)] = changed["sync_stamp"]
+    assert client.patch(f"/api/entries/{eid}", json={"content": "今天"}, headers=user_headers).status_code == 200
+    update = changes()
+    assert update["keep"] == [] and any(row["id"] == eid and row["content"] == "今天" for row in update["items"])
+    assert client.post(f"/api/entries/{eid}/hide", headers=user_headers).is_success
+    after = changes()
+    assert after["keep"] == [] and after["total"] == before["total"] - 1
+    assert eid not in {row["id"] for row in after["items"]}
+
+
 def test_create_text_only_entry(client: TestClient, user_headers: dict[str, str]) -> None:
     entry = _create(
         client,

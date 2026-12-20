@@ -32,7 +32,7 @@ from ..schemas import (
     MonthSummary,
     EntryDeleteIn,
 )
-from ..serializers import entry_to_out, media_to_out
+from ..serializers import entry_stamp, entry_to_out, media_to_out
 from ..services import geocode, images, storage
 from ..services.storage import signed_url
 
@@ -137,6 +137,29 @@ def create_entry(
         raise
     db.refresh(entry)
     return entry_to_out(entry)
+
+
+@router.post("/changes")
+def entry_changes(
+    known: dict[int, str],
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Compare a client's manifest against this account's complete visible set."""
+    if len(known) > 20000 or any(len(value) != 64 for value in known.values()):
+        raise HTTPException(422, "无效的同步清单")
+    query = (select(Entry).options(selectinload(Entry.media))
+             .where(Entry.user_id == user.id, *visible_clause()).order_by(Entry.id)
+             .execution_options(yield_per=200))
+    keep, changed = [], []
+    for entry in db.scalars(query):
+        if known.get(entry.id) == entry_stamp(entry):
+            keep.append(entry.id)
+        else:
+            if len(changed) >= 80:
+                return {"full": True}
+            changed.append(entry_to_out(entry))
+    return {"full": False, "keep": keep, "items": changed, "total": len(keep) + len(changed)}
 
 
 @router.get("", response_model=EntryPage)
@@ -426,6 +449,7 @@ def list_media(
 def upload_media(
     entry_id: int,
     file: UploadFile = File(...),
+    use_photo_location: bool = Header(True),
     idempotency_key: UUID | None = Header(None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -454,7 +478,6 @@ def upload_media(
     original_key = storage.new_key(user.id, rendered.original_ext)
     display_key = storage.new_key(user.id, ".jpg")
     thumb_key = storage.new_key(user.id, ".jpg")
-    is_first_media = len(entry.media) == 0
     media = Media(
         user_id=user.id,
         request_key=key,
@@ -473,10 +496,11 @@ def upload_media(
     )
     db.add(media)
 
-    # 需求：地点不手填。用户没选地点时，用第一张照片自带的拍摄地点补上。
+    # 顺序上传时，第一张有 GPS 的照片补位。
     applied: AppliedLocation | None = None
     gps = (rendered.exif or {}).get("gps") or {}
-    if is_first_media and entry.lat is None and entry.lng is None and gps.get("lat") is not None:
+    if (use_photo_location and entry.lat is None and entry.lng is None
+            and gps.get("lat") is not None and gps.get("lng") is not None):
         entry.lat = float(gps["lat"])
         entry.lng = float(gps["lng"])
         entry.coord_system = "wgs84"

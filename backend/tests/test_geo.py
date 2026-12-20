@@ -241,6 +241,20 @@ def test_first_media_fills_location_from_exif(
     assert detail["lng"] == pytest.approx(114.17)
     assert detail["place_name"] == "武功山 萍乡市 江西省"
 
+    later = client.post("/api/entries", json={"content": "多图"}, headers=user_headers).json()["id"]
+    path = f"/api/entries/{later}/media"
+    def upload(headers):
+        response = client.post(path, files={"file": ("a.jpg", sample_jpeg, "image/jpeg")}, headers=headers)
+        assert response.status_code == 201
+        return response.json()["applied_location"]
+
+    monkeypatch.setattr(images, "render", original_render)
+    assert upload(user_headers) is None
+    monkeypatch.setattr(images, "render", fake_render)
+    assert upload({**user_headers, "Use-Photo-Location": "false"}) is None
+    assert upload(user_headers)["lat"] == pytest.approx(27.46)
+    assert upload(user_headers) is None
+
     # 用户自己选的地点优先，不会被照片覆盖
     manual = client.post(
         "/api/entries",

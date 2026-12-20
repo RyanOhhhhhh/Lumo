@@ -173,6 +173,7 @@ class EntryPatch(_MoodMixin):
 
 
 class EntryOut(ORMModel):
+    sync_stamp: str | None = None
     id: int
     content: str
     happened_at: datetime

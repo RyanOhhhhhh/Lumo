@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+
 from .models import Entry, Media, User
 from .schemas import AppliedLocation, EntryOut, GalleryItem, MediaOut, UserOut
 from .services import avatars
@@ -70,8 +73,18 @@ def gallery_item_to_out(media: Media, entry: Entry, excerpt_chars: int = 80) -> 
     )
 
 
+def entry_stamp(entry: Entry) -> str:
+    # Signed URLs expire independently of journal content.
+    fields = [entry.user_id, entry.id, entry.content, entry.happened_at, entry.happened_tz_offset,
+              entry.lat, entry.lng, entry.coord_system, entry.place_name, entry.mood, entry.created_at,
+              entry.edit_count, entry.last_edited_at,
+              [(m.id, m.sort, m.width, m.height, m.original_key) for m in entry.media]]
+    return hashlib.sha256(json.dumps(fields, default=str, ensure_ascii=False).encode()).hexdigest()
+
+
 def entry_to_out(entry: Entry) -> EntryOut:
     return EntryOut(
+        sync_stamp=entry_stamp(entry),
         id=entry.id,
         content=entry.content,
         happened_at=entry.happened_at,

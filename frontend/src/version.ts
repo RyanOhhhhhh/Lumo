@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.19.2'
+export const APP_VERSION = '0.20.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.20.0',
+    date: '2026-12-20',
+    items: ['支持原生端增量同步，未指定位置时按上传顺序采用第一张带定位的照片。']
+  },
   {
     version: '0.19.2',
     date: '2026-12-16',
