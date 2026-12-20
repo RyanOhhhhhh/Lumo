@@ -88,6 +88,14 @@ internal class Outbox(
         }
     }
 
+    suspend fun retryInterrupted() = withContext(Dispatchers.IO) {
+        for (row in dao.all(owner)) {
+            if (row.phase == Phase.RETRY && dao.requeue(owner, row.id, Phase.RETRY) == 1) {
+                schedule(owner, row.id, true)
+            }
+        }
+    }
+
     suspend fun retry(id: String) = withContext(Dispatchers.IO) {
         val row = dao.find(owner, id) ?: return@withContext
         if (dao.requeue(owner, id, row.phase) == 1) {

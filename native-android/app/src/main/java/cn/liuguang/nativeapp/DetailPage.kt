@@ -86,7 +86,7 @@ internal fun DetailPage(
         return
     }
     if (editing) {
-        EditPage(entry, reader, expired, { editing = false }, offline) {
+        EditPage(entry, reader, expired, { editing = false; if (!offline && entry.story.id in reader.edits.ids) attempt++ }, offline) {
             editing = false
             current = it
             changed(it?.entry)

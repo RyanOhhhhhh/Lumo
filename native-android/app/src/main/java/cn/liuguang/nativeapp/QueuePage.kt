@@ -65,6 +65,10 @@ internal fun QueuePage(outbox: Outbox, rows: List<Pending>, back: () -> Unit, re
             TextButton(back) { Text("‹  返回时光") }
             Text("同步队列", Modifier.padding(start = 12.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold)
         }
+        val interrupted = rows.count { it.phase == Phase.RETRY }
+        if (interrupted > 0) TextButton({ perform { outbox.retryInterrupted() } }) {
+            Text("重试中断的上传 · $interrupted 条")
+        }
         if (error) Text("操作未能完成，请稍后再试", color = colors.error)
         if (rows.isEmpty()) {
             Lake(Modifier.widthIn(max = 520.dp).fillMaxWidth().aspectRatio(400f / 184))
@@ -82,6 +86,7 @@ internal fun QueuePage(outbox: Outbox, rows: List<Pending>, back: () -> Unit, re
                             color = colors.onSurfaceVariant, fontSize = 13.sp)
                         if (draft.text.isNotBlank()) Text(draft.text, lineHeight = 24.sp)
                         if (draft.photos.isNotEmpty()) {
+                            Text("已确认 ${draft.uploaded} / ${draft.photos.size} 张照片", color = colors.onSurfaceVariant)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(draft.photos, key = { it.key }) {
                                     AsyncImage(it.file(outbox.directory), "待发照片",

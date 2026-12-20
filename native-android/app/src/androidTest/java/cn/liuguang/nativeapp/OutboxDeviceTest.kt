@@ -30,6 +30,16 @@ class OutboxDeviceTest {
             val dao = db.pending()
             assertEquals(2, dao.all(-101).size)
             assertTrue(dao.all(-102).isEmpty())
+            val original = requireNotNull(dao.find(-101, draft.key))
+            val scheduled = mutableListOf<String>()
+            val batch = Outbox(context,-101,dao) { _, id, replace ->
+                assertTrue(replace)
+                scheduled.add(id)
+            }
+            dao.update(original.copy(phase=Phase.RETRY))
+            runBlocking { batch.retryInterrupted(); batch.retryInterrupted() }
+            assertEquals(listOf(draft.key),scheduled)
+            assertEquals(Phase.WAITING,dao.find(-101,draft.key)?.phase)
             val saved = requireNotNull(dao.find(-101, draft.key)).draft()
             assertNotNull(saved.time)
             assertTrue(saved.started)

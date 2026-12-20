@@ -50,6 +50,8 @@ internal fun JournalPage(
     var revision by remember(reader) { mutableIntStateOf(0) }
     var syncing by remember(reader) { mutableStateOf(true) }
     var showQueue by remember(reader) { mutableStateOf(false) }
+    var showEdits by remember(reader) { mutableStateOf(false) }
+    val pendingChanges = remember(entries,reader.edits.ids) { entries.filter { it.story.id in reader.edits.ids } }
     val rows = outbox?.rows?.collectAsStateWithLifecycle(initialValue = emptyList())?.value.orEmpty()
     var previousKeys by remember(reader) { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(rows) {
@@ -167,6 +169,19 @@ internal fun JournalPage(
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         when {
+            showEdits -> ToolPage("本机修改待提交", { showEdits = false }, false) {
+                Text("打开记录后点「继续修改」，核对后联网保存。")
+                for (item in pendingChanges) {
+                    val draft = remember(item) { reader.edits.read(item.story.id) } ?: continue
+                    ToolCard {
+                        Text(draft.time.toLocalDate().toString())
+                        Text(draft.text.ifBlank { draft.place.ifBlank { "照片记录" } }, maxLines = 3)
+                        TextButton({ showEdits = false; selection = item }) {
+                            Text(if (draft.base == item.localStamp()) "打开记录  ›" else "原记录有变化 · 核对  ›")
+                        }
+                    }
+                }
+            }
             showQueue && outbox != null -> QueuePage(outbox, rows, { showQueue = false }, reconnect)
             trash -> AdminTrash(reader, { trash = false }) { owner ->
                 if (owner == home.member.id) {
@@ -298,8 +313,7 @@ internal fun JournalPage(
                     else TextButton({ beforeSearch = tab; tab = 4 }) { Text("搜索") }
                 }
                 QueueBanner(rows) { showQueue = true }
-                val pendingChanges = remember(entries,reader.edits.ids) { entries.filter { it.story.id in reader.edits.ids } }
-                if (pendingChanges.isNotEmpty()) TextButton({ selection = pendingChanges.first() }) {
+                if (pendingChanges.isNotEmpty()) TextButton({ showEdits = true }) {
                     Text("本机修改待提交 · ${pendingChanges.size} 条  ›")
                 }
                 if (tab == 0) MemoryLinks(memories)

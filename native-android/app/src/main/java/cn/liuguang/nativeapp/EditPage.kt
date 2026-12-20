@@ -30,12 +30,14 @@ internal fun Entry.changes(text: String, place: String, time: LocalDateTime, moo
 internal fun EditPage(entry: Entry, reader: JournalReader, expired: () -> Unit, close: () -> Unit, offline: Boolean = false,
                       saved: (RemoteEntry?) -> Unit) {
     val id = entry.story.id
-    val pending = remember(id) { reader.edits.read(id) }
+    var pending by remember(id) { mutableStateOf(reader.edits.read(id)) }
+    val draft = pending
     val base = remember(entry) { entry.localStamp() }
-    val conflict = pending != null && pending.base != base
+    var reviewed by remember(base) { mutableStateOf(false) }
+    val conflict = !reviewed && draft != null && draft.base != base
     var text by remember { mutableStateOf(pending?.text ?: entry.story.content) }
     var place by remember { mutableStateOf(pending?.place ?: entry.story.place.orEmpty()) }
-    var mood by remember { mutableStateOf(if (pending != null) pending.mood else entry.story.mood) }
+    var mood by remember { mutableStateOf(if (draft != null) draft.mood else entry.story.mood) }
     var time by remember { mutableStateOf(pending?.time ?: entry.localTime) }
     var discardLocal by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
@@ -75,12 +77,14 @@ internal fun EditPage(entry: Entry, reader: JournalReader, expired: () -> Unit, 
                 error = null
                 scope.launch {
                     try {
+                        val copy = LocalEdit(base,text,place,time,mood)
+                        reader.edits.save(id,copy)
+                        pending = copy
                         if (offline) {
-                            reader.edits.save(id,LocalEdit(base,text,place,time,mood))
                             close()
                         } else {
                             val result = reader.edit(entry,patch)
-                            if (pending != null) reader.edits.save(id,null)
+                            reader.edits.save(id,null)
                             saved(result)
                         }
                     }
@@ -89,8 +93,9 @@ internal fun EditPage(entry: Entry, reader: JournalReader, expired: () -> Unit, 
                         when {
                             e.needsLogin() -> expired()
                             e is ApiFailure && e.status == 404 -> saved(null)
-                            e is EditConflict -> error = "这条记录已有变化，请复制修改内容，返回并重新打开记录。"
-                            else -> error = "保存未确认，请检查网络后重试"
+                            e is EditConflict -> error = "线上记录有变化，修改已暂存。返回详情刷新后点「继续修改」核对。"
+                            pending == LocalEdit(base,text,place,time,mood) -> error = "提交未确认，本机已保留修改，请联网后核对。"
+                            else -> error = "本机保存失败，请检查存储空间后重试"
                         }
                     } finally { busy = false }
                 }
@@ -99,12 +104,37 @@ internal fun EditPage(entry: Entry, reader: JournalReader, expired: () -> Unit, 
             }
         }
         if (offline) Text("仅保存在本机。联网后打开「继续修改」，核对并点「保存修改」提交。")
-        if (conflict) {
-            Text("原记录已经变化，已阻止覆盖。请先复制需要保留的本机修改，再丢弃并重新编辑。",color=MaterialTheme.colorScheme.error)
-            androidx.compose.foundation.text.selection.SelectionContainer { Text("当前正文 · ${entry.story.content}") }
-        }
         if (pending != null) TextButton({ discardLocal=true },enabled=!busy) { Text("丢弃本机修改") }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (conflict && draft != null) {
+            val latest = LocalEdit(base,entry.story.content,entry.story.place.orEmpty(),entry.localTime,entry.story.mood)
+            val fields = draft.differences(latest)
+            val choices = remember(base) { androidx.compose.runtime.mutableStateMapOf<EditField,Boolean>() }
+            Text("原记录有变化。逐项选择要保留的内容，应用后仍需保存。照片和坐标沿用当前记录。")
+            if (fields.isEmpty()) Text("可编辑内容已一致，可丢弃本机副本。")
+            for (field in fields) {
+                Text(field.label, style = MaterialTheme.typography.titleMedium)
+                for (local in listOf(true,false)) {
+                    val source = if (local) "本机" else "当前记录"
+                    val value = if (local) draft else latest
+                    ToolCard {
+                        androidx.compose.foundation.text.selection.SelectionContainer { Text(value.display(field)) }
+                        androidx.compose.material3.FilterChip(choices[field] == local,
+                            { choices[field] = local }, { Text(if (choices[field] == local) "已选 · $source" else "保留$source") })
+                    }
+                }
+            }
+            Button({
+                val merged = draft.resolve(latest,choices)
+                text = merged.text
+                place = merged.place
+                time = merged.time
+                mood = merged.mood
+                reviewed = true
+            }, enabled = choices.size == fields.size) { Text("应用选择并继续编辑") }
+            return@Column
+        }
+        if (reviewed && patch.length() == 0) Text("内容与当前记录一致，无需提交。可丢弃本机修改。")
         OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), enabled = !busy,
             label = { Text("正文") }, minLines = 5)
         OutlinedTextField(place, { place = it }, Modifier.fillMaxWidth(), enabled = !busy,

@@ -9,6 +9,36 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
+internal enum class EditField(val label: String) {
+    BODY("正文"), PLACE("地点名称"), TIME("记录时间"), MOOD("心情")
+}
+
+internal fun LocalEdit.display(field: EditField) = when (field) {
+    EditField.BODY -> text
+    EditField.PLACE -> place
+    EditField.TIME -> time.toString().replace('T',' ')
+    EditField.MOOD -> mood?.moodLabel().orEmpty()
+}.ifBlank { "（空）" }
+
+internal fun LocalEdit.differences(other: LocalEdit) = EditField.values().filter {
+    when (it) {
+        EditField.BODY -> text != other.text
+        EditField.PLACE -> place != other.place
+        EditField.TIME -> time != other.time
+        EditField.MOOD -> mood != other.mood
+    }
+}
+
+internal fun LocalEdit.resolve(latest: LocalEdit, useLocal: Map<EditField, Boolean>): LocalEdit {
+    require(useLocal.keys.containsAll(differences(latest)))
+    return latest.copy(
+        text = if (useLocal[EditField.BODY] == true) text else latest.text,
+        place = if (useLocal[EditField.PLACE] == true) place else latest.place,
+        time = if (useLocal[EditField.TIME] == true) time else latest.time,
+        mood = if (useLocal[EditField.MOOD] == true) mood else latest.mood
+    )
+}
+
 internal data class LocalEdit(
     val base: String, val text: String, val place: String, val time: LocalDateTime, val mood: String?
 ) {
