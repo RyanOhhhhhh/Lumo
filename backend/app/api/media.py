@@ -13,6 +13,7 @@ import base64
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, load_only
 
@@ -41,6 +42,39 @@ def _decode_cursor(cursor: str) -> int:
         return int(base64.urlsafe_b64decode(padded.encode()).decode())
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "分页参数不对") from exc
+
+
+class FavoriteChange(BaseModel):
+    entry: int = Field(gt=0, le=2**63 - 1)
+    photo: int = Field(gt=0, le=2**63 - 1)
+    saved: StrictBool
+
+
+class FavoriteBatch(BaseModel):
+    changes: list[FavoriteChange] = Field(max_length=200)
+
+
+@router.post("/favorites")
+def sync_favorites(
+    body: FavoriteBatch,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    visible = (Media.user_id == user.id, Entry.user_id == user.id, *_VISIBLE)
+    changes = {(item.entry, item.photo): item.saved for item in body.changes}
+    if changes:
+        query = select(Media).join(Entry, Media.entry_id == Entry.id).where(
+            *visible, Media.id.in_([item.photo for item in body.changes])
+        )
+        for photo in db.scalars(query):
+            key = (photo.entry_id, photo.id)
+            if key in changes:
+                photo.favorite = changes[key]
+        db.commit()
+    favorites = select(Media.entry_id, Media.id).join(Entry, Media.entry_id == Entry.id).where(
+        *visible, Media.favorite.is_(True)
+    )
+    return {"favorites": [f"{entry}-{photo}" for entry, photo in db.execute(favorites)]}
 
 
 @router.get("", response_model=GalleryPage)

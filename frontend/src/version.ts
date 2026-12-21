@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.20.0'
+export const APP_VERSION = '0.21.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.21.0',
+    date: '2026-12-21',
+    items: ['原生 Android 可通过 N100 在同一账号的设备间同步照片收藏。']
+  },
   {
     version: '0.20.0',
     date: '2026-12-20',

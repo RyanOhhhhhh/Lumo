@@ -34,6 +34,30 @@ def _all_items(client: TestClient, headers: dict[str, str], limit: int = 200) ->
             return items
 
 
+def test_favorites_are_private_and_only_visible_photos_are_synced(client, user_headers, sample_jpeg, second_user):
+    entry = _entry_with_photos(client, user_headers, sample_jpeg)["id"]
+    photo = next(i["id"] for i in _all_items(client, user_headers) if i["entry_id"] == entry)
+    key = f"{entry}-{photo}"
+    other = {"Authorization": f"Bearer {second_user['token']}"}
+
+    def sync(headers, saved=None):
+        changes = [] if saved is None else [{"entry": entry, "photo": photo, "saved": saved}]
+        response = client.post("/api/media/favorites", headers=headers, json={"changes": changes})
+        assert response.status_code == 200, response.text
+        return response.json()["favorites"]
+
+    assert key not in sync(other, True)
+    assert key not in sync(user_headers)
+    assert key in sync(user_headers, True)
+    assert key in sync(user_headers, True)
+    assert key not in sync(other, False)
+    assert key in sync(user_headers)
+    assert key not in sync(user_headers, False)
+    assert key in sync(user_headers, True)
+    assert client.post(f"/api/entries/{entry}/hide", headers=user_headers).status_code == 200
+    assert key not in sync(user_headers, True)
+
+
 def test_gallery_lists_own_photos_with_entry_link(
     client: TestClient, user_headers: dict[str, str], sample_jpeg: bytes
 ) -> None:

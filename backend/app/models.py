@@ -102,6 +102,7 @@ class Entry(Base):
 
 class Media(Base):
     __tablename__ = "media"
+    favorite: Mapped[bool] = mapped_column(default=False, server_default="0")
     request_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
