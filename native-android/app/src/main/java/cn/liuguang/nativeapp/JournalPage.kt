@@ -332,7 +332,7 @@ internal fun JournalPage(
                     }
                 }
                 if (tab == 1) JournalRefresh(refreshable, syncing, { revision++ }) {
-                    PhotoWall(photos, reader, revisionLoaded, grid) { selection = it }
+                    PhotoWall(photos, reader, revisionLoaded, grid, home.offline) { selection = it }
                 }
                 else if (tab == 2) {
                     FootprintTools(allPins, pins, period) { period = it }

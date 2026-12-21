@@ -40,12 +40,31 @@ internal fun Cover(photo: Photo, reader: JournalReader, revision: Int, label: St
 
 @Composable
 internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int,
-                       state: LazyGridState, open: (Entry) -> Unit) {
+                       state: LazyGridState, offline: Boolean, open: (Entry) -> Unit) {
     if (photos.isEmpty()) Text("还没有照片", Modifier.padding(28.dp))
     val months = remember(photos) { photos.groupBy { java.time.YearMonth.from(it.localTime) } }
     val palette = listOf(Color(0xffc26743), Color(0xff308777), Color(0xff7666ad), Color(0xffb78328))
     var compact by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var collapsed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(listOf<String>()) }
+    var viewing by remember(reader) { mutableStateOf<Long?>(null) }
+    viewing?.let { id ->
+        val records = remember(months,collapsed) {
+            months.filterKeys { it.toString() !in collapsed }.values.flatten()
+        }
+        val ordered = remember(records) { records.flatMap { it.photos } }
+        val start = remember(ordered,id) { ordered.indexOfFirst { it.id == id } }
+        val owners = remember(records) { records.associateBy { it.story.id } }
+        if (start < 0) LaunchedEffect(id) { viewing = null }
+        else key(ordered) {
+            androidx.compose.ui.window.Dialog({ viewing = null },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                PhotoViewer(ordered,reader,start,
+                    links = { if (offline) null else reader.photoLinks(it) },
+                    owner = { owners.getValue(it.storyId) },
+                    open = { viewing = null; open(it) }) { viewing = null }
+            }
+        }
+    }
     LazyVerticalGrid(GridCells.Adaptive(if (compact) 76.dp else 106.dp), modifier = Modifier.fillMaxSize(),
         state = state, contentPadding = PaddingValues(10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -78,7 +97,7 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
                 val count = entry.photos.size
                 items(count, key = { entry.photos[it].id }) { i ->
                     val tile = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
-                    Box(tile.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { open(entry) }) {
+                    Box(tile.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { viewing = entry.photos[i].id }) {
                         Cover(entry.photos[i], reader, revision, "${entry.localTime.toLocalDate()} 的照片")
                         if (count > 1) {
                             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(tint))

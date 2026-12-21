@@ -18,6 +18,22 @@ import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
 class EditorDeviceTest {
+    @Test fun originalCaptureTimeAndCameraAreReadFromPhoto() {
+        val file = java.io.File.createTempFile("capture-test",".jpg",context.cacheDir)
+        try {
+            file.outputStream().use { Bitmap.createBitmap(20,20,Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG,90,it) }
+            ExifInterface(file).apply {
+                setAttribute(ExifInterface.TAG_MAKE,"vivo")
+                setAttribute(ExifInterface.TAG_MODEL,"vivo X200 Pro mini")
+                setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL,"2025:02:03 04:05:06")
+                saveAttributes()
+            }
+            val lines = captureInfo(file)
+            assertTrue(lines.contains("设备  vivo X200 Pro mini"))
+            assertTrue(lines.any { it.contains("2025:02:03 04:05:06") })
+        } finally { file.delete() }
+    }
+
     @Test fun holdPreviewStopsOnRelease() {
         compose.setContent {
             LumoTheme {

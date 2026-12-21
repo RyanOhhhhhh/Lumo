@@ -114,7 +114,7 @@ internal fun DetailPage(
         return
     }
     if (index != null && data != null) {
-        PhotoViewer(data, reader, index) { viewer = null }
+        PhotoViewer(data.entry.photos, reader, index, { data.links[it] }, { data.entry }) { viewer = null }
         return
     }
     Column(Modifier.photoEntrance().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -225,28 +225,50 @@ private fun Modifier.photoEntrance(): Modifier {
 }
 
 @Composable
-private fun PhotoViewer(data: RemoteEntry, reader: JournalReader, start: Int, close: () -> Unit) {
-    val photos = data.entry.photos
+internal fun PhotoViewer(photos: List<Photo>, reader: JournalReader, start: Int,
+    links: (Long) -> Links?, owner: (Photo) -> Entry, open: ((Entry) -> Unit)? = null, close: () -> Unit) {
     var original by remember { mutableStateOf<Int?>(null) }
-    PhotoPager(photos.size, start, close, canHold = { reader.motion.known(photos[it]) }, preview = { page ->
+    PhotoPager(photos.size, start, close, canHold = { page ->
         val photo = photos[page]
-        MotionButton(photo,temporary=true,library=reader.motion,held=true) {
-            reader.originalFile(photo,data.links.getValue(photo.id)).file
+        if (links(photo.id) != null) reader.motion.known(photo)
+        else key(photo) { produceState(false) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { reader.motion.cached(photo) }
+        }.value }
+    }, preview = { page ->
+        val photo = photos[page]
+        val urls = links(photo.id)
+        MotionButton(photo,temporary=true,library=reader.motion,offline=urls==null,held=true) {
+            reader.originalFile(photo,requireNotNull(urls)).file
         }
     }, action = { page ->
         val photo = photos[page]
-        MotionButton(photo, temporary = true, library = reader.motion) {
-            reader.originalFile(photo, data.links.getValue(photo.id)).file
+        val urls = links(photo.id)
+        MotionButton(photo, temporary = true, library = reader.motion,offline=urls==null) {
+            reader.originalFile(photo, requireNotNull(urls)).file
         }
-        TextButton({ original = if (original == page) null else page }) {
+        if (urls != null) TextButton({ original = if (original == page) null else page }) {
             Text(if (original == page) "看展示图" else "查看原图", color = Color.White)
         }
     }, onPageChange = { original = null }, footer = { page, visible ->
         val photo = photos[page]
-        PhotoExport(photo, data.links.getValue(photo.id), reader, visible)
+        val urls = links(photo.id)
+        val entry = owner(photo)
+        if (visible) Row(verticalAlignment = Alignment.CenterVertically) {
+            if (open != null) TextButton({ open(entry) }) {
+                Text("${entry.localTime.toLocalDate()} · 查看记录", color = Color.White)
+            }
+            key(photo) { PhotoInfo(photo,entry,urls,reader) }
+        }
+        if (urls != null) PhotoExport(photo, urls, reader, visible)
     }) { page ->
         val photo = photos[page]
-        LargePhoto(reader, photo, data.links.getValue(photo.id), original == page, "照片 ${page + 1}")
+        val urls = links(photo.id)
+        if (urls != null) LargePhoto(reader, photo, urls, original == page, "照片 ${page + 1}")
+        else {
+            val bytes by produceState<ByteArray?>(null,photo.id) { value = reader.cachedThumbnail(photo.id) }
+            if (bytes == null) Text("此照片尚未缓存", color = Color.White)
+            else AsyncImage(bytes, "离线照片 ${page + 1}", reader.images, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        }
     }
 }
 

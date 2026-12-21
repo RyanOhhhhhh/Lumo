@@ -45,6 +45,7 @@ internal class JournalReader(
     private val cacheWrite = Mutex()
     @Volatile private var cacheGeneration = 0L
     @Volatile private var links = emptyMap<Long, Links>()
+    fun photoLinks(id: Long): Links? = links[id]
     val images = ImageLoader.Builder(context)
         .memoryCache(coil.memory.MemoryCache.Builder(context)
             .maxSizeBytes(minOf(Runtime.getRuntime().maxMemory() / 6, 40L * 1024 * 1024).toInt())

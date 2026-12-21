@@ -30,6 +30,30 @@ class JournalDeviceTest {
 
     private fun memory() = Room.inMemoryDatabaseBuilder(context, JournalDb::class.java).build()
 
+    @Test fun wallStartsOnTappedPhotoAndCrossesRecordsOffline() {
+        val reader = JournalReader(context,-9823,LumoApi(),"fixture",memory())
+        val first = parseEntry(JSONObject(item)).entry
+        val second = Entry(parseEntry(JSONObject(text)).entry.story,listOf(Photo(10,2,0,640,480)))
+        var opened: Long? = null
+        try {
+            compose.setContent { LumoTheme {
+                PhotoWall(listOf(first,second),reader,0,androidx.compose.foundation.lazy.grid.rememberLazyGridState(),true) {
+                    opened = it.story.id
+                }
+            } }
+            compose.onNodeWithText("2/2").performClick()
+            compose.onNodeWithText("2 / 3").assertExists()
+            compose.onNode(isDialog()).performTouchInput { swipeLeft() }
+            compose.waitForIdle()
+            compose.onNodeWithText("3 / 3").assertExists()
+            compose.onNodeWithText("照片信息").performClick()
+            compose.onNodeWithText("尺寸  640 × 480 像素").assertExists()
+            compose.onNodeWithText("完成").performClick()
+            compose.onNodeWithText("2026-11-25 · 查看记录").performClick()
+            compose.runOnIdle { assertEquals(2L,opened) }
+        } finally { reader.close() }
+    }
+
     @Test fun scanChecksOnlyCandidatesAndResumesAfterFailure() = runBlocking {
         val owner = -9875L
         val prefs = context.getSharedPreferences("$HOST-$owner-motion",0)
