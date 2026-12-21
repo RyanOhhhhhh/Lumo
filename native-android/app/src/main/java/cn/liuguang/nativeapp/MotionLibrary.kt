@@ -52,6 +52,19 @@ internal class MotionLibrary(context: Context, user: Long, private val limit: Lo
         }.value
     }
 
+    @Composable
+    fun detected(): Set<String> = produceState(emptySet<String>(),this) {
+        val changes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> changes.trySend(Unit) }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            changes.trySend(Unit)
+            for (event in changes) value = withContext(Dispatchers.IO) {
+                prefs.all.filter { (name,found) -> '-' in name && found == true }.keys.toSet()
+            }
+        } finally { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.value
+
     fun synced() { prefs.edit().putLong("sync",System.currentTimeMillis()).apply() }
     suspend fun lastSync() = withContext(Dispatchers.IO) {
         prefs.getLong("sync",0L).takeIf { it > 0 }?.let {

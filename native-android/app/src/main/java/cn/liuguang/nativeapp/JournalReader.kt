@@ -17,6 +17,7 @@ internal class JournalReader(
     private val dao = db.journal()
     private val app = context.applicationContext
     val motion = MotionLibrary(app, userId)
+    val favorites = PhotoFavorites(app,userId)
     val edits = LocalEdits(app,userId)
     private val manifest = JournalManifest(app, userId)
     suspend fun profile() = withContext(Dispatchers.IO) { api.profile(token, userId) }

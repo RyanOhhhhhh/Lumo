@@ -105,6 +105,11 @@ internal fun DetailPage(
                 MotionButton(entry.photos[page],library=reader.motion,offline=true,held=true) { error("offline") }
             }, action = { page ->
             MotionButton(entry.photos[page], library = reader.motion, offline = true) { error("offline") }
+        }, footer = { page,visible ->
+            if (visible) Row {
+                FavoriteButton(reader.favorites,entry.photos[page])
+                key(page) { PhotoInfo(entry.photos[page],entry,null,reader) }
+            }
         }) { page ->
             val photo = entry.photos[page]
             val bytes by produceState<ByteArray?>(null, photo.id) { value = reader.cachedThumbnail(photo.id) }
@@ -257,6 +262,7 @@ internal fun PhotoViewer(photos: List<Photo>, reader: JournalReader, start: Int,
             if (open != null) TextButton({ open(entry) }) {
                 Text("${entry.localTime.toLocalDate()} · 查看记录", color = Color.White)
             }
+            FavoriteButton(reader.favorites,photo)
             key(photo) { PhotoInfo(photo,entry,urls,reader) }
         }
         if (urls != null) PhotoExport(photo, urls, reader, visible)

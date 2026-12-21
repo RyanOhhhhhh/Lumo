@@ -30,6 +30,43 @@ class JournalDeviceTest {
 
     private fun memory() = Room.inMemoryDatabaseBuilder(context, JournalDb::class.java).build()
 
+    @Test fun favoriteAndLiveFiltersKeepOriginalRecordAndAccount() {
+        val uid = -987321L
+        val reader = JournalReader(context,uid,LumoApi(),"fixture",memory())
+        val entry = parseEntry(JSONObject(item)).entry
+        val photo = entry.photos.last()
+        try {
+            if (reader.favorites.contains(photo)) reader.favorites.toggle(photo)
+            reader.motion.mark(photo.storyId,photo.id)
+            compose.setContent { LumoTheme {
+                PhotoWall(listOf(entry),reader,0,androidx.compose.foundation.lazy.grid.rememberLazyGridState(),true) {}
+            } }
+            compose.onNodeWithText("2/2").performClick()
+            compose.onNodeWithText("收藏").performClick()
+            compose.onNodeWithText("已收藏").assertExists()
+            assertTrue(PhotoFavorites(context,uid).contains(photo))
+            assertFalse(PhotoFavorites(context,uid-1).contains(photo))
+            compose.onNodeWithText("关闭").performClick()
+            compose.onNodeWithText("本机收藏").performClick()
+            compose.onAllNodesWithText("实况")[0].performClick()
+            compose.waitUntil(8000) { compose.onAllNodesWithText("★").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("全部收起").performClick()
+            compose.onNodeWithText("跳转年月").performClick()
+            compose.onNodeWithText("12 月").performClick()
+            compose.onNodeWithText("★").performClick()
+            compose.onNodeWithText("1 / 1").assertExists()
+            compose.onNodeWithText("照片信息").performClick()
+            compose.onNodeWithText("本条记录第 2 张，共 2 张").assertExists()
+            compose.onNodeWithText("完成").performClick()
+            compose.onNodeWithText("已收藏").performClick()
+            compose.onNodeWithText("关闭").performClick()
+            compose.onNodeWithText("收藏中还没有已识别的实况照片").assertExists()
+        } finally {
+            if (reader.favorites.contains(photo)) reader.favorites.toggle(photo)
+            reader.close()
+        }
+    }
+
     @Test fun wallStartsOnTappedPhotoAndCrossesRecordsOffline() {
         val reader = JournalReader(context,-9823,LumoApi(),"fixture",memory())
         val first = parseEntry(JSONObject(item)).entry

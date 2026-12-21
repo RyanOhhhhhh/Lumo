@@ -41,19 +41,25 @@ internal fun Cover(photo: Photo, reader: JournalReader, revision: Int, label: St
 @Composable
 internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int,
                        state: LazyGridState, offline: Boolean, open: (Entry) -> Unit) {
-    if (photos.isEmpty()) Text("还没有照片", Modifier.padding(28.dp))
-    val months = remember(photos) { photos.groupBy { java.time.YearMonth.from(it.localTime) } }
-    val palette = listOf(Color(0xffc26743), Color(0xff308777), Color(0xff7666ad), Color(0xffb78328))
+    var starred by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var live by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var jump by remember { mutableStateOf(false) }
+    val favorites = reader.favorites.keys
+    val detected = if (live) reader.motion.detected() else emptySet()
+    val months = remember(photos,starred,live,if (starred) favorites else null,detected) {
+        wallMonths(photos,if (starred) favorites else null,if (live) detected else null)
+    }
     var compact by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var collapsed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(listOf<String>()) }
     var viewing by remember(reader) { mutableStateOf<Long?>(null) }
     viewing?.let { id ->
-        val records = remember(months,collapsed) {
+        // Keep the current sequence stable while unpinning or detecting a motion photo.
+        val records = remember(id,photos,collapsed) {
             months.filterKeys { it.toString() !in collapsed }.values.flatten()
         }
         val ordered = remember(records) { records.flatMap { it.photos } }
         val start = remember(ordered,id) { ordered.indexOfFirst { it.id == id } }
-        val owners = remember(records) { records.associateBy { it.story.id } }
+        val owners = remember(photos) { photos.associateBy { it.story.id } }
         if (start < 0) LaunchedEffect(id) { viewing = null }
         else key(ordered) {
             androidx.compose.ui.window.Dialog({ viewing = null },
@@ -65,15 +71,44 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
             }
         }
     }
+    if (jump) MonthPicker(months.keys.toList(),{ jump = false }) { target ->
+        jump = false
+        collapsed = collapsed - target.toString()
+        state.requestScrollToItem(monthIndex(months,collapsed,target))
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            FilterChip(starred,{ starred = !starred; state.requestScrollToItem(0) },{ Text("本机收藏") })
+            FilterChip(live,{ live = !live; state.requestScrollToItem(0) },{ Text("实况") })
+            Spacer(Modifier.weight(1f))
+            TextButton({ jump = true },enabled=months.isNotEmpty()) { Text("跳转年月") }
+        }
+        if (months.isEmpty()) Text(when {
+            photos.isEmpty() -> "还没有照片"
+            starred && live -> "收藏中还没有已识别的实况照片"
+            starred -> "打开大图点「收藏」，就能在这里找到它"
+            else -> "没有已识别的实况照片，可在大图中点「查实况」"
+        }, Modifier.padding(24.dp))
+        WallGrid(months,compact,{ compact = !compact },collapsed,{ collapsed = it },reader,revision,state) { viewing = it }
+    }
+}
+
+@Composable
+private fun WallGrid(months: Map<java.time.YearMonth,List<Entry>>,compact: Boolean,toggle: () -> Unit,
+                     collapsed: List<String>,fold: (List<String>) -> Unit,reader: JournalReader,revision: Int,
+                     state: LazyGridState,view: (Long) -> Unit) {
+    val palette = listOf(Color(0xffc26743), Color(0xff308777), Color(0xff7666ad), Color(0xffb78328))
     LazyVerticalGrid(GridCells.Adaptive(if (compact) 76.dp else 106.dp), modifier = Modifier.fillMaxSize(),
         state = state, contentPadding = PaddingValues(10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (months.isNotEmpty()) item("wall-controls",span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                TextButton({ collapsed = if (collapsed.isEmpty()) months.keys.map { it.toString() } else emptyList() }) {
-                    Text(if (collapsed.isEmpty()) "全部收起" else "全部展开")
+                val anyFolded = months.keys.any { it.toString() in collapsed }
+                TextButton({ fold(if (anyFolded) emptyList() else months.keys.map { it.toString() }) }) {
+                    Text(if (anyFolded) "全部展开" else "全部收起")
                 }
-                TextButton({ compact = !compact }) { Text(if (compact) "放大缩略图" else "紧凑排列") }
+                TextButton(toggle) { Text(if (compact) "放大缩略图" else "紧凑排列") }
             }
         }
         months.forEach { (month, records) ->
@@ -81,7 +116,7 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
             val folded = name in collapsed
             item("month-$month", span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.fillMaxWidth().clickable {
-                    collapsed = if (folded) collapsed - name else collapsed + name
+                    fold(if (folded) collapsed - name else collapsed + name)
                 }.padding(6.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(4.dp, 18.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
                     Text(month.format(DateTimeFormatter.ofPattern("yyyy 年 M 月")), Modifier.weight(1f).padding(start = 9.dp),
@@ -97,8 +132,11 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
                 val count = entry.photos.size
                 items(count, key = { entry.photos[it].id }) { i ->
                     val tile = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
-                    Box(tile.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { viewing = entry.photos[i].id }) {
+                    Box(tile.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { view(entry.photos[i].id) }) {
                         Cover(entry.photos[i], reader, revision, "${entry.localTime.toLocalDate()} 的照片")
+                        if (reader.favorites.contains(entry.photos[i])) Text("★",Modifier.align(Alignment.TopEnd)
+                            .padding(5.dp).background(Color.Black.copy(.55f),RoundedCornerShape(10.dp))
+                            .padding(horizontal=5.dp),color=Color(0xffffda87))
                         if (count > 1) {
                             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(tint))
                             Text("${i+1}/$count", Modifier.align(Alignment.BottomEnd).padding(6.dp)
