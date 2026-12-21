@@ -31,7 +31,7 @@ internal fun sharePhotos(context: Context, originals: List<OriginalFile>): Inten
         .putParcelableArrayListExtra(Intent.EXTRA_STREAM,uris)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = clips
-    return Intent.createChooser(send,"分享原图")
+    return Intent.createChooser(send,"分享照片")
 }
 
 private fun OriginalFile.writeToTree(context: Context,tree: Uri) {
@@ -52,7 +52,7 @@ internal fun BatchBar(chosen: List<Photo>,reader: JournalReader,finish: () -> Un
     var progress by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     fun notice(message: String) = Toast.makeText(context,message,Toast.LENGTH_LONG).show()
-    fun runBatch(send: Boolean,tree: Uri? = null) {
+    fun runBatch(send: Boolean,tree: Uri? = null,mode: ShareMode = ShareMode.SMALL) {
         if (chosen.size !in 1..20 || job?.isActive == true) return
         val photos = chosen.toList()
         job = scope.launch {
@@ -61,11 +61,15 @@ internal fun BatchBar(chosen: List<Photo>,reader: JournalReader,finish: () -> Un
             var saved = 0
             try {
                 for ((index,photo) in photos.withIndex()) {
-                    progress = "正在准备原图  ${index+1} / ${photos.size}"
+                    progress = "正在准备照片  ${index+1} / ${photos.size}"
                     val urls = requireNotNull(reader.photoLinks(photo.id))
                     withContext(Dispatchers.IO) {
+                        if (send) {
+                            files.add(reader.prepareShare(photo,urls,mode))
+                            return@withContext
+                        }
                         val source = reader.originalFile(photo,urls)
-                        if (send) files.add(source) else try {
+                        try {
                             if (Build.VERSION.SDK_INT >= 29) source.save(context)
                             else source.writeToTree(context,requireNotNull(tree))
                             saved++
@@ -97,14 +101,18 @@ internal fun BatchBar(chosen: List<Photo>,reader: JournalReader,finish: () -> Un
         TextButton({ confirm=true },enabled=chosen.isNotEmpty()) { Text("批量分享") }
     }
     confirm?.let { send ->
+        var mode by remember { mutableStateOf(ShareMode.SMALL) }
         AlertDialog(onDismissRequest={ confirm=null },
-            title={ Text(if (send) "分享 ${chosen.size} 张原图？" else "保存 ${chosen.size} 张原图？") },
-            text={ Text("将下载所选原图，可能包含拍摄时间、精确位置和实况声音。" +
-                if (send) "请确认接收方。" else if (Build.VERSION.SDK_INT >= 29) "保存到系统相册的「留光」。" else "请选择目标文件夹。") },
+            title={ Text(if (send) "分享 ${chosen.size} 张照片" else "保存 ${chosen.size} 张原图？") },
+            text={
+                if (send) ShareChoices(mode) { mode = it }
+                else Text("将下载所选原图，可能包含拍摄时间、精确位置和实况声音。" +
+                    if (Build.VERSION.SDK_INT >= 29) "保存到系统相册的「留光」。" else "请选择目标文件夹。")
+            },
             dismissButton={ TextButton({ confirm=null }) { Text("返回") } },
             confirmButton={ TextButton({
                 confirm=null
-                if (!send && Build.VERSION.SDK_INT < 29) folder.launch(null) else runBatch(send)
+                if (!send && Build.VERSION.SDK_INT < 29) folder.launch(null) else runBatch(send,mode=mode)
             }) { Text(if (send) "选择接收方" else "确认保存") } })
     }
     progress?.let { label ->

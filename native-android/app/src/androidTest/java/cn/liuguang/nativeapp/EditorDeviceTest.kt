@@ -18,6 +18,55 @@ import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
 class EditorDeviceTest {
+    @Test fun privateJpegBakesRotationAndDropsGpsDeviceTimeAndClip() {
+        val file = java.io.File.createTempFile("private-test",".jpg",context.cacheDir)
+        try {
+            val bitmap = Bitmap.createBitmap(2000,1000,Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(android.graphics.Color.RED)
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG,95,it) }
+            bitmap.recycle()
+            ExifInterface(file).apply {
+                setAttribute(ExifInterface.TAG_MAKE,"vivo")
+                setAttribute(ExifInterface.TAG_MODEL,"X200 Pro mini")
+                setAttribute(ExifInterface.TAG_ORIENTATION,"6")
+                setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL,"2025:02:03 04:05:06")
+                setLatLong(30.0,120.0)
+                saveAttributes()
+            }
+            file.appendBytes(InstrumentationRegistry.getInstrumentation().context.assets.open("motion-fixture.mp4").use { it.readBytes() })
+            val before = file.readBytes()
+            assertNotNull(ExifInterface(file).latLong)
+            assertNotNull(motionOffset(file))
+            val source = OriginalFile(file,"image/jpeg")
+            assertSame(source,source.forSharing(ShareMode.ORIGINAL))
+            for (mode in listOf(ShareMode.SMALL,ShareMode.CLEAR)) {
+                val copy = source.forSharing(mode)
+                try {
+                    val exif = ExifInterface(copy.file)
+                    assertNull(exif.latLong)
+                    assertNull(exif.getAttribute(ExifInterface.TAG_MODEL))
+                    assertNull(exif.getAttribute(ExifInterface.TAG_MAKE))
+                    assertNull(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+                    assertNull(motionOffset(copy.file))
+                    val decoded = BitmapFactory.decodeFile(copy.file.path)
+                    assertEquals(if (mode == ShareMode.SMALL) 1600 else 2000,decoded.height)
+                    assertEquals(decoded.height/2,decoded.width)
+                    assertTrue(android.graphics.Color.red(decoded.getPixel(10,10)) > 240)
+                    decoded.recycle()
+                } finally { copy.file.delete() }
+            }
+            assertArrayEquals(before,file.readBytes())
+        } finally { file.delete() }
+    }
+
+    @Test fun unreadableImageNeverFallsBackToOriginal() {
+        val file = java.io.File.createTempFile("broken",".jpg",context.cacheDir)
+        try {
+            file.writeText("invalid")
+            assertTrue(runCatching { OriginalFile(file,"image/jpeg").forSharing(ShareMode.SMALL) }.isFailure)
+        } finally { file.delete() }
+    }
+
     @Test fun originalCaptureTimeAndCameraAreReadFromPhoto() {
         val file = java.io.File.createTempFile("capture-test",".jpg",context.cacheDir)
         try {

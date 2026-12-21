@@ -53,7 +53,7 @@ internal data class OriginalFile(val file: File, val mime: String) {
         val uri = FileProvider.getUriForFile(context, context.packageName + ".camera", file)
         val intent = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        return Intent.createChooser(intent, "分享原图")
+        return Intent.createChooser(intent, "分享照片")
     }
 }
 
@@ -84,23 +84,36 @@ internal fun PhotoExport(photo: Photo, urls: Links, reader: JournalReader, visib
         if (busy) Text("正在获取原图…", Modifier.padding(12.dp), color = Color.White)
         else {
             TextButton({ share = false }) { Text("保存原图", color = Color.White) }
-            TextButton({ share = true }) { Text("分享原图", color = Color.White) }
+            TextButton({ share = true }) { Text("分享照片", color = Color.White) }
         }
     }
     share?.let { send ->
+        var mode by remember { mutableStateOf(ShareMode.SMALL) }
         AlertDialog(onDismissRequest = { share = null },
-            title = { Text(if (send) "分享这张原图？" else "保存这张原图？") },
-            text = { Text("原图可能包含拍摄时间和位置。" + if (send) "请确认接收方。" else
-                if (Build.VERSION.SDK_INT >= 29) "将保存到系统相册的「留光」。" else "请选择保存位置。") },
+            title = { Text(if (send) "分享照片" else "保存这张原图？") },
+            text = {
+                if (send) ShareChoices(mode) { mode = it }
+                else Text("原图可能包含拍摄时间和位置。" +
+                    if (Build.VERSION.SDK_INT >= 29) "将保存到系统相册的「留光」。" else "请选择保存位置。")
+            },
             dismissButton = { TextButton({ share = null }) { Text("取消") } },
             confirmButton = { TextButton({
                 share = null
                 busy = true
+                val choice = mode
                 scope.launch {
                     try {
+                        if (send) {
+                            var prepared: OriginalFile? = null
+                            try {
+                                withContext(Dispatchers.IO) { prepared = reader.prepareShare(photo,urls,choice) }
+                                context.startActivity(requireNotNull(prepared).shareIntent(context))
+                                prepared = null
+                            } finally { prepared?.file?.delete() }
+                            return@launch
+                        }
                         val source = reader.originalFile(photo, urls)
-                        if (send) context.startActivity(source.shareIntent(context))
-                        else if (Build.VERSION.SDK_INT >= 29) {
+                        if (Build.VERSION.SDK_INT >= 29) {
                             try { withContext(Dispatchers.IO) { source.save(context) } }
                             finally { source.file.delete() }
                             notice("已保存到相册 · 留光")
@@ -110,7 +123,7 @@ internal fun PhotoExport(photo: Photo, urls: Links, reader: JournalReader, visib
                                 .setType(source.mime).putExtra(Intent.EXTRA_TITLE, source.file.name))
                         }
                     } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { notice("原图操作失败，请检查网络和存储空间，或重新打开记录") }
+                    catch (_: Exception) { notice(if (send) "分享准备失败，未发送照片" else "保存失败，请检查网络和存储空间") }
                     finally { busy = false }
                 }
             }) { Text(if (send) "选择接收方" else "确认保存") } })
