@@ -30,6 +30,98 @@ class JournalDeviceTest {
 
     private fun memory() = Room.inMemoryDatabaseBuilder(context, JournalDb::class.java).build()
 
+    @Test fun syncRequestUsesAuthenticatedPhotoPairs() {
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("/api/media/favorites",request.url.encodedPath)
+            assertEquals("Bearer fixture",request.header("Authorization"))
+            val body = okio.Buffer().apply { request.body!!.writeTo(this) }.readUtf8()
+            val change = JSONObject(body).getJSONArray("changes").getJSONObject(0)
+            assertEquals(1,change.getInt("entry"))
+            assertEquals(8,change.getInt("photo"))
+            assertFalse(change.getBoolean("saved"))
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""{"favorites":["1-9"]}""".toResponseBody()).build()
+        }.build()
+        assertEquals(setOf("1-9"),LumoApi(transport=transport).favorites("fixture",mapOf("1-8" to false)))
+    }
+
+    @Test fun batchShareUsesReadOnlyUrisInSelectionOrder() {
+        val dir = context.cacheDir.resolve("shared-images").apply { mkdirs() }
+        val files = List(2) {
+            val file = java.io.File.createTempFile("batch-test",".jpg",dir)
+            file.outputStream().use { Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG,90,it) }
+            OriginalFile(file,"image/jpeg")
+        }
+        try {
+            val chooser = sharePhotos(context,files)
+            @Suppress("DEPRECATION")
+            val intent = requireNotNull(chooser.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT))
+            assertEquals(android.content.Intent.ACTION_SEND_MULTIPLE,intent.action)
+            assertEquals(0,intent.flags and android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            assertTrue(intent.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+            assertEquals(2,intent.clipData!!.itemCount)
+            for ((i,original) in files.withIndex()) {
+                assertEquals(original.file.name,intent.clipData!!.getItemAt(i).uri.lastPathSegment)
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    val uri = original.save(context)
+                    try {
+                        val actual = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                        assertArrayEquals(original.file.readBytes(),actual)
+                    } finally { context.contentResolver.delete(uri,null,null) }
+                }
+            }
+        } finally { files.forEach { it.file.delete() } }
+    }
+
+    @Test fun legacyStarsMergeAndOfflineRemovalSurvivesRestart() = runBlocking {
+        val uid = -98452L
+        val prefs = context.getSharedPreferences("$HOST-$uid-photo-favorites",0)
+        prefs.edit().clear().putStringSet("ids",setOf("1-8")).commit()
+        try {
+            val visible = setOf("1-8","1-9")
+            val stars = PhotoFavorites(context,uid)
+            stars.sync(visible) {
+                assertEquals(mapOf("1-8" to true),it)
+                visible
+            }
+            assertEquals(visible,stars.keys)
+            stars.toggle(parseEntry(JSONObject(item)).entry.photos.first())
+            val restored = PhotoFavorites(context,uid)
+            restored.sync(visible) {
+                assertEquals(mapOf("1-8" to false),it)
+                setOf("1-9")
+            }
+            restored.sync(visible) {
+                assertTrue(it.isEmpty())
+                visible
+            }
+            assertEquals(visible,restored.keys)
+        } finally { prefs.edit().clear().apply() }
+    }
+
+    @Test fun multiSelectionRequiresConfirmationAndCanBeCancelled() {
+        val reader = JournalReader(context,-98543,LumoApi(),"fixture",memory())
+        try {
+            val entry = parseEntry(JSONObject(item)).entry
+            compose.setContent { LumoTheme {
+                PhotoWall(listOf(entry),reader,0,androidx.compose.foundation.lazy.grid.rememberLazyGridState(),false) {}
+            } }
+            compose.onNodeWithText("多选").performClick()
+            compose.onNodeWithText("2/2").performClick()
+            compose.onNodeWithText("1/2").performClick()
+            compose.onNodeWithText("已选 2 / 20").assertExists()
+            compose.onNodeWithText("批量分享").performClick()
+            compose.onNodeWithText("分享 2 张原图？").assertExists()
+            compose.onNodeWithText("返回").performClick()
+            compose.onNodeWithText("批量保存").performClick()
+            compose.onNodeWithText("保存 2 张原图？").assertExists()
+            compose.onNodeWithText("返回").performClick()
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithText("多选").assertExists()
+        } finally { reader.close() }
+    }
+
     @Test fun favoriteAndLiveFiltersKeepOriginalRecordAndAccount() {
         val uid = -987321L
         val reader = JournalReader(context,uid,LumoApi(),"fixture",memory())
@@ -47,7 +139,7 @@ class JournalDeviceTest {
             assertTrue(PhotoFavorites(context,uid).contains(photo))
             assertFalse(PhotoFavorites(context,uid-1).contains(photo))
             compose.onNodeWithText("关闭").performClick()
-            compose.onNodeWithText("本机收藏").performClick()
+            compose.onNodeWithText("收藏夹").performClick()
             compose.onAllNodesWithText("实况")[0].performClick()
             compose.waitUntil(8000) { compose.onAllNodesWithText("★").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("全部收起").performClick()

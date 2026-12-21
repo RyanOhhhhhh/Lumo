@@ -303,6 +303,16 @@ internal class LumoApi(
         }
     }
 
+    fun favorites(token: String, changes: Map<String,Boolean>): Set<String> {
+        val items = org.json.JSONArray()
+        for ((key,saved) in changes) {
+            items.put(JSONObject().put("entry",key.substringBefore('-').toLong())
+                .put("photo",key.substringAfter('-').toLong()).put("saved",saved))
+        }
+        val result = call("/media/favorites",token,JSONObject().put("changes",items)).getJSONArray("favorites")
+        return buildSet { for (i in 0 until result.length()) add(result.getString(i)) }
+    }
+
     fun health(): String {
         val result = call("/health")
         check(result.getString("status") == "ok" && result.getString("app") == "留光")

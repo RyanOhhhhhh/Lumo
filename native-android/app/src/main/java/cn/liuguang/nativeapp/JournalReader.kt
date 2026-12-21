@@ -18,6 +18,11 @@ internal class JournalReader(
     private val app = context.applicationContext
     val motion = MotionLibrary(app, userId)
     val favorites = PhotoFavorites(app,userId)
+    suspend fun syncFavorites(entries: List<Entry>) {
+        val visible = entries.flatMap { it.photos }.mapTo(mutableSetOf()) { it.albumKey }
+        if (visible.isEmpty()) return
+        favorites.sync(visible) { api.favorites(token,it) }
+    }
     val edits = LocalEdits(app,userId)
     private val manifest = JournalManifest(app, userId)
     suspend fun profile() = withContext(Dispatchers.IO) { api.profile(token, userId) }

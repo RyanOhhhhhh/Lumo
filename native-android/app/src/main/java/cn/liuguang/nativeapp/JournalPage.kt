@@ -138,6 +138,18 @@ internal fun JournalPage(
             syncing = false
         }
     }
+    LaunchedEffect(reader, revisionLoaded, reader.favorites.revision, home.offline) {
+        if (!home.offline && revisionLoaded > 0) {
+            try {
+                kotlinx.coroutines.delay(350)
+                reader.syncFavorites(entries)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (e.needsLogin()) expired()
+                // Keep the local changes for the next refresh, including on older servers.
+            }
+        }
+    }
     LaunchedEffect(reader, revisionLoaded, syncing) {
         if (revisionLoaded > 0 && !syncing && message == null && !home.offline) {
             try {

@@ -44,6 +44,17 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
     var starred by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var live by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var jump by remember { mutableStateOf(false) }
+    var selecting by remember(reader) { mutableStateOf(false) }
+    var chosen by remember(reader) { mutableStateOf(listOf<Photo>()) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun finishSelection() { chosen = emptyList(); selecting = false }
+    androidx.activity.compose.BackHandler(selecting) { finishSelection() }
+    LaunchedEffect(photos) {
+        if (chosen.isNotEmpty()) {
+            val visible = photos.flatMap { it.photos }.associateBy { it.albumKey }
+            chosen = chosen.mapNotNull { visible[it.albumKey] }
+        }
+    }
     val favorites = reader.favorites.keys
     val detected = if (live) reader.motion.detected() else emptySet()
     val months = remember(photos,starred,live,if (starred) favorites else null,detected) {
@@ -79,25 +90,40 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),
             verticalAlignment=Alignment.CenterVertically) {
-            FilterChip(starred,{ starred = !starred; state.requestScrollToItem(0) },{ Text("本机收藏") })
-            FilterChip(live,{ live = !live; state.requestScrollToItem(0) },{ Text("实况") })
+            if (!selecting) {
+                FilterChip(starred,{ starred = !starred; state.requestScrollToItem(0) },{ Text("收藏夹") })
+                FilterChip(live,{ live = !live; state.requestScrollToItem(0) },{ Text("实况") })
+            } else Text("按点选顺序导出",fontSize=13.sp)
             Spacer(Modifier.weight(1f))
+            if (!offline) TextButton({ if (selecting) finishSelection() else selecting = true }) {
+                Text(if (selecting) "取消" else "多选")
+            }
             TextButton({ jump = true },enabled=months.isNotEmpty()) { Text("跳转年月") }
         }
+        if (selecting) BatchBar(chosen,reader,::finishSelection)
+        if (starred && reader.favorites.waiting) Text("收藏更改待同步，联网后下拉刷新",Modifier.padding(8.dp),fontSize=12.sp)
         if (months.isEmpty()) Text(when {
             photos.isEmpty() -> "还没有照片"
             starred && live -> "收藏中还没有已识别的实况照片"
             starred -> "打开大图点「收藏」，就能在这里找到它"
             else -> "没有已识别的实况照片，可在大图中点「查实况」"
         }, Modifier.padding(24.dp))
-        WallGrid(months,compact,{ compact = !compact },collapsed,{ collapsed = it },reader,revision,state) { viewing = it }
+        WallGrid(months,compact,{ compact = !compact },collapsed,{ collapsed = it },reader,revision,state,
+            if (selecting) chosen else null) { photo ->
+            when {
+                !selecting -> viewing = photo.id
+                photo in chosen -> chosen = chosen - photo
+                chosen.size >= 20 -> android.widget.Toast.makeText(context,"一次最多选择 20 张",android.widget.Toast.LENGTH_SHORT).show()
+                else -> chosen = chosen + photo
+            }
+        }
     }
 }
 
 @Composable
 private fun WallGrid(months: Map<java.time.YearMonth,List<Entry>>,compact: Boolean,toggle: () -> Unit,
                      collapsed: List<String>,fold: (List<String>) -> Unit,reader: JournalReader,revision: Int,
-                     state: LazyGridState,view: (Long) -> Unit) {
+                     state: LazyGridState,chosen: List<Photo>?,view: (Photo) -> Unit) {
     val palette = listOf(Color(0xffc26743), Color(0xff308777), Color(0xff7666ad), Color(0xffb78328))
     LazyVerticalGrid(GridCells.Adaptive(if (compact) 76.dp else 106.dp), modifier = Modifier.fillMaxSize(),
         state = state, contentPadding = PaddingValues(10.dp),
@@ -132,9 +158,15 @@ private fun WallGrid(months: Map<java.time.YearMonth,List<Entry>>,compact: Boole
                 val count = entry.photos.size
                 items(count, key = { entry.photos[it].id }) { i ->
                     val tile = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
-                    Box(tile.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { view(entry.photos[i].id) }) {
+                    Box(tile.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { view(entry.photos[i]) }) {
                         Cover(entry.photos[i], reader, revision, "${entry.localTime.toLocalDate()} 的照片")
-                        if (reader.favorites.contains(entry.photos[i])) Text("★",Modifier.align(Alignment.TopEnd)
+                        if (chosen != null) {
+                            val n = chosen.indexOf(entry.photos[i]) + 1
+                            if (n > 0) Box(Modifier.fillMaxSize().background(Color.Black.copy(.32f)))
+                            Text(if (n > 0) n.toString() else "○",Modifier.align(Alignment.TopEnd).padding(5.dp)
+                                .background(if (n>0) MaterialTheme.colorScheme.primary else Color.Black.copy(.6f),
+                                    RoundedCornerShape(12.dp)).padding(horizontal=7.dp),color=Color.White)
+                        } else if (reader.favorites.contains(entry.photos[i])) Text("★",Modifier.align(Alignment.TopEnd)
                             .padding(5.dp).background(Color.Black.copy(.55f),RoundedCornerShape(10.dp))
                             .padding(horizontal=5.dp),color=Color(0xffffda87))
                         if (count > 1) {

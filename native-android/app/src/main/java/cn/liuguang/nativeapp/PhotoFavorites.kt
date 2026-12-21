@@ -11,6 +11,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import java.time.YearMonth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal val Photo.albumKey get() = "$storyId-$id"
 
@@ -19,10 +23,47 @@ internal class PhotoFavorites(context: Context,owner: Long) {
     var keys by mutableStateOf(prefs.getStringSet("ids",emptySet()).orEmpty().toSet())
         private set
 
+    // 0.28 only stored positive IDs. Import them once without clearing other devices' stars.
+    private var pending = prefs.getStringSet("pending",keys).orEmpty().toSet()
+    private val lock = Mutex()
+    var revision by mutableIntStateOf(0)
+        private set
+    var waiting by mutableStateOf(pending.isNotEmpty())
+        private set
+
+    private fun persist() {
+        prefs.edit {
+            putStringSet("ids",keys)
+            putStringSet("pending",pending)
+        }
+    }
+
+    suspend fun sync(visible: Set<String>,send: (Map<String,Boolean>) -> Set<String>) = lock.withLock {
+        val version = revision
+        val updates = pending.intersect(visible).associateWith { it in keys }
+        val remote = withContext(Dispatchers.IO) {
+            if (updates.isEmpty()) send(emptyMap())
+            else {
+                var result = emptySet<String>()
+                for (chunk in updates.keys.chunked(200)) result = send(chunk.associateWith(updates::getValue))
+                result
+            }
+        }
+        if (version == revision) {
+            pending = pending - updates.keys
+            keys = remote + keys.intersect(pending)
+            waiting = false
+            persist()
+        }
+    }
+
     fun contains(photo: Photo) = photo.albumKey in keys
     fun toggle(photo: Photo) {
         keys = if (contains(photo)) keys - photo.albumKey else keys + photo.albumKey
-        prefs.edit { putStringSet("ids",keys) }
+        pending = pending + photo.albumKey
+        waiting = true
+        revision++
+        persist()
     }
 }
 
