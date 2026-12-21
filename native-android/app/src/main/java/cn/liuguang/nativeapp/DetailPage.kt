@@ -95,7 +95,15 @@ internal fun DetailPage(
     }
     BackHandler { if (viewer != null) viewer = null else back() }
     if (index != null && data == null && entry.photos.isNotEmpty()) {
-        PhotoPager(entry.photos.size, index.coerceIn(entry.photos.indices), { viewer = null }, action = { page ->
+        PhotoPager(entry.photos.size, index.coerceIn(entry.photos.indices), { viewer = null },
+            canHold = { page ->
+                val photo = entry.photos[page]
+                produceState(false,photo) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { reader.motion.cached(photo) }
+                }.value
+            }, preview = { page ->
+                MotionButton(entry.photos[page],library=reader.motion,offline=true,held=true) { error("offline") }
+            }, action = { page ->
             MotionButton(entry.photos[page], library = reader.motion, offline = true) { error("offline") }
         }) { page ->
             val photo = entry.photos[page]
@@ -220,7 +228,12 @@ private fun Modifier.photoEntrance(): Modifier {
 private fun PhotoViewer(data: RemoteEntry, reader: JournalReader, start: Int, close: () -> Unit) {
     val photos = data.entry.photos
     var original by remember { mutableStateOf<Int?>(null) }
-    PhotoPager(photos.size, start, close, action = { page ->
+    PhotoPager(photos.size, start, close, canHold = { reader.motion.known(photos[it]) }, preview = { page ->
+        val photo = photos[page]
+        MotionButton(photo,temporary=true,library=reader.motion,held=true) {
+            reader.originalFile(photo,data.links.getValue(photo.id)).file
+        }
+    }, action = { page ->
         val photo = photos[page]
         MotionButton(photo, temporary = true, library = reader.motion) {
             reader.originalFile(photo, data.links.getValue(photo.id)).file
@@ -240,6 +253,7 @@ private fun PhotoViewer(data: RemoteEntry, reader: JournalReader, start: Int, cl
 @Composable
 internal fun PhotoPager(
     count: Int, start: Int, close: () -> Unit, action: @Composable (Int) -> Unit,
+    canHold: @Composable (Int) -> Boolean = { false }, preview: @Composable (Int) -> Unit = {},
     onPageChange: () -> Unit = {}, footer: @Composable (Int, Boolean) -> Unit = { _, _ -> }, content: @Composable (Int) -> Unit
 ) {
     val pager = rememberPagerState(initialPage = start, pageCount = { count })
@@ -247,6 +261,8 @@ internal fun PhotoPager(
     var scale by remember(pager.currentPage) { mutableFloatStateOf(1f) }
     var offset by remember(pager.currentPage) { mutableStateOf(Offset.Zero) }
     var controls by remember { mutableStateOf(true) }
+    var held by remember(pager.currentPage) { mutableStateOf(false) }
+    val playable = canHold(pager.currentPage)
     var pull by remember { mutableFloatStateOf(0f) }
     val dismiss by rememberUpdatedState(close)
     val view = LocalView.current
@@ -315,8 +331,12 @@ internal fun PhotoPager(
                         }
                     } finally { pull = 0f }
                 }
-                .pointerInput(page, current) {
-                    detectTapGestures(onTap = { controls = !controls }, onDoubleTap = { tap ->
+                .pointerInput(page, current, playable, scale <= 1f) {
+                    if (!current) return@pointerInput
+                    detectTapGestures(
+                        onPress = { try { tryAwaitRelease() } finally { held = false } },
+                        onLongPress = if (playable && scale <= 1f) ({ _: Offset -> held = true }) else null,
+                        onTap = { controls = !controls }, onDoubleTap = { tap ->
                         scale = if (scale > 1f) 1f else 2.5f
                         offset = clamp((Offset(size.width / 2f, size.height / 2f) - tap) * (scale - 1f))
                     })
@@ -333,13 +353,16 @@ internal fun PhotoPager(
                     }
                 }) {
                 content(page)
+                if (current && held && playable) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
+                    preview(page)
+                }
             }
         }
         footer(pager.currentPage, controls)
         if (controls) {
             if (scale > 1f) TextButton({ scale = 1f; offset = Offset.Zero }) {
                 Text("恢复大小", color = Color.White)
-            } else Text("单击隐藏 · 双击放大 · 下滑关闭" + if (count > 1) " · 左右切换" else "",
+            } else Text((if (playable) "长按播放 · 松开停止" else "单击隐藏 · 双击放大") + " · 下滑关闭" + if (count > 1) " · 左右切换" else "",
                 Modifier.padding(vertical = 14.dp), color = Color.White.copy(.75f), fontSize = 12.sp)
         }
     }

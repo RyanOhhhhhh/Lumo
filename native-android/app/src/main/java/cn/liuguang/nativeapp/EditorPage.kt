@@ -65,7 +65,12 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
     preview?.let { start ->
         androidx.compose.ui.window.Dialog({ preview = null },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-            PhotoPager(draft.photos.size, start, { preview = null }, action = { page ->
+            PhotoPager(draft.photos.size, start, { preview = null },
+                canHold = { hasMotion(draft.photos[it].file(editor.directory)) },
+                preview = { page ->
+                    val local = draft.photos[page].file(editor.directory)
+                    MotionButton(local,held=true) { local }
+                }, action = { page ->
                 val local = draft.photos[page].file(editor.directory)
                 if (hasMotion(local)) MotionButton(local) { local }
                 if (page == 0) Text("首图", Modifier.padding(12.dp), color = Color.White)

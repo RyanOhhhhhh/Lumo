@@ -24,7 +24,7 @@ internal fun hasMotion(file: File): Boolean = produceState(false, file) {
 
 @Composable
 internal fun MotionButton(id: Any, temporary: Boolean = false, library: MotionLibrary? = null,
-    offline: Boolean = false, load: suspend () -> File) = key(id) {
+    offline: Boolean = false, held: Boolean = false, load: suspend () -> File) = key(id) {
     val photoId = id as? Photo
     val known = if (photoId != null && library != null) library.known(photoId) else false
     val available by produceState(false, library, photoId, offline) {
@@ -32,7 +32,7 @@ internal fun MotionButton(id: Any, temporary: Boolean = false, library: MotionLi
             value = withContext(Dispatchers.IO) { library.cached(photoId) }
     }
     val context = LocalContext.current
-    var requested by remember { mutableStateOf(false) }
+    var requested by remember { mutableStateOf(held) }
     var movie by remember { mutableStateOf<File?>(null) }
     var still by remember { mutableStateOf(false) }
     if (requested) LaunchedEffect(Unit) {
@@ -82,10 +82,35 @@ internal fun MotionButton(id: Any, temporary: Boolean = false, library: MotionLi
             requested = false
         }
     }
-    if (!still && (!offline || available)) TextButton({ requested = !requested }) {
+    if (held) {
+        val file = movie
+        if (file == null && requested) CircularProgressIndicator(color = Color.White)
+        if (file != null) {
+            var preview by remember { mutableStateOf<VideoView?>(null) }
+            DisposableEffect(file) { onDispose { preview?.stopPlayback() } }
+            AndroidView(factory = { ctx ->
+                VideoView(ctx).apply {
+                    preview = this
+                    setAudioFocusRequest(android.media.AudioManager.AUDIOFOCUS_NONE)
+                    setOnPreparedListener { mp ->
+                        mp.setVolume(0f,0f)
+                        mp.isLooping = true
+                        start()
+                    }
+                    setOnErrorListener { _,_,_ ->
+                        requested = false
+                        Toast.makeText(ctx,"设备无法播放这段实况",Toast.LENGTH_SHORT).show()
+                        true
+                    }
+                    setVideoPath(file.path)
+                }
+            }, modifier = Modifier.fillMaxSize())
+        }
+    }
+    if (!held && !still && (!offline || available)) TextButton({ requested = !requested }) {
         Text(if (requested) "取消" else if (known || available) "播放实况" else if (temporary) "查实况" else "播放", color = Color.White)
     }
-    movie?.let { file ->
+    if (!held) movie?.let { file ->
         Dialog({ requested = false }) {
             var muted by remember { mutableStateOf(true) }
             var started by remember { mutableStateOf(false) }

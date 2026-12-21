@@ -18,6 +18,23 @@ import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
 class EditorDeviceTest {
+    @Test fun holdPreviewStopsOnRelease() {
+        compose.setContent {
+            LumoTheme {
+                PhotoPager(1,0,{},action={},canHold={true},
+                    preview={ androidx.compose.material3.Text("预览中") }) {
+                    androidx.compose.material3.Text("测试静态图")
+                }
+            }
+        }
+        val still = compose.onNodeWithText("测试静态图")
+        still.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithText("预览中").assertExists()
+        still.performTouchInput { up() }
+        compose.onNodeWithText("预览中").assertDoesNotExist()
+    }
+
     @get:Rule val compose = createComposeRule()
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val database = androidx.room.Room.inMemoryDatabaseBuilder(context, OutboxDb::class.java).build()

@@ -44,19 +44,35 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
     if (photos.isEmpty()) Text("还没有照片", Modifier.padding(28.dp))
     val months = remember(photos) { photos.groupBy { java.time.YearMonth.from(it.localTime) } }
     val palette = listOf(Color(0xffc26743), Color(0xff308777), Color(0xff7666ad), Color(0xffb78328))
-    LazyVerticalGrid(GridCells.Adaptive(106.dp), modifier = Modifier.fillMaxSize(),
+    var compact by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var collapsed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(listOf<String>()) }
+    LazyVerticalGrid(GridCells.Adaptive(if (compact) 76.dp else 106.dp), modifier = Modifier.fillMaxSize(),
         state = state, contentPadding = PaddingValues(10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (months.isNotEmpty()) item("wall-controls",span = { GridItemSpan(maxLineSpan) }) {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                TextButton({ collapsed = if (collapsed.isEmpty()) months.keys.map { it.toString() } else emptyList() }) {
+                    Text(if (collapsed.isEmpty()) "全部收起" else "全部展开")
+                }
+                TextButton({ compact = !compact }) { Text(if (compact) "放大缩略图" else "紧凑排列") }
+            }
+        }
         months.forEach { (month, records) ->
+            val name = month.toString()
+            val folded = name in collapsed
             item("month-$month", span = { GridItemSpan(maxLineSpan) }) {
-                Row(Modifier.padding(6.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clickable {
+                    collapsed = if (folded) collapsed - name else collapsed + name
+                }.padding(6.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(4.dp, 18.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
                     Text(month.format(DateTimeFormatter.ofPattern("yyyy 年 M 月")), Modifier.weight(1f).padding(start = 9.dp),
                         fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                     Text("${records.size} 条 · ${records.sumOf { it.photos.size }} 张",
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (folded) "  ›" else "  ⌄")
                 }
             }
+            if (folded) return@forEach
             records.forEachIndexed { index, entry ->
                 val tint = palette[index % palette.size]
                 val count = entry.photos.size
