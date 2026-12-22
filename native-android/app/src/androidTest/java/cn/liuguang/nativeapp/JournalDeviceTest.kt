@@ -166,6 +166,31 @@ class JournalDeviceTest {
         prefs.edit().clear().apply()
     }
 
+    @Test fun wallBadgePlaysInPlaceThenRestoresPhoto() {
+        val reader = JournalReader(context,-39045L,LumoApi(),"fixture",memory())
+        val entry = parseEntry(JSONObject(item)).entry
+        val photo = entry.photos.first()
+        val clip = java.io.File.createTempFile("wall-test",".mp4",context.cacheDir)
+        try {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().context.assets
+                .open("motion-fixture.mp4").use { input -> clip.outputStream().use { input.copyTo(it) } }
+            reader.motion.store(photo,clip)
+            compose.setContent { LumoTheme {
+                PhotoWall(listOf(entry),reader,0,androidx.compose.foundation.lazy.grid.rememberLazyGridState(),true) {
+                    error("Opened a record during inline playback")
+                }
+            } }
+            val badge = hasText("实况") and !isSelectable()
+            compose.waitUntil(10000) { compose.onAllNodes(badge).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(badge).performClick()
+            compose.waitUntil(15000) { reader.motion.inline?.ready == true }
+            compose.onNodeWithText("关闭").assertDoesNotExist()
+            compose.waitUntil(15000) { reader.motion.inline == null }
+            compose.onNode(badge).assertExists()
+            compose.onNodeWithText("1/2").assertExists()
+        } finally { reader.motion.clear(); reader.close(); clip.delete() }
+    }
+
     @Test fun offlineAlbumAndBatchStars() {
         val uid = -37043L
         val reader = JournalReader(context,uid,LumoApi(),"fixture",memory())

@@ -3,6 +3,7 @@ package cn.liuguang.nativeapp
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -33,6 +34,7 @@ internal class MotionLibrary(context: Context, user: Long, private val limit: Lo
         if (found || checked(photo) != true) prefs.edit().putBoolean(key(photo),found).apply()
     }
 
+    var inline by mutableStateOf<InlinePlayback?>(null)
     fun mark(story: Long, id: Long) {
         prefs.edit().putBoolean("$story-$id", true).apply()
     }
@@ -107,8 +109,31 @@ internal class MotionLibrary(context: Context, user: Long, private val limit: Lo
 }
 
 @Composable
-internal fun BoxScope.MotionBadge(reader: JournalReader, photo: Photo) {
-    if (reader.motion.known(photo)) Text("实况",
-        Modifier.align(Alignment.BottomStart).padding(5.dp).background(Color.Black.copy(alpha=.62f),CircleShape)
-            .padding(horizontal=7.dp,vertical=2.dp), color=Color.White, style=MaterialTheme.typography.labelSmall)
+internal fun BoxScope.MotionBadge(reader: JournalReader, photo: Photo, crop: Boolean = true,
+    enabled: Boolean = true, offline: Boolean = LocalPhotoOffline.current, signed: Links? = null) {
+    if (!reader.motion.known(photo)) return
+    val play = remember(reader,photo) { InlinePlayback() }
+    if (enabled && play.playing) {
+        StopOnBackground(play)
+        DisposableEffect(play) {
+            reader.motion.inline?.stop()
+            reader.motion.inline = play
+            onDispose { if (reader.motion.inline === play) reader.motion.inline = null }
+        }
+        Box(Modifier.matchParentSize(),contentAlignment = Alignment.Center) {
+            MotionLayer(play,photo,reader.motion,true,offline,crop,loop=false) {
+                val link = signed ?: reader.photoLinks(photo.id) ?: reader.detail(photo.storyId).links.getValue(photo.id)
+                reader.originalFile(photo,link).file
+            }
+        }
+    }
+    val badge = Modifier.align(Alignment.BottomStart).padding(5.dp)
+    Text(if (play.playing && enabled) "停止" else "实况",
+        badge.background(Color.Black.copy(alpha=.64f),CircleShape)
+            .then(if (enabled) Modifier.clickable(onClickLabel = if (play.playing) "停止" else "原位播放实况") {
+                if (play.playing) play.stop() else play.playing = true
+            } else Modifier).padding(horizontal=9.dp,vertical=6.dp),
+        color=Color.White,style=MaterialTheme.typography.labelSmall)
 }
+
+internal val LocalPhotoOffline = compositionLocalOf { false }

@@ -186,7 +186,7 @@ internal fun DetailPage(
                         Modifier.matchParentSize(), contentScale = ContentScale.Fit)
                     else if (offline) Text("此照片尚未缓存", color = colors.onSurfaceVariant)
                     if (signed != null) LargePhoto(reader, photo, signed, false, "查看照片 ${i+1}")
-                    MotionBadge(reader, photo)
+                    MotionBadge(reader,photo,crop=false,offline=offline,signed=signed)
                 }
             }
             if (data != null && !offline && canHide) item {
@@ -294,6 +294,8 @@ internal fun PhotoPager(
     var offset by remember(pager.currentPage) { mutableStateOf(Offset.Zero) }
     var controls by remember { mutableStateOf(true) }
     var held by remember(pager.currentPage) { mutableStateOf(false) }
+    val play = remember(pager.currentPage) { InlinePlayback() }
+    StopOnBackground(play)
     val playable = canHold(pager.currentPage)
     var pull by remember { mutableFloatStateOf(0f) }
     val dismiss by rememberUpdatedState(close)
@@ -317,7 +319,8 @@ internal fun PhotoPager(
             Spacer(Modifier.weight(1f))
             Text("${pager.currentPage + 1} / $count", color = Color.White)
             Spacer(Modifier.weight(1f))
-            action(pager.currentPage)
+            if (play.playing) PlaybackActions(play)
+            else CompositionLocalProvider(LocalPlayback provides play) { action(pager.currentPage) }
         }
         HorizontalPager(pager, Modifier.weight(1f).photoEntrance().graphicsLayer { translationY = pull },
             userScrollEnabled = scale <= 1f) { page ->
@@ -385,8 +388,8 @@ internal fun PhotoPager(
                     }
                 }) {
                 content(page)
-                if (current && held && playable) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
-                    preview(page)
+                if (current && (play.playing || held && playable)) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
+                    CompositionLocalProvider(LocalPlayback provides play) { preview(page) }
                 }
             }
         }

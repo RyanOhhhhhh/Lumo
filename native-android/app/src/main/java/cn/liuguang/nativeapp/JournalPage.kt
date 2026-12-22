@@ -199,6 +199,7 @@ internal fun JournalPage(
         if (!syncing && context.daily().getLong("widget",0L) == home.member.id) MemoryWidget.refresh(context)
     }
     val colors = MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalPhotoOffline provides home.offline) {
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         when {
             showEdits -> ToolPage("本机修改待提交", { showEdits = false }, false) {
@@ -435,6 +436,7 @@ internal fun JournalPage(
                 JournalNav(tab) { if (it == 5) profile = true else tab = it }
             }
         }
+    }
     }
 }
 

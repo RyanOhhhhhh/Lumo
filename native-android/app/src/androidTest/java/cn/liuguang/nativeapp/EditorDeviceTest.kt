@@ -75,10 +75,18 @@ class EditorDeviceTest {
             ExifInterface(file).apply {
                 setAttribute(ExifInterface.TAG_MAKE,"vivo")
                 setAttribute(ExifInterface.TAG_MODEL,"vivo X200 Pro mini")
+                setAttribute(ExifInterface.TAG_EXPOSURE_TIME,"0.008")
+                setAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,"23")
+                setLatLong(30.123456,120.654321)
                 setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL,"2025:02:03 04:05:06")
                 saveAttributes()
             }
-            val lines = captureInfo(file)
+            var gps = ""
+            val lines = captureInfo(file) { gps = it }
+            assertTrue(gps.contains("30.12345"))
+            assertTrue(lines.none { it.contains("30.12345") })
+            assertTrue(lines.contains("快门  1/125 秒"))
+            assertTrue(lines.contains("等效焦距  23 mm"))
             assertTrue(lines.contains("设备  vivo X200 Pro mini"))
             assertTrue(lines.any { it.contains("2025:02:03 04:05:06") })
         } finally { file.delete() }
@@ -173,7 +181,11 @@ class EditorDeviceTest {
             }
             library.store(photo,clip)
             compose.setContent { LumoTheme {
-                MotionButton(photo, library=library, offline=true) { requests++; clip }
+                PhotoPager(1,0,{},action={
+                    MotionButton(photo, library=library, offline=true) { requests++; clip }
+                },preview={
+                    MotionButton(photo,library=library,offline=true,held=true) { requests++; clip }
+                }) { androidx.compose.material3.Text("原位静态图") }
             } }
             compose.waitUntil(10000) { compose.onAllNodesWithText("播放实况").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("播放实况").performClick()
@@ -203,12 +215,17 @@ class EditorDeviceTest {
             assertArrayEquals(image.readBytes() + media.readBytes(), photo.readBytes())
             org.junit.Assert.assertEquals(length, motionOffset(photo))
             org.junit.Assert.assertEquals(length + media.length(), photo.length())
-            compose.setContent { LumoTheme { MotionButton(photo) { photo } } }
+            compose.setContent { LumoTheme {
+                PhotoPager(1,0,{},action={ MotionButton(photo) { photo } },
+                    preview={ MotionButton(photo,held=true) { photo } }) { androidx.compose.material3.Text("原位静态图") }
+            } }
             compose.onNodeWithText("播放").performClick()
             compose.waitUntil(20000) { compose.onAllNodesWithText("开启声音").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("开启声音").performClick()
             compose.onNodeWithText("静音").assertExists()
-            compose.onNodeWithText("关闭").performClick()
+            compose.onNodeWithText("原位静态图").assertExists()
+            compose.onNodeWithText("停止").performClick()
+            compose.onNodeWithText("播放").assertExists()
             compose.waitForIdle()
             org.junit.Assert.assertTrue(photo.exists())
         } finally { photo.delete(); image.delete(); media.delete() }

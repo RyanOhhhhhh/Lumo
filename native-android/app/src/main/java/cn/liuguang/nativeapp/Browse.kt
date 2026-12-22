@@ -29,12 +29,13 @@ import coil.compose.AsyncImage
 import kotlin.math.*
 
 @Composable
-internal fun Cover(photo: Photo, reader: JournalReader, revision: Int, label: String, placeholder: Boolean = true) {
+internal fun Cover(photo: Photo, reader: JournalReader, revision: Int, label: String, placeholder: Boolean = true,
+    enableMotion: Boolean = true) {
     val bytes by produceState<ByteArray?>(null, reader, photo.id, revision) { value = reader.thumbnail(photo.id) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
         if (bytes != null) AsyncImage(bytes, label, reader.images, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else if (placeholder) Text("照片", fontSize = 12.sp)
-        MotionBadge(reader, photo)
+        MotionBadge(reader,photo,enabled=enableMotion)
     }
 }
 
@@ -160,6 +161,7 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
             starred -> "打开大图点「收藏」，就能在这里找到它"
             else -> "没有已识别的实况照片，可在大图中点「查实况」"
         }, Modifier.padding(24.dp))
+        CompositionLocalProvider(LocalPhotoOffline provides offline) {
         WallGrid(months,compact,{ compact = !compact },collapsed,{ collapsed = it },reader,revision,state,
             if (selecting) chosen else null) { photo ->
             when {
@@ -168,6 +170,7 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
                 chosen.size >= 20 -> android.widget.Toast.makeText(context,"一次最多选择 20 张",android.widget.Toast.LENGTH_SHORT).show()
                 else -> chosen = chosen + photo
             }
+        }
         }
     }
 }
@@ -211,7 +214,8 @@ private fun WallGrid(months: Map<java.time.YearMonth,List<Entry>>,compact: Boole
                 items(count, key = { entry.photos[it].id }) { i ->
                     val tile = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
                     Box(tile.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { view(entry.photos[i]) }) {
-                        Cover(entry.photos[i], reader, revision, "${entry.localTime.toLocalDate()} 的照片")
+                        Cover(entry.photos[i], reader, revision, "${entry.localTime.toLocalDate()} 的照片",
+                            enableMotion = chosen == null)
                         if (chosen != null) {
                             val n = chosen.indexOf(entry.photos[i]) + 1
                             if (n > 0) Box(Modifier.fillMaxSize().background(Color.Black.copy(.32f)))
