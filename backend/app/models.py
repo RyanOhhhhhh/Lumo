@@ -103,6 +103,14 @@ class Entry(Base):
     )
 
 
+class AlbumMember(Base):
+    __tablename__ = "album_members"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(24), primary_key=True)
+    media_id: Mapped[int] = mapped_column(ForeignKey("media.id", ondelete="CASCADE"), primary_key=True)
+    cover: Mapped[bool] = mapped_column(default=False)
+
+
 class Media(Base):
     __tablename__ = "media"
     favorite: Mapped[bool] = mapped_column(default=False, server_default="0")

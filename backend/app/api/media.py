@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import base64
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session, load_only
 
 from ..db import SessionLocal, get_db
 from ..deps import get_current_user
-from ..models import Entry, Media, User
+from ..models import AlbumMember, Entry, Media, User
 from ..schemas import GalleryPage
 from ..serializers import gallery_item_to_out
 from ..services import storage
@@ -42,6 +43,74 @@ def _decode_cursor(cursor: str) -> int:
         return int(base64.urlsafe_b64decode(padded.encode()).decode())
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "分页参数不对") from exc
+
+
+class AlbumChange(BaseModel):
+    action: Literal["add", "remove", "cover", "rename", "delete"]
+    name: str = Field(min_length=1, max_length=24)
+    key: str = Field(default="", max_length=41)
+    target: str = Field(default="", max_length=24)
+
+
+class AlbumBatch(BaseModel):
+    changes: list[AlbumChange] = Field(max_length=200)
+
+
+@router.post("/albums")
+def sync_albums(
+    body: AlbumBatch, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> dict:
+    visible = select(Media.entry_id, Media.id).join(Entry, Media.entry_id == Entry.id).where(
+        Media.user_id == user.id, Entry.user_id == user.id, *_VISIBLE
+    )
+    photos = {f"{entry}-{photo}": photo for entry, photo in db.execute(visible)}
+    query = select(AlbumMember).where(AlbumMember.user_id == user.id)
+    original = {(row.name, row.media_id): row for row in db.scalars(query)}
+    members = {pair: row.cover for pair, row in original.items()}
+    for change in body.changes:
+        name = change.name.strip()
+        target = change.target.strip()
+        if not name or (change.action == "rename" and not target):
+            raise HTTPException(422, "相册名称不能为空")
+        if change.action in ("rename", "delete"):
+            if change.action == "rename" and name == target:
+                continue
+            if not any(n == name and pid in photos.values() for n, pid in members):
+                continue
+            covered = any(n == target and cover for (n, _), cover in members.items())
+            for pair in list(members):
+                if pair[0] == name:
+                    was_cover = members.pop(pair)
+                    if change.action == "rename":
+                        dest = (target, pair[1])
+                        members[dest] = members.get(dest, False) or (was_cover and not covered)
+            continue
+        photo = photos.get(change.key)
+        if photo is None:
+            continue
+        pair = (name, photo)
+        if change.action == "add":
+            members.setdefault(pair, False)
+        elif change.action == "remove":
+            members.pop(pair, None)
+        elif pair in members:
+            for key in members:
+                if key[0] == name:
+                    members[key] = key == pair
+    for pair, row in original.items():
+        if pair not in members:
+            db.delete(row)
+        elif row.cover != members[pair]:
+            row.cover = members[pair]
+    for name, pid in members.keys() - original.keys():
+        db.add(AlbumMember(user_id=user.id, name=name, media_id=pid, cover=members[name, pid]))
+    if body.changes:
+        db.commit()
+    keys = {pid: key for key, pid in photos.items()}
+    return {"items": [
+        {"name": n, "key": keys[pid], "cover": cover}
+        for (n, pid), cover in members.items() if pid in keys
+    ]}
 
 
 class FavoriteChange(BaseModel):

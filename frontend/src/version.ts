@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.22.0'
+export const APP_VERSION = '0.23.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.23.0',
+    date: '2026-12-22',
+    items: ['原生 Android 自建相册和封面支持按账号同步。']
+  },
   {
     version: '0.22.0',
     date: '2026-12-22',

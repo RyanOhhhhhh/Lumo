@@ -34,6 +34,27 @@ def _all_items(client: TestClient, headers: dict[str, str], limit: int = 200) ->
             return items
 
 
+def test_albums_are_private_and_preserve_original(client, user_headers, sample_jpeg, second_user):
+    entry = _entry_with_photos(client, user_headers, sample_jpeg)["id"]
+    photo = next(i["id"] for i in _all_items(client, user_headers) if i["entry_id"] == entry)
+    key = f"{entry}-{photo}"
+    other = {"Authorization": f"Bearer {second_user['token']}"}
+
+    def sync(*actions, headers=user_headers, name="海边"):
+        changes = [dict(action=a, name=name, key=key, target="旅行") for a in actions]
+        response = client.post("/api/media/albums", headers=headers, json={"changes": changes})
+        assert response.status_code == 200, response.text
+        return response.json()["items"]
+
+    assert sync("add", headers=other) == []
+    assert sync("add", "cover", "add", "rename") == [{"name": "旅行", "key": key, "cover": True}]
+    assert sync("delete", headers=other, name="旅行") == []
+    assert sync()[0]["cover"]
+    assert sync("delete", name="旅行") == []
+    assert sync("add", "remove") == []
+    assert any(i["id"] == photo for i in _all_items(client, user_headers))
+
+
 def test_favorites_are_private_and_only_visible_photos_are_synced(client, user_headers, sample_jpeg, second_user):
     entry = _entry_with_photos(client, user_headers, sample_jpeg)["id"]
     photo = next(i["id"] for i in _all_items(client, user_headers) if i["entry_id"] == entry)
