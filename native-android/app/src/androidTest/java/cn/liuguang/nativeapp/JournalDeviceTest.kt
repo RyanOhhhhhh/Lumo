@@ -549,6 +549,34 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun memoryCalendarAndFootprintHistoryOpenCorrectDay() {
+        val reader = JournalReader(context,-98910,LumoApi(),"fixture",memory())
+        val state = MemoryState()
+        val day = java.time.LocalDate.of(2024,12,1)
+        val photo = parseEntry(JSONObject(item)).entry
+        val earlier = photo.copy(story=photo.story.copy(id=12,happenedAt="2023-11-30T23:42:00",lat=30.1,lng=120.2,place="旧桥"))
+        val newer = photo.copy(story=photo.story.copy(id=13,happenedAt="2024-11-30T23:42:00"))
+        state.visit(day)
+        try {
+            compose.setContent { LumoTheme {
+                MemoryPage(state,listOf(newer,earlier),reader,0,true) {}
+            } }
+            compose.onNodeWithText("上一记录日").performScrollTo().performClick()
+            compose.onNodeWithText("2023-12-01 · 1 条").assertExists()
+            compose.onNodeWithText("下一记录日").performScrollTo().performClick()
+            compose.onNodeWithText("历年这天").performScrollTo().performClick()
+            compose.onNodeWithText("2 个年份 · 2 条记录 · 4 张照片").assertExists()
+            compose.onNodeWithText("随机回看").performClick()
+            compose.onNodeWithText("再看一条").performClick()
+            compose.onNodeWithText("足迹回顾").performClick()
+            compose.onNodeWithText("旧桥").assertExists()
+            compose.onNodeWithText("在地图看").performClick()
+            compose.onNodeWithText("按日回看").performClick()
+            compose.onNodeWithText("看当天").performClick()
+            compose.onNodeWithText("2023-12-01 · 1 条").assertExists()
+        } finally { reader.close() }
+    }
+
     @Test fun calendarMemoryAndYearLinksOpenSameEntry() {
         val db = memory()
         val today = java.time.LocalDate.now()

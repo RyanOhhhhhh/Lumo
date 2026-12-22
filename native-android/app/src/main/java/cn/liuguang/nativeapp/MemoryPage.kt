@@ -52,6 +52,20 @@ internal class MemoryState {
     var date by mutableStateOf(LocalDate.now())
     var year by mutableIntStateOf(date.year)
     var surprise by mutableStateOf<Long?>(null)
+    val deck = MemoryDeck()
+    var anniversaryDate by mutableStateOf<LocalDate?>(null)
+    var footprintPeriod by mutableStateOf(FootprintPeriod())
+    var mapVisible by mutableStateOf(false)
+    val trips = LazyListState()
+    fun visit(day: LocalDate) {
+        date = day
+        show(0)
+    }
+    fun onThisDay(day: LocalDate?) {
+        anniversaryDate = day
+        surprise = null
+        show(1)
+    }
     val scroll = LazyListState()
     fun show(index: Int) {
         section = index
@@ -63,8 +77,9 @@ internal class MemoryState {
 internal fun MemoryLinks(state: MemoryState) {
     Row(Modifier.fillMaxWidth().widthIn(max = 660.dp).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.SpaceEvenly) {
-        listOf("日历","那年今日","年度统计").forEachIndexed { index, label ->
-            TextButton({ state.show(index) }, colors = ButtonDefaults.textButtonColors(
+        listOf("日历","那年今日","年度统计","足迹回顾").forEachIndexed { index, label ->
+            TextButton({ if (index == 1) state.onThisDay(null) else state.show(index) },
+                contentPadding=PaddingValues(horizontal=5.dp), colors = ButtonDefaults.textButtonColors(
                 containerColor = if (state.section == index) MaterialTheme.colorScheme.primary.copy(.1f)
                     else androidx.compose.ui.graphics.Color.Transparent)) { Text(label) }
         }
@@ -81,7 +96,14 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
     val years by remember(entries, today) { lazy { (entries.map { it.localTime.year } + today.year).distinct().sortedDescending() } }
     val selectedYear = state.year
     val review by remember(entries, selectedYear) { lazy { YearReview(entries, selectedYear) } }
-    val memories by remember(entries, today) { lazy { entries.anniversaries(today) } }
+    val anchor = state.anniversaryDate
+    val memories by remember(entries, today,anchor) { lazy {
+        if (anchor == null) entries.anniversaries(today) else entries.sameDayHistory(anchor,today)
+    } }
+    val dated by remember(entries) { lazy { java.util.TreeSet(byDay.keys) } }
+    val monthRows by remember(entries,month) { lazy {
+        (1..month.lengthOfMonth()).flatMap { byDay[month.atDay(it)].orEmpty() }
+    } }
     val earlier by remember(entries, today) { lazy { entries.filter { it.localTime.toLocalDate() < today } } }
     val surprise = remember(entries, today, state.surprise) { state.surprise?.let { id -> earlier.firstOrNull { it.story.id == id } } }
     val matches = when (state.section) {
@@ -99,6 +121,10 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
             if (offline) Text("仅本机缓存", Modifier.padding(end = 14.dp), fontSize = 12.sp)
         }
         MemoryLinks(state)
+        if (state.section == 3) {
+            FootprintReview(state,entries,reader,revision,offline,open)
+            return@Column
+        }
         LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxWidth().pageMotion(state.section), state = state.scroll,
             contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (state.section) {
@@ -154,18 +180,33 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                             Text("$date · ${matches.size} 条", Modifier.weight(1f))
                             TextButton({ state.date = today }) { Text("今天") }
                         }
+                        Text("本月记录 ${monthRows.size} 条 · ${monthRows.sumOf { it.photos.size }} 张照片",
+                            style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                            val previous = dated.lower(date)
+                            val next = dated.higher(date)
+                            TextButton({ previous?.let(state::visit) },enabled=previous!=null,
+                                contentPadding=PaddingValues(2.dp)) { Text("上一记录日") }
+                            TextButton({ state.onThisDay(date) },contentPadding=PaddingValues(2.dp)) { Text("历年这天") }
+                            TextButton({ next?.let(state::visit) },enabled=next!=null,
+                                contentPadding=PaddingValues(2.dp)) { Text("下一记录日") }
+                        }
                     }
                 }
                 1 -> item {
                     ToolCard {
-                        Text(if (surprise != null) "往日拾光" else "${today.monthValue} 月 ${today.dayOfMonth} 日 · 那年今日",
+                        Text(if (surprise != null) "往日拾光" else if (anchor != null)
+                            "${anchor.monthValue} 月 ${anchor.dayOfMonth} 日 · 历年这天"
+                            else "${today.monthValue} 月 ${today.dayOfMonth} 日 · 那年今日",
                             style = MaterialTheme.typography.titleLarge)
-                        if (matches.isEmpty()) Text("往年的今天还没有记录。")
-                        Row {
+                        if (matches.isEmpty()) Text(if (anchor == null) "往年的今天还没有记录。" else "历年的这一天还没有记录。")
+                        else if (surprise == null) Text("${matches.map { it.localTime.year }.distinct().size} 个年份 · ${matches.size} 条记录 · ${matches.sumOf { it.photos.size }} 张照片")
+                        else Text("距今 ${java.time.temporal.ChronoUnit.DAYS.between(surprise.localTime.toLocalDate(),today)} 天")
+                        Row(verticalAlignment=Alignment.CenterVertically) {
                             if (earlier.isNotEmpty()) FilledTonalButton({
-                                state.surprise = (earlier.filterNot { it == surprise }.randomOrNull() ?: earlier.first()).story.id
-                            }) { Text("随机回看") }
-                            if (surprise != null) TextButton({ state.surprise = null }) { Text("回到那年今日") }
+                                state.surprise = state.deck.next(earlier.map { it.story.id },state.surprise)
+                            }) { Text(if (surprise == null) "随机回看" else "再看一条") }
+                            if (surprise != null || anchor != null) TextButton({ state.onThisDay(null) }) { Text("回到那年今日") }
                         }
                     }
                 }
@@ -200,7 +241,13 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                 }
             }
             items(matches, key = { it.story.id }) { entry ->
-                if (state.section == 1) Text(entry.localTime.toLocalDate().toString(), color = colors.primary)
+                if (state.section == 1) {
+                    val day = entry.localTime.toLocalDate()
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text(day.toString(), color = colors.primary,modifier=Modifier.weight(1f))
+                        TextButton({ state.visit(day) }) { Text("看当天") }
+                    }
+                }
                 StoryCard(entry, reader, revision, Modifier.fillMaxWidth()) { open(entry) }
             }
         }
