@@ -151,6 +151,13 @@ internal fun JournalPage(
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { if (e.needsLogin()) expired() }
     }
+    LaunchedEffect(reader,revisionLoaded,reader.albums.revision,home.offline) {
+        if (!home.offline && revisionLoaded > 0) try {
+            kotlinx.coroutines.delay(350)
+            reader.syncAlbums(entries)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { if (e.needsLogin()) expired() }
+    }
     LaunchedEffect(reader, revisionLoaded, reader.favorites.revision, home.offline) {
         if (!home.offline && revisionLoaded > 0) {
             try {

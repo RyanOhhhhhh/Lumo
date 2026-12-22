@@ -313,6 +313,9 @@ internal class LumoApi(
         return buildSet { for (i in 0 until result.length()) add(result.getString(i)) }
     }
 
+    fun albums(token: String, changes: org.json.JSONArray) =
+        call("/media/albums",token,JSONObject().put("changes",changes)).getJSONArray("items")
+
     fun organize(token: String, changes: org.json.JSONArray) =
         call("/entries/organize",token,JSONObject().put("changes",changes)).getJSONArray("items")
 

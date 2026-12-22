@@ -130,6 +130,42 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun migrateAlbumAndSyncCover() = runBlocking {
+        val uid = -38044L
+        val old = context.getSharedPreferences("$HOST-$uid-wall-albums",0)
+        val prefs = context.getSharedPreferences("$HOST-$uid-album-sync",0)
+        prefs.edit().clear().apply()
+        old.edit().clear().putStringSet("海边",setOf("1-2","1-3")).apply()
+        val store = WallAlbums(context,uid)
+        store.manage("海边","旅行")
+        store.cover("旅行","1-2")
+        val next = WallAlbums(context,uid)
+        assertEquals("1-2",next.covers["旅行"])
+        val response = org.json.JSONArray("""[{"name":"旅行","key":"1-2","cover":true}]""")
+        next.sync(setOf("1-2")) { changes ->
+            assertEquals(3,changes.length())
+            assertEquals("rename",changes.getJSONObject(1).getString("action"))
+            assertEquals("cover",changes.getJSONObject(2).getString("action"))
+            response
+        }
+        assertTrue(next.waiting)
+        val restored = WallAlbums(context,uid)
+        restored.sync(setOf("1-2","1-3")) { changes ->
+            assertEquals("旅行",changes.getJSONObject(0).getString("name"))
+            response.put(JSONObject("""{"name":"旅行","key":"1-3","cover":false}"""))
+        }
+        assertFalse(restored.waiting)
+        assertEquals(setOf("1-2","1-3"),restored.groups["旅行"])
+        val second = WallAlbums(context,uid-1)
+        second.sync(setOf("1-2","1-3")) { response }
+        assertEquals(restored.covers,second.covers)
+        second.manage("旅行",null)
+        second.sync(setOf("1-2")) { org.json.JSONArray() }
+        assertTrue(WallAlbums(context,uid-1).groups.isEmpty())
+        old.edit().clear().apply()
+        prefs.edit().clear().apply()
+    }
+
     @Test fun offlineAlbumAndBatchStars() {
         val uid = -37043L
         val reader = JournalReader(context,uid,LumoApi(),"fixture",memory())
@@ -150,6 +186,10 @@ class JournalDeviceTest {
             tap("加入")
             tap("相册"); tap("海边")
             compose.onNodeWithText("海边  ·  1 张  ×").assertExists()
+            tap("管理相册")
+            tap("删除相册")
+            tap("返回")
+            tap("取消")
             val groups = WallAlbums(context,uid).groups
             assertEquals(setOf(entry.photos.last().albumKey),groups["海边"])
             assertTrue(WallAlbums(context,uid-1).groups.isEmpty())

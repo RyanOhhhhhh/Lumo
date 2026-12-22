@@ -23,6 +23,10 @@ internal class JournalReader(
     }
     val albums = WallAlbums(app,userId)
     val favorites = PhotoFavorites(app,userId)
+    suspend fun syncAlbums(entries: List<Entry>) {
+        val ids = entries.flatMap { it.photos }.mapTo(mutableSetOf()) { it.albumKey }
+        albums.sync(ids) { api.albums(token,it) }
+    }
     suspend fun syncFavorites(entries: List<Entry>) {
         val visible = entries.flatMap { it.photos }.mapTo(mutableSetOf()) { it.albumKey }
         if (visible.isEmpty()) return

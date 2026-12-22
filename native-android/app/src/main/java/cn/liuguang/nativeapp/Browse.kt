@@ -56,7 +56,18 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
     val album = current?.takeIf { it in albums }
     var picking by remember { mutableStateOf(false) }
     val ids = chosen.mapTo(mutableSetOf()) { it.albumKey }
-    if (picking) WallAlbumPicker(albums,selecting,{ picking = false }) { target ->
+    var managing by remember(album) { mutableStateOf(false) }
+    if (managing && album != null && !album.tag) {
+        val members = remember(photos,album,albums) {
+            photos.flatMap { it.photos }.filter { it.albumKey in albums.getValue(album) }
+        }
+        ManageAlbum(album.name,members,reader,revision,{ managing = false }) {
+            current = it
+            managing = false
+        }
+    }
+    if (picking) WallAlbumPicker(albums,selecting,
+        remember(photos) { photos.flatMap { it.photos }.associateBy { it.albumKey } },reader,revision,{ picking = false }) { target ->
         picking = false
         if (selecting && target != null) {
             reader.albums.update(target.name,ids,true)
@@ -121,8 +132,11 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
             }
             TextButton({ jump = true },enabled=months.isNotEmpty(),contentPadding=PaddingValues(0.dp)) { Text("跳转年月") }
         }
-        if (album != null && !selecting) TextButton({ current = null; state.requestScrollToItem(0) }) {
-            Text((if (album.tag) "#" else "") + album.name + "  ·  ${months.values.sumOf { group -> group.sumOf { it.photos.size } }} 张  ×")
+        if (album != null && !selecting) Row(Modifier.fillMaxWidth()) {
+            TextButton({ current = null; state.requestScrollToItem(0) },Modifier.weight(1f)) {
+                Text((if (album.tag) "#" else "") + album.name + "  ·  ${months.values.sumOf { group -> group.sumOf { it.photos.size } }} 张  ×")
+            }
+            if (!album.tag) TextButton({ managing = true }) { Text("管理相册") }
         }
         if (selecting) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
