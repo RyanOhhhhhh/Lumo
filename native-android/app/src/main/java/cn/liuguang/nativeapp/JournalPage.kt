@@ -109,6 +109,7 @@ internal fun JournalPage(
     val results = remember(entries, query, filters) { filters.apply(entries, query) }
     val searching = query.isNotBlank() || filters.active
     val searchList = rememberLazyListState()
+    val searchTerms = remember(query) { query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct() }
     val reports = remember(reader) { ReportState() }
     val memories = remember(reader) { MemoryState() }
     var daily by androidx.compose.runtime.saveable.rememberSaveable(home.member.id) { mutableStateOf(false) }
@@ -354,17 +355,37 @@ internal fun JournalPage(
                     if (home.offline) Text("联网后可查看生活总结", Modifier.padding(24.dp))
                     else ReportsPage(reader, reports, expired, synced)
                 } else if (tab == 4) {
+                    val history = remember(reader) { SearchHistory(context,home.member.id) }
+                    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+                    val placeTerms = remember(searchTerms,filters.place) {
+                        if (filters.place.isBlank()) searchTerms else searchTerms + filters.place
+                    }
                     OutlinedTextField(query, { query = it; searchList.requestScrollToItem(0) },
                         Modifier.fillMaxWidth().padding(12.dp), singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            imeAction=androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch={
+                            history.record(query)
+                            focus.clearFocus()
+                        }),
                         placeholder = { Text("正文、地点、心情或日期") },
-                        trailingIcon = { if (query.isNotEmpty()) TextButton({ query = "" }) { Text("清空") } })
-                    FilterBar(filters) { filters = it; searchList.requestScrollToItem(0) }
+                        trailingIcon = { if (query.isNotEmpty()) TextButton({ query = ""; searchList.requestScrollToItem(0) }) { Text("清空") } })
+                    FilterBar(filters,entries) { filters = it; searchList.requestScrollToItem(0) }
+                    if (!searching) HistoryPanel(history) {
+                        query = it
+                        focus.clearFocus()
+                        searchList.requestScrollToItem(0)
+                    }
                     if (searching && results.isEmpty()) Text("没有匹配的记录")
-                    LazyColumn(Modifier.fillMaxWidth().imePadding(), state = searchList,
+                    if (searching) LazyColumn(Modifier.fillMaxWidth().imePadding(), state = searchList,
                         contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(results, key = { it.story.id }) { entry ->
-                            Text(entry.localTime.toLocalDate().toString(), color = colors.primary)
-                            StoryCard(entry, reader, revisionLoaded, Modifier.fillMaxWidth()) { selection = entry }
+                            Text(markedText(entry.localTime.toLocalDate().toString(),searchTerms), color = colors.primary)
+                            StoryCard(entry, reader, revisionLoaded, Modifier.fillMaxWidth(),searchTerms,placeTerms) {
+                                history.record(query)
+                                focus.clearFocus()
+                                selection = entry
+                            }
                         }
                     }
                 } else JournalRefresh(refreshable, syncing, { revision++ }) {
@@ -530,7 +551,8 @@ private fun Timeline(
 }
 
 @Composable
-internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modifier: Modifier, open: () -> Unit) {
+internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modifier: Modifier,
+    terms: List<String> = emptyList(),placeTerms: List<String> = emptyList(),open: () -> Unit) {
     val s = entry.story
     val colors = MaterialTheme.colorScheme
     Surface(onClick = open, modifier = modifier, shape = RoundedCornerShape(22.dp), color = colors.surface,
@@ -540,11 +562,11 @@ internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modif
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(entry.localTime.format(clockFormat), fontSize = 14.sp, color = colors.primary, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
-                s.mood?.let { Text(it.moodLabel(), Modifier.background(colors.secondaryContainer, CircleShape)
+                s.mood?.let { Text(markedText(it.moodLabel(),terms), Modifier.background(colors.secondaryContainer, CircleShape)
                     .padding(horizontal = 9.dp, vertical = 2.dp), fontSize = 13.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSecondaryContainer) }
             }
-            if (s.content.isNotBlank()) Text(s.content, maxLines = 4, overflow = TextOverflow.Ellipsis,
+            if (s.content.isNotBlank()) Text(markedText(searchExcerpt(s.content,terms),terms), maxLines = 4, overflow = TextOverflow.Ellipsis,
                 fontSize = 16.sp, lineHeight = 25.sp)
             val count = entry.photos.size
             if (count >= 3) Row(Modifier.fillMaxWidth().aspectRatio(1.62f).clip(RoundedCornerShape(15.dp)),
@@ -576,7 +598,7 @@ internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modif
             s.place?.let {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     JournalGlyph(2, colors.tertiary, Modifier.size(15.dp))
-                    Text(it, Modifier.padding(start = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(markedText(searchExcerpt(it,placeTerms),placeTerms), Modifier.padding(start = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontSize = 13.sp, color = colors.onSurfaceVariant)
                 }
             }

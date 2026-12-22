@@ -398,8 +398,8 @@ private fun LocationSection(editor: Editor, locate: () -> Unit) {
 }
 
 @Composable
-internal fun MoodPicker(current: String?, dismiss: () -> Unit, select: (String?) -> Unit) {
-    AlertDialog(onDismissRequest = dismiss, title = { Text("此刻的心情") }, text = {
+internal fun MoodPicker(current: String?, dismiss: () -> Unit, title: String = "此刻的心情", select: (String?) -> Unit) {
+    AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             moods.keys.chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

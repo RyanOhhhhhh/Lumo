@@ -39,6 +39,25 @@ class ReviewTest {
             assertFalse(opened)
         }
     }
+    @Test fun locationMoodAndDateIntersectWithPhotoFilter() {
+        val story = Story(1,"晚风","2026-11-30T23:59:00",480,"西湖边","calm",0,null,null)
+        val found = Entry(story,listOf(Photo(2,1,0,80,80)))
+        val rows = listOf(found,found.copy(story=story.copy(id=2,mood="happy")),
+            found.copy(story=story.copy(id=3,place=null)),found.copy(photos=emptyList()))
+        val day = LocalDate.of(2026,12,1)
+        val filters = SearchFilters(day,day,true,"湖","calm")
+        assertEquals(listOf(found),filters.apply(rows,"晚风 平静"))
+        assertTrue(filters.copy(place="晚风").apply(rows,"").isEmpty())
+        assertTrue(filters.copy(mood="tired").apply(rows,"").isEmpty())
+    }
+
+    @Test fun longResultStartsNearLiteralMatch() {
+        val note = "日常".repeat(80)+"C++ 课程"
+        val excerpt = searchExcerpt(note,listOf("c++"))
+        assertTrue(excerpt.startsWith("…") && excerpt.contains("C++") && excerpt.length < 32)
+        assertEquals(note,searchExcerpt(note,emptyList()))
+    }
+
     @Test fun searchFiltersUseInclusiveLocalDaysAndIntersectWithWords() {
         val day = LocalDate.of(2026, 12, 1)
         val base = Story(1, "晚风", "2026-11-30T23:59:00", 480, "湖边", null, 0, null, null)

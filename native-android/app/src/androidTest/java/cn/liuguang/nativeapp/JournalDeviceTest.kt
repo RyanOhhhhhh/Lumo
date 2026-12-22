@@ -1223,6 +1223,62 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun searchHistoryIsOptInBoundedAndLocalToMember() {
+        val history = SearchHistory(context,-24811)
+        history.enable(false)
+        history.record("不应保存")
+        assertTrue(history.recent.isEmpty())
+        try {
+            history.enable(true)
+            repeat(12) { history.record("晚风 $it") }
+            history.record(" 晚风   4 ")
+            assertEquals(10,history.recent.size)
+            assertEquals("晚风 4",SearchHistory(context,-24811).recent.first())
+            assertTrue(SearchHistory(context,-24812).recent.isEmpty())
+            history.remove("晚风 4")
+            assertEquals(9,history.recent.size)
+            history.clear()
+            assertTrue(history.recent.isEmpty())
+            history.record("湖边")
+        } finally { history.enable(false) }
+        assertTrue(SearchHistory(context,-24811).recent.isEmpty())
+    }
+
+    @Test fun searchCombinesPlaceMoodAndHistory() {
+        val uid = -24813L
+        val db = memory()
+        val history = SearchHistory(context,uid)
+        history.enable(false)
+        db.journal().replace(listOf(parseEntry(JSONObject(item)).entry,parseEntry(JSONObject(text)).entry))
+        val reader = JournalReader(context,uid,LumoApi(),"fixture",db)
+        try {
+            compose.setContent { LumoTheme {
+                JournalPage(Screen.Home(Member(uid,"测试"),null,null,true),reader,{}) {}
+            } }
+            compose.onNodeWithText("搜索").performClick()
+            compose.onNode(isToggleable()).performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("早晨")
+            assertTrue(SearchHistory(context,uid).recent.isEmpty())
+            compose.onNode(hasSetTextAction()).performImeAction()
+            compose.onNodeWithText("地点").performClick()
+            compose.onNode(hasText("湖边") and hasAnyAncestor(isDialog())).performClick()
+            compose.onNodeWithText("心情").performClick()
+            compose.onNode(hasText("😌 平静") and hasAnyAncestor(isDialog())).performClick()
+            compose.onNodeWithText("有照片").performClick()
+            compose.onNodeWithText("早晨的第一缕光").assertExists()
+            preview("search34")
+            compose.onNodeWithText("时间范围").performClick()
+            compose.onNodeWithText("近 7 天").performClick()
+            compose.onNodeWithText("重置筛选").performClick()
+            compose.onNodeWithText("清空").performClick()
+            compose.onNodeWithText("早晨").performClick()
+            compose.onNodeWithText("早晨的第一缕光").assertExists()
+        } finally {
+            history.enable(false)
+            reader.close()
+        }
+    }
+
     @Test fun olderYearStartsClosedAndSearchFindsIt() {
         val year = java.time.LocalDate.now().year - 1
         val db = memory()
