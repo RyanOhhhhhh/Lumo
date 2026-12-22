@@ -5,6 +5,8 @@ import androidx.core.content.edit
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,7 +18,7 @@ import java.util.Locale
 
 internal data class DisplayOptions(
     val palette: Int = 0, val size: Int = 1, val motion: Boolean = true,
-    val twelve: Boolean = false, val fullMonth: Boolean = false
+    val twelve: Boolean = false, val fullMonth: Boolean = false, val brightness: Int = 0
 ) {
     val clock = DateTimeFormatter.ofPattern(if (twelve) "a h:mm" else "HH:mm", Locale.CHINA)
     fun save(p: SharedPreferences) {
@@ -26,11 +28,13 @@ internal data class DisplayOptions(
             putBoolean("motion", motion)
             putBoolean("twelve", twelve)
             putBoolean("fullMonth", fullMonth)
+            putInt("brightness", brightness)
         }
     }
     companion object {
         fun read(p: SharedPreferences) = DisplayOptions(p.getInt("palette", 0), p.getInt("size", 1),
-            p.getBoolean("motion", true), p.getBoolean("twelve", false), p.getBoolean("fullMonth", false))
+            p.getBoolean("motion", true), p.getBoolean("twelve", false), p.getBoolean("fullMonth", false),
+            p.getInt("brightness",0).coerceIn(0,2))
     }
 }
 
@@ -46,14 +50,36 @@ internal fun DisplayPage(back: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         TextButton(back) { Text("‹  返回我的") }
         Text("外观与阅读", style = MaterialTheme.typography.headlineSmall)
-        Text("只在这台设备上生效，明暗模式跟随系统。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primary.copy(.09f)) {
-            Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                Text(java.time.LocalTime.of(18, 35).format(options.clock), color = MaterialTheme.colorScheme.primary)
-                Text("傍晚的湖面，留住了今天最后一缕光。", style = MaterialTheme.typography.bodyLarge)
+        val colors = MaterialTheme.colorScheme
+        Surface(shape = RoundedCornerShape(22.dp), color = colors.secondaryContainer) {
+            Box(Modifier.fillMaxWidth()) {
+                EveningHills(Modifier.matchParentSize())
+                Column(Modifier.fillMaxWidth(.76f).padding(18.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                    Text(java.time.LocalTime.of(18, 35).format(options.clock), color = colors.onSecondaryContainer)
+                    Text("傍晚的湖面，留住了今天最后一缕光。",style=MaterialTheme.typography.bodyLarge,
+                        color=colors.onSecondaryContainer)
+                }
             }
         }
-        DisplayChoice("主题配色", listOf("暖阳", "松林", "海湾"), options.palette) { change(options.copy(palette = it)) }
+        DisplayChoice("明暗模式",listOf("跟随系统","浅色","深色"),options.brightness) { change(options.copy(brightness=it)) }
+        Column {
+            Text("主题配色")
+            Row(Modifier.fillMaxWidth().selectableGroup().padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                listOf("暖阳","松林","海湾","暮紫","玫瑰").forEachIndexed { index,title ->
+                    val scheme = journalColors(index,LocalNight.current)
+                    val selected = options.palette == index
+                    val shape = RoundedCornerShape(16.dp)
+                    Column(Modifier.weight(1f).background(scheme.secondaryContainer,shape)
+                        .then(if (selected) Modifier.border(2.dp,scheme.primary,shape) else Modifier)
+                        .selectable(selected,role=androidx.compose.ui.semantics.Role.RadioButton) { change(options.copy(palette=index)) }
+                        .padding(vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally,
+                        verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                        Box(Modifier.size(19.dp).background(scheme.primary,androidx.compose.foundation.shape.CircleShape))
+                        Text(title,color=scheme.onSecondaryContainer,style=MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
         DisplayChoice("文字大小", listOf("紧凑", "标准", "放大"), options.size) { change(options.copy(size = it)) }
         DisplayChoice("时间轴与详情时间", listOf("24 小时", "12 小时"), if (options.twelve) 1 else 0) {
             change(options.copy(twelve = it == 1))
@@ -66,6 +92,7 @@ internal fun DisplayPage(back: () -> Unit) {
             Switch(options.motion, { change(options.copy(motion = it)) })
         }
         TextButton({ change(DisplayOptions()) }) { Text("恢复默认外观与阅读设置") }
+        Text("外观设置只在这台设备上生效。",color=colors.onSurfaceVariant)
     }
 }
 

@@ -1148,6 +1148,32 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun appearancePreviewFollowsManualModeAndRestoresDefaults() {
+        val prefs = context.getSharedPreferences("reading",0)
+        val previous = DisplayOptions.read(prefs)
+        try {
+            DisplayOptions().save(prefs)
+            compose.setContent { LumoTheme {
+                androidx.compose.material3.Surface(color=androidx.compose.material3.MaterialTheme.colorScheme.background) {
+                    DisplayPage {}
+                }
+            } }
+            compose.onNodeWithText("浅色").performClick()
+            compose.onNodeWithText("玫瑰").performScrollTo().performClick()
+            compose.onNodeWithText("浅色").assertIsSelected()
+            preview("rose32")
+            compose.onNodeWithText("深色").performClick()
+            compose.onNodeWithText("暮紫").performScrollTo().performClick()
+            compose.onNodeWithText("深色").assertIsSelected()
+            preview("night32")
+            val saved = DisplayOptions.read(prefs)
+            assertEquals(3,saved.palette)
+            assertEquals(2,saved.brightness)
+            compose.onNodeWithText("恢复默认外观与阅读设置").performScrollTo().performClick()
+            assertEquals(DisplayOptions(),DisplayOptions.read(prefs))
+        } finally { previous.save(prefs) }
+    }
+
     @Test fun displayOptionsSurviveReopening() {
         val prefs = context.getSharedPreferences("reading", 0)
         val previous = DisplayOptions.read(prefs)

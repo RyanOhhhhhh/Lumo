@@ -35,14 +35,11 @@ private val Night = darkColorScheme(
     tertiary = Color(0xFF9AD2BB)
 )
 
-@Composable
-internal fun LumoTheme(content: @Composable () -> Unit) {
-    val context = LocalContext.current
-    val store = remember(context) { context.getSharedPreferences("reading", 0) }
-    var options by remember(store) { mutableStateOf(DisplayOptions.read(store)) }
-    val dark = isSystemInDarkTheme()
+internal val LocalNight = compositionLocalOf { false }
+
+internal fun journalColors(palette: Int,dark: Boolean): androidx.compose.material3.ColorScheme {
     val base = if (dark) Night else Day
-    val colors = when (options.palette) {
+    val colors = when (palette) {
         1 -> base.copy(primary = if (dark) Color(0xFF9ADBC2) else Color(0xFF246654),
             onPrimary = if (dark) Color(0xFF103A30) else Color.White,
             secondaryContainer = if (dark) Color(0xFF264B40) else Color(0xFFD8EEE4),
@@ -59,11 +56,50 @@ internal fun LumoTheme(content: @Composable () -> Unit) {
             outlineVariant = if (dark) Color(0xFF41576F) else Color(0xFFCFDEEB),
             background = if (dark) Color(0xFF141E2B) else Color(0xFFF3F7FC),
             surface = if (dark) Color(0xFF202D3C) else Color(0xFFFCFDFF))
+        3 -> base.copy(primary=if (dark) Color(0xFFD5BCFA) else Color(0xFF68478C),
+            onPrimary=if (dark) Color(0xFF361D50) else Color.White,
+            background=if (dark) Color(0xFF201B29) else Color(0xFFF8F5FB),
+            surface=if (dark) Color(0xFF2E273A) else Color(0xFFFFFCFF),
+            secondaryContainer=if (dark) Color(0xFF493761) else Color(0xFFECE1FA),
+            onSecondaryContainer=if (dark) Color(0xFFF0E3FF) else Color(0xFF472E65),
+            onSurfaceVariant=if (dark) Color(0xFFD1C5DF) else Color(0xFF665972),
+            outlineVariant=if (dark) Color(0xFF564860) else Color(0xFFE4DBEF))
+        4 -> base.copy(primary=if (dark) Color(0xFFFFAFC0) else Color(0xFF9C3956),
+            onPrimary=if (dark) Color(0xFF50162B) else Color.White,
+            background=if (dark) Color(0xFF291C22) else Color(0xFFFFF5F6),
+            surface=if (dark) Color(0xFF39272E) else Color(0xFFFFFCFC),
+            secondaryContainer=if (dark) Color(0xFF5D3040) else Color(0xFFFADFE6),
+            onSecondaryContainer=if (dark) Color(0xFFFFE3EA) else Color(0xFF76233D),
+            onSurfaceVariant=if (dark) Color(0xFFDEC1CB) else Color(0xFF75565F),
+            outlineVariant=if (dark) Color(0xFF63414F) else Color(0xFFF0D9E0))
         else -> base
+    }
+    fun layer(amount: Float) = androidx.compose.ui.graphics.lerp(colors.surface,colors.primary,amount)
+    return colors.copy(primaryContainer=colors.secondaryContainer,onPrimaryContainer=colors.onSecondaryContainer,
+        secondary=colors.primary,onSecondary=colors.onPrimary,surfaceTint=colors.primary,
+        surfaceContainerLowest=colors.background,surfaceContainerLow=colors.surface,
+        surfaceContainer=layer(.035f),surfaceContainerHigh=layer(.06f),surfaceContainerHighest=layer(.1f),
+        surfaceVariant=layer(.08f),outline=colors.onSurfaceVariant,inversePrimary=colors.onPrimary)
+}
+
+@Composable
+internal fun LumoTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val store = remember(context) { context.getSharedPreferences("reading", 0) }
+    var options by remember(store) { mutableStateOf(DisplayOptions.read(store)) }
+    val dark = when(options.brightness) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
+    val colors = remember(options.palette,dark) { journalColors(options.palette,dark) }
+    val activity = androidx.activity.compose.LocalActivity.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(activity,view,dark) {
+        if (activity != null) androidx.core.view.WindowCompat.getInsetsController(activity.window,view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
     }
     val density = LocalDensity.current
     val factor = when (options.size) { 0 -> .92f; 2 -> 1.12f; else -> 1f }
-    CompositionLocalProvider(LocalDisplay provides options, LocalChangeDisplay provides {
+    CompositionLocalProvider(LocalNight provides dark,LocalDisplay provides options, LocalChangeDisplay provides {
         options = it
         it.save(store)
     }, LocalDensity provides Density(density.density, density.fontScale * factor)) {
@@ -73,7 +109,7 @@ internal fun LumoTheme(content: @Composable () -> Unit) {
 
 @Composable
 internal fun Lake(modifier: Modifier) {
-    val night = isSystemInDarkTheme()
+    val night = LocalNight.current
     val paper = MaterialTheme.colorScheme.background
     val golden = if (night) Color(0xFF684839) else Color(0xFFFFDBAC)
     val glow = if (night) Color(0xFFFFD69B) else Color(0xFFFF9963)

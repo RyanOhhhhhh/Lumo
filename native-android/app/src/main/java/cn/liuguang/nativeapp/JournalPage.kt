@@ -533,20 +533,31 @@ private fun Timeline(
 internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modifier: Modifier, open: () -> Unit) {
     val s = entry.story
     val colors = MaterialTheme.colorScheme
-    Surface(onClick = open, modifier = modifier, shape = RoundedCornerShape(20.dp), color = colors.surface,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .65f))) {
+    Surface(onClick = open, modifier = modifier, shape = RoundedCornerShape(22.dp), color = colors.surface,
+        shadowElevation = if (LocalNight.current) 0.dp else 1.dp,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .50f))) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(entry.localTime.format(clockFormat), fontSize = 14.sp, color = colors.primary, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(10.dp))
-                s.mood?.let { Text(it.moodLabel(), Modifier.background(colors.tertiary.copy(.09f), CircleShape)
+                Spacer(Modifier.weight(1f))
+                s.mood?.let { Text(it.moodLabel(), Modifier.background(colors.secondaryContainer, CircleShape)
                     .padding(horizontal = 9.dp, vertical = 2.dp), fontSize = 13.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant) }
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSecondaryContainer) }
             }
             if (s.content.isNotBlank()) Text(s.content, maxLines = 4, overflow = TextOverflow.Ellipsis,
                 fontSize = 16.sp, lineHeight = 25.sp)
             val count = entry.photos.size
-            if (count > 0) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
+            if (count >= 3) Row(Modifier.fillMaxWidth().aspectRatio(1.62f).clip(RoundedCornerShape(15.dp)),
+                horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.weight(1.65f).fillMaxHeight()) { Cover(entry.photos[0],reader,revision,"照片 1") }
+                Column(Modifier.weight(1f).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    for (index in 1..2) Box(Modifier.weight(1f).fillMaxWidth()) {
+                        Cover(entry.photos[index],reader,revision,"照片 ${index+1}")
+                        if (index == 2 && count > 3) Box(Modifier.matchParentSize().background(Color.Black.copy(.4f)),
+                            contentAlignment=Alignment.Center) { Text("+${count-3}",color=Color.White) }
+                    }
+                }
+            } else if (count > 0) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 entry.photos.take(3).forEachIndexed { index, photo ->
                     val ratio = if (count == 1) (photo.width.toFloat() / photo.height.coerceAtLeast(1)).coerceIn(1f, 1.9f) else 1f
@@ -559,8 +570,6 @@ internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modif
                             AsyncImage(bytes, "照片 ${index + 1}", reader.images, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
                         } else Text("照片", fontSize = 12.sp, color = colors.onSurfaceVariant)
                         MotionBadge(reader, photo)
-                        if (count > 3 && index == 2) Box(Modifier.matchParentSize().background(Color.Black.copy(.4f)),
-                            contentAlignment = Alignment.Center) { Text("+${count - 3}", color = Color.White) }
                     }
                 }
             }

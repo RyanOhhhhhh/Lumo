@@ -44,16 +44,20 @@ internal fun Modifier.pageMotion(section: Int): Modifier {
     if (!LocalDisplay.current.motion) return this
     val progress = remember { Animatable(1f) }
     var previous by remember { mutableIntStateOf(section) }
+    var direction by remember { mutableIntStateOf(1) }
     LaunchedEffect(section) {
         if (previous != section) {
+            direction = if (section > previous) 1 else -1
             previous = section
             progress.snapTo(0f)
-            progress.animateTo(1f, tween(190))
+            progress.animateTo(1f, tween(230))
         }
     }
     return graphicsLayer {
         alpha = .82f + .18f * progress.value
-        translationY = (1f - progress.value) * 9.dp.toPx()
+        translationX = direction * (1f - progress.value) * 17.dp.toPx()
+        scaleX = .992f + .008f * progress.value
+        scaleY = scaleX
     }
 }
 
@@ -95,19 +99,50 @@ internal fun HomeMemory(entry: Entry, reader: JournalReader, revision: Int, open
     val colors = MaterialTheme.colorScheme
     val photo = entry.photos.firstOrNull()
     Surface(onClick = open, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        shape = RoundedCornerShape(22.dp), color = colors.secondaryContainer.copy(alpha = .62f)) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(76.dp,64.dp).clip(RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
-                if (photo == null) Lake(Modifier.fillMaxSize())
-                else Cover(photo,reader,revision,"回忆封面")
+        shape = RoundedCornerShape(22.dp), color = colors.secondaryContainer) {
+        Box {
+            EveningHills(Modifier.matchParentSize(),compact=true)
+            Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                if (photo != null) Box(Modifier.size(72.dp).clip(RoundedCornerShape(14.dp))) {
+                    Cover(photo,reader,revision,"回忆封面")
+                }
+                Column(Modifier.padding(start=12.dp,end=6.dp).weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    Text(if (anniversary) "${today.year - date.year} 年前的今天" else "往日拾光",
+                        color=colors.onSecondaryContainer,fontWeight=FontWeight.Bold,fontSize=18.sp)
+                    Text("${date.year} 年 ${date.monthValue} 月 ${date.dayOfMonth} 日",fontSize=13.sp,
+                        color=colors.onSecondaryContainer)
+                }
+                Text("回看 ›",color=colors.onSecondaryContainer,fontSize=13.sp,modifier=Modifier
+                    .background(colors.surface.copy(.84f),RoundedCornerShape(18.dp)).padding(10.dp,6.dp))
             }
-            Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
-                Text(if (anniversary) "${today.year - date.year} 年前的今天" else "往日拾光",
-                    color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text("${date.year} 年 ${date.monthValue} 月 ${date.dayOfMonth} 日", fontSize = 13.sp,
-                    color = colors.onSurfaceVariant)
-            }
-            Text("回看 ›", color = colors.primary, modifier = Modifier.padding(end = 8.dp))
         }
+    }
+}
+
+@Composable
+internal fun EveningHills(modifier: Modifier,compact: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val night = LocalNight.current
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val sun = androidx.compose.ui.geometry.Offset(w*(if (compact) .72f else .87f),h*.34f)
+        val glow = if (night) androidx.compose.ui.graphics.Color(0xffffdda5) else androidx.compose.ui.graphics.Color(0xfffffbdd)
+        drawCircle(glow.copy(.17f),h*.31f,sun)
+        drawCircle(glow.copy(.88f),h*.17f,sun)
+        if (night) drawCircle(colors.secondaryContainer,h*.16f,sun + androidx.compose.ui.geometry.Offset(h*.07f,-h*.05f))
+        drawPath(androidx.compose.ui.graphics.Path().apply {
+            moveTo(w*.20f,h)
+            cubicTo(w*.58f,h*.96f,w*.60f,h*.40f,w*.83f,h*.64f)
+            quadraticTo(w*.94f,h*.74f,w,h*.55f)
+            lineTo(w,h)
+            close()
+        },colors.primary.copy(.11f))
+        drawPath(androidx.compose.ui.graphics.Path().apply {
+            moveTo(w*.44f,h)
+            cubicTo(w*.74f,h*.98f,w*.8f,h*.54f,w,h*.76f)
+            lineTo(w,h)
+            close()
+        },colors.primary.copy(.16f))
     }
 }
