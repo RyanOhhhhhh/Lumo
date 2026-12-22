@@ -58,9 +58,10 @@ internal class PhotoFavorites(context: Context,owner: Long) {
     }
 
     fun contains(photo: Photo) = photo.albumKey in keys
-    fun toggle(photo: Photo) {
-        keys = if (contains(photo)) keys - photo.albumKey else keys + photo.albumKey
-        pending = pending + photo.albumKey
+    fun toggle(photo: Photo) = setSaved(setOf(photo.albumKey),!contains(photo))
+    fun setSaved(ids: Set<String>, saved: Boolean) {
+        keys = if (saved) keys + ids else keys - ids
+        pending = pending + ids
         waiting = true
         revision++
         persist()
@@ -75,9 +76,10 @@ internal fun FavoriteButton(favorites: PhotoFavorites,photo: Photo) {
     }
 }
 
-internal fun wallMonths(entries: List<Entry>,stars: Set<String>?,live: Set<String>?) =
+internal fun wallMonths(entries: List<Entry>,stars: Set<String>?,live: Set<String>?,album: Set<String>? = null) =
     entries.mapNotNull { entry ->
         val visible = entry.photos.filter { photo ->
+            (album == null || photo.albumKey in album) &&
             (stars == null || photo.albumKey in stars) && (live == null || photo.albumKey in live)
         }
         when (visible.size) {

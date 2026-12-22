@@ -21,6 +21,7 @@ internal class JournalReader(
     suspend fun syncOrganizer(entries: List<Entry>) {
         organizer.sync(entries.mapTo(mutableSetOf()) { it.story.id }) { api.organize(token,it) }
     }
+    val albums = WallAlbums(app,userId)
     val favorites = PhotoFavorites(app,userId)
     suspend fun syncFavorites(entries: List<Entry>) {
         val visible = entries.flatMap { it.photos }.mapTo(mutableSetOf()) { it.albumKey }

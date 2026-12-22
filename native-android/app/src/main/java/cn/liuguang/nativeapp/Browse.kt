@@ -49,16 +49,36 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
     val context = androidx.compose.ui.platform.LocalContext.current
     fun finishSelection() { chosen = emptyList(); selecting = false }
     androidx.activity.compose.BackHandler(selecting) { finishSelection() }
-    LaunchedEffect(photos) {
-        if (chosen.isNotEmpty()) {
-            val visible = photos.flatMap { it.photos }.associateBy { it.albumKey }
-            chosen = chosen.mapNotNull { visible[it.albumKey] }
+    val albums = remember(photos,reader.albums.groups,reader.organizer.rows) {
+        wallAlbums(photos,reader.albums.groups,reader.organizer.rows)
+    }
+    var current by remember(reader) { mutableStateOf<WallAlbum?>(null) }
+    val album = current?.takeIf { it in albums }
+    var picking by remember { mutableStateOf(false) }
+    val ids = chosen.mapTo(mutableSetOf()) { it.albumKey }
+    if (picking) WallAlbumPicker(albums,selecting,{ picking = false }) { target ->
+        picking = false
+        if (selecting && target != null) {
+            reader.albums.update(target.name,ids,true)
+            android.widget.Toast.makeText(context,"已加入「${target.name}」",android.widget.Toast.LENGTH_SHORT).show()
+            finishSelection()
+        } else {
+            current = target
+            state.requestScrollToItem(0)
         }
     }
     val favorites = reader.favorites.keys
     val detected = if (live) reader.motion.detected() else emptySet()
-    val months = remember(photos,starred,live,if (starred) favorites else null,detected) {
-        wallMonths(photos,if (starred) favorites else null,if (live) detected else null)
+    val members = album?.let { albums[it] }
+    val months = remember(photos,starred,live,if (starred) favorites else null,detected,members) {
+        wallMonths(photos,if (starred) favorites else null,if (live) detected else null,members)
+    }
+    LaunchedEffect(months,album) {
+        if (current != album) { current = null; finishSelection() }
+        if (chosen.isNotEmpty()) {
+            val visible = months.values.flatten().flatMap { it.photos }.associateBy { it.albumKey }
+            chosen = chosen.mapNotNull { visible[it.albumKey] }
+        }
     }
     var compact by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var collapsed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -93,17 +113,35 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
             if (!selecting) {
                 FilterChip(starred,{ starred = !starred; state.requestScrollToItem(0) },{ Text("收藏夹") })
                 FilterChip(live,{ live = !live; state.requestScrollToItem(0) },{ Text("实况") })
-            } else Text("按点选顺序导出",fontSize=13.sp)
+                FilterChip(album != null,{ picking = true },{ Text("相册") })
+            } else Text(if (offline) "已选 ${ids.size} / 20" else "按点选顺序导出",fontSize=13.sp)
             Spacer(Modifier.weight(1f))
-            if (!offline) TextButton({ if (selecting) finishSelection() else selecting = true }) {
+            TextButton({ if (selecting) finishSelection() else selecting = true },Modifier.width(48.dp),contentPadding=PaddingValues(0.dp)) {
                 Text(if (selecting) "取消" else "多选")
             }
-            TextButton({ jump = true },enabled=months.isNotEmpty()) { Text("跳转年月") }
+            TextButton({ jump = true },enabled=months.isNotEmpty(),contentPadding=PaddingValues(0.dp)) { Text("跳转年月") }
         }
-        if (selecting) BatchBar(chosen,reader,::finishSelection)
+        if (album != null && !selecting) TextButton({ current = null; state.requestScrollToItem(0) }) {
+            Text((if (album.tag) "#" else "") + album.name + "  ·  ${months.values.sumOf { group -> group.sumOf { it.photos.size } }} 张  ×")
+        }
+        if (selecting) {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
+                val saved = ids.isNotEmpty() && favorites.containsAll(ids)
+                TextButton({ reader.favorites.setSaved(ids,!saved); finishSelection() },enabled=ids.isNotEmpty()) {
+                    Text(if (saved) "取消收藏" else "批量收藏")
+                }
+                TextButton({ picking = true },enabled=ids.isNotEmpty()) { Text("加入相册") }
+                if (album != null && !album.tag) TextButton({
+                    reader.albums.update(album.name,ids,false)
+                    finishSelection()
+                },enabled=ids.isNotEmpty()) { Text("移出相册") }
+            }
+            if (!offline) BatchBar(chosen,reader,::finishSelection)
+        }
         if (starred && reader.favorites.waiting) Text("收藏更改待同步，联网后下拉刷新",Modifier.padding(8.dp),fontSize=12.sp)
         if (months.isEmpty()) Text(when {
             photos.isEmpty() -> "还没有照片"
+            album != null -> "相册中没有符合当前筛选条件的照片"
             starred && live -> "收藏中还没有已识别的实况照片"
             starred -> "打开大图点「收藏」，就能在这里找到它"
             else -> "没有已识别的实况照片，可在大图中点「查实况」"

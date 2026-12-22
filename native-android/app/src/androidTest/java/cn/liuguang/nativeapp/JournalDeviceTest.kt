@@ -130,6 +130,40 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun offlineAlbumAndBatchStars() {
+        val uid = -37043L
+        val reader = JournalReader(context,uid,LumoApi(),"fixture",memory())
+        val entry = parseEntry(JSONObject(item)).entry
+        val keys = entry.photos.mapTo(mutableSetOf()) { it.albumKey }
+        reader.albums.update("海边",keys,false)
+        reader.favorites.setSaved(keys,false)
+        try {
+            compose.setContent { LumoTheme {
+                PhotoWall(listOf(entry),reader,0,androidx.compose.foundation.lazy.grid.rememberLazyGridState(),true) {}
+            } }
+            fun tap(label: String) = compose.onNodeWithText(label).performClick()
+            tap("多选"); tap("1/2"); tap("2/2"); tap("批量收藏")
+            tap("收藏夹")
+            assertTrue(PhotoFavorites(context,uid).keys.containsAll(keys))
+            tap("多选"); tap("2/2"); tap("加入相册")
+            compose.onNode(hasSetTextAction()).performTextInput("海边")
+            tap("加入")
+            tap("相册"); tap("海边")
+            compose.onNodeWithText("海边  ·  1 张  ×").assertExists()
+            val groups = WallAlbums(context,uid).groups
+            assertEquals(setOf(entry.photos.last().albumKey),groups["海边"])
+            assertTrue(WallAlbums(context,uid-1).groups.isEmpty())
+            val albums = wallAlbums(listOf(entry),groups,mapOf(entry.story.id to Marks(tags=listOf("海边"))))
+            assertEquals(keys,albums[WallAlbum("海边",true)])
+            assertTrue(wallAlbums(emptyList(),groups,emptyMap()).isEmpty())
+            tap("多选"); tap("○"); tap("移出相册")
+            compose.onNodeWithText("2/2").assertExists()
+            assertTrue(WallAlbums(context,uid).groups.isEmpty())
+            tap("多选"); tap("1/2"); tap("2/2"); tap("取消收藏")
+            compose.runOnIdle { assertFalse(reader.favorites.keys.any { it in keys }) }
+        } finally { reader.close() }
+    }
+
     @Test fun favoriteAndLiveFiltersKeepOriginalRecordAndAccount() {
         val uid = -987321L
         val reader = JournalReader(context,uid,LumoApi(),"fixture",memory())
