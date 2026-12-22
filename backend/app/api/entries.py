@@ -11,7 +11,8 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field, StrictBool, field_validator
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -39,6 +40,52 @@ from ..services.storage import signed_url
 router = APIRouter(prefix="/api/entries", tags=["entries"])
 
 DEFAULT_TZ = 480  # 东八区，用户没给偏移时的兜底
+
+
+class OrganizeChange(BaseModel):
+    id: int = Field(gt=0, le=2**63 - 1)
+    pinned: StrictBool | None = None
+    starred: StrictBool | None = None
+    tags: list[str] | None = Field(default=None, max_length=20)
+
+    @field_validator("tags")
+    @classmethod
+    def validate_tags(cls, tags: list[str] | None) -> list[str] | None:
+        if tags is None:
+            return None
+        cleaned = [tag.strip() for tag in tags]
+        if any(not 1 <= len(tag) <= 24 or not tag.isprintable() for tag in cleaned):
+            raise ValueError("标签须为 1 至 24 个可见字符")
+        return list(dict.fromkeys(cleaned))
+
+
+class OrganizeBatch(BaseModel):
+    changes: list[OrganizeChange] = Field(max_length=200)
+
+
+@router.post("/organize")
+def organize_entries(
+    body: OrganizeBatch, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> dict:
+    visible = (Entry.user_id == user.id, Entry.hidden_at.is_(None), Entry.deleted_at.is_(None))
+    for change in body.changes:
+        fields = change.model_dump(exclude_none=True, exclude={"id"})
+        if "tags" in fields:
+            tags = fields.pop("tags")
+            fields["tags_json"] = json.dumps(tags, ensure_ascii=False) if tags else None
+        if fields:
+            # Organization does not count as editing the entry or invalidate summaries.
+            db.execute(update(Entry).where(*visible, Entry.id == change.id)
+                       .values(**fields, updated_at=Entry.updated_at))
+    if body.changes:
+        db.commit()
+    query = select(Entry.id, Entry.pinned, Entry.starred, Entry.tags_json).where(
+        *visible, or_(Entry.pinned.is_(True), Entry.starred.is_(True), Entry.tags_json.is_not(None))
+    )
+    return {"items": [
+        {"id": eid, "pinned": pin, "starred": star, "tags": json.loads(tags) if tags else []}
+        for eid, pin, star, tags in db.execute(query)
+    ]}
 
 
 def _split_time(dt: datetime, tz_offset: int | None) -> tuple[datetime, int]:

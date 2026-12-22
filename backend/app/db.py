@@ -69,6 +69,11 @@ def _ensure_columns() -> None:
 
         # entries 加「隐藏」：隐藏的不出现在时间轴/地图/报告里，但还留着
         entry_columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(entries)")}
+        for name in ("pinned", "starred"):
+            if name not in entry_columns:
+                conn.exec_driver_sql(f"ALTER TABLE entries ADD COLUMN {name} BOOLEAN NOT NULL DEFAULT 0")
+        if "tags_json" not in entry_columns:
+            conn.exec_driver_sql("ALTER TABLE entries ADD COLUMN tags_json TEXT")
         if "hidden_at" not in entry_columns:
             conn.exec_driver_sql("ALTER TABLE entries ADD COLUMN hidden_at DATETIME")
         # 「改过几次 + 最后一次改的时间」：老记录按 0 次算

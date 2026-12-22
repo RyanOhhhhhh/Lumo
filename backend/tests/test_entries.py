@@ -9,6 +9,31 @@ def _create(client: TestClient, headers: dict[str, str], **payload) -> dict:
     return resp.json()
 
 
+def test_organize_is_private_partial_and_does_not_edit_content(client, user_headers, second_user):
+    entry = _create(client, user_headers, content="海风")
+    eid = entry["id"]
+    other = {"Authorization": f"Bearer {second_user['token']}"}
+
+    def sync(headers, **values):
+        changes = [{"id": eid, **values}] if values else []
+        resp = client.post("/api/entries/organize", headers=headers, json={"changes": changes})
+        assert resp.status_code == 200, resp.text
+        return next((row for row in resp.json()["items"] if row["id"] == eid), None)
+
+    assert sync(other, pinned=True) is None
+    assert sync(user_headers) is None
+    assert sync(user_headers, starred=True, tags=["海边", " 海边 "])["tags"] == ["海边"]
+    assert sync(user_headers, pinned=True)["starred"]
+    assert sync(other, starred=False) is None
+    assert sync(user_headers)["starred"]
+    assert client.get(f"/api/entries/{eid}", headers=user_headers).json()["sync_stamp"] == entry["sync_stamp"]
+    assert sync(user_headers, pinned=False, starred=False, tags=[]) is None
+    assert client.post("/api/entries/organize", headers=user_headers,
+                       json={"changes": [{"id": eid, "tags": [" "]}]}).status_code == 422
+    assert client.post(f"/api/entries/{eid}/hide", headers=user_headers).status_code == 200
+    assert sync(user_headers, pinned=True) is None
+
+
 def test_sync_changes_honors_visibility_and_edits(client, user_headers, second_user, sample_jpeg):
     entry = _create(client, user_headers, content="昨日")
     eid = entry["id"]

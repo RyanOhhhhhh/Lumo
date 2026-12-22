@@ -69,6 +69,9 @@ class User(Base):
 
 class Entry(Base):
     __tablename__ = "entries"
+    pinned: Mapped[bool] = mapped_column(default=False, server_default="0")
+    starred: Mapped[bool] = mapped_column(default=False, server_default="0")
+    tags_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     request_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
