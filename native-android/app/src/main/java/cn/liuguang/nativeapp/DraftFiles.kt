@@ -27,11 +27,23 @@ internal class DraftFiles(context: Context, user: Long, persistent: Boolean) {
         return Draft.decode(state.readFully().decodeToString())
     }
 
-    fun save(draft: Draft) {
+    fun loadBook(): Pair<Draft,List<Draft>> {
+        if (!state.baseFile.exists()) return Draft() to emptyList()
+        val raw = state.readFully().decodeToString()
+        val active = Draft.decode(raw)
+        val saved = org.json.JSONObject(raw).optJSONArray("shelf") ?: return active to emptyList()
+        return active to List(saved.length()) { Draft.decode(saved.getJSONObject(it).toString()) }
+    }
+
+    fun save(draft: Draft, shelf: List<Draft> = emptyList()) {
         if (!dir.isDirectory && !dir.mkdirs()) throw DraftIssue()
         val stream = try { state.startWrite() } catch (_: IOException) { throw DraftIssue() }
         try {
-            stream.write(draft.encode().toByteArray())
+            val data = org.json.JSONObject(draft.encode())
+            if (shelf.isNotEmpty()) data.put("shelf",org.json.JSONArray().apply {
+                shelf.forEach { put(org.json.JSONObject(it.encode())) }
+            })
+            stream.write(data.toString().toByteArray())
             state.finishWrite(stream)
         } catch (error: Exception) {
             state.failWrite(stream)
@@ -39,9 +51,11 @@ internal class DraftFiles(context: Context, user: Long, persistent: Boolean) {
         }
     }
 
-    fun clear(draft: Draft) {
-        state.delete()
-        if (state.baseFile.exists()) throw DraftIssue()
+    fun clear(draft: Draft, shelf: List<Draft> = emptyList()) {
+        if (shelf.isEmpty()) {
+            state.delete()
+            if (state.baseFile.exists()) throw DraftIssue()
+        } else save(Draft(),shelf)
         draft.photos.forEach { it.file(dir).delete() }
     }
 

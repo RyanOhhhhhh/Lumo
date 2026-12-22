@@ -40,6 +40,10 @@ internal class Editor(
         private set
     var draft by mutableStateOf(Draft())
         private set
+    var shelf by mutableStateOf<List<Draft>>(emptyList())
+        private set
+    var switching by mutableStateOf(false)
+        private set
     var visible by mutableStateOf(false)
     var loaded by mutableStateOf(false)
         private set
@@ -64,7 +68,7 @@ internal class Editor(
         else nextPrefs = value
     }
     var notice by mutableStateOf<String?>(null)
-    val editable get() = loaded && !draft.started && !sending && !importing
+    val editable get() = loaded && !draft.started && !sending && !importing && !switching
 
     fun open() {
         visible = true
@@ -75,7 +79,9 @@ internal class Editor(
                 notice = null
                 prefs = withContext(Dispatchers.IO) { loadPrefs() }
                 files = DraftFiles(context, user, prefs.drafts)
-                draft = if (prefs.drafts) withContext(Dispatchers.IO) { files.load() } else Draft()
+                val book = if (prefs.drafts) withContext(Dispatchers.IO) { files.loadBook() } else Draft() to emptyList()
+                draft = book.first
+                shelf = book.second
                 if (draft.started && outbox.contains(draft.key)) clean()
                 loaded = true
                 notice = if (draft.started) "上次发布未完成，请继续上传"
@@ -95,7 +101,7 @@ internal class Editor(
 
     private suspend fun save(value: Draft) {
         if (prefs.drafts) storeLock.withLock {
-            withContext(Dispatchers.IO) { files.save(value) }
+            withContext(Dispatchers.IO) { files.save(value,shelf) }
         }
     }
 
@@ -115,6 +121,37 @@ internal class Editor(
         }
     }
 
+    fun switchDraft(target: Draft? = null, delete: Boolean = false) {
+        if (!editable || !prefs.drafts || (target != null && target !in shelf)) return
+        if (target == null && (!draft.hasChanges || delete)) return
+        val next = if (delete) draft else target ?: Draft()
+        val rest = shelf.filterNot { it.key == target?.key }
+        val stored = if (!delete && draft.hasChanges) listOf(draft) + rest else rest
+        saving?.cancel()
+        stopLocation()
+        switching = true
+        scope.launch {
+            try {
+                storeLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        files.save(next,stored)
+                        if (delete) target?.photos?.forEach { it.file(directory).delete() }
+                    }
+                }
+                draft = next
+                shelf = stored
+                notice = when {
+                    delete -> "已删除本机草稿"
+                    target == null -> "已存入草稿箱"
+                    else -> "已打开草稿"
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { notice = "草稿未能保存，当前内容已保留" }
+            finally { switching = false }
+            followPhotos()
+        }
+    }
+
     fun edit(next: Draft) {
         if (!editable) return
         val photosChanged = draft.photos != next.photos
@@ -125,7 +162,7 @@ internal class Editor(
     }
 
     fun leave() {
-        if (sending || importing) return
+        if (sending || importing || switching) return
         stopLocation()
         if (loaded && prefs.drafts && !draft.started) {
             saving?.cancel()
@@ -240,7 +277,7 @@ internal class Editor(
     }
 
     fun discard() {
-        if (!loaded || sending || importing) return
+        if (!loaded || sending || importing || switching) return
         stopLocation()
         saving?.cancel()
         sending = true
@@ -257,7 +294,7 @@ internal class Editor(
     }
 
     private suspend fun clean() {
-        storeLock.withLock { withContext(Dispatchers.IO) { files.clear(draft) } }
+        storeLock.withLock { withContext(Dispatchers.IO) { files.clear(draft,shelf) } }
         draft = Draft()
         nextPrefs?.let {
             prefs = it
@@ -268,7 +305,7 @@ internal class Editor(
     }
 
     fun send() {
-        if (!loaded || sending || importing || !draft.publishable) return
+        if (!loaded || sending || importing || switching || !draft.publishable) return
         sending = true
         stopLocation()
         saving?.cancel()

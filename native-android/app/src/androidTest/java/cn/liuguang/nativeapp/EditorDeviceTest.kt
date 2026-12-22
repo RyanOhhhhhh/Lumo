@@ -3,6 +3,7 @@ package cn.liuguang.nativeapp
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.exifinterface.media.ExifInterface
@@ -232,6 +233,63 @@ class EditorDeviceTest {
         context.cacheDir.resolve("$name.png").outputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+    }
+
+    @Test fun dragUpdatesPhotoLocationAndDraftShelfKeepsOtherPhotos() {
+        val editor = Editor(context,-91,LumoApi(transport=transport),"test",scope,queue) { error("auth") }
+        val photos = List(2) { i -> files.importStream(sample().inputStream()).copy(gps=Point(30.0+i,120.0)) }
+        val draft = Draft(text="河边的晚风",photos=photos)
+        try {
+            files.save(draft)
+            compose.runOnIdle { editor.open() }
+            compose.setContent { LumoTheme { EditorPage(editor,MediaActions({}, {}, {})) } }
+            compose.waitUntil(8000) { editor.loaded && editor.draft.place?.photoKey == photos.first().key }
+            val strip = compose.onNodeWithTag("draft-order")
+            strip.performTouchInput { down(androidx.compose.ui.geometry.Offset(48.dp.toPx(),center.y)) }
+            compose.mainClock.advanceTimeBy(850)
+            compose.onNodeWithText("移至第 1 张").assertExists()
+            strip.performTouchInput { repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(11.dp.toPx(),0f),20) } }
+            compose.onNodeWithText("移至第 2 张").assertExists()
+            strip.performTouchInput { up() }
+            compose.waitForIdle()
+            assertEquals(photos.reversed(),editor.draft.photos)
+            assertEquals(photos.last().key,editor.draft.place?.photoKey)
+            compose.onNodeWithText("😌 平静").performClick()
+            compose.onNodeWithText("草稿箱").performClick()
+            compose.onNodeWithText("保存并新建").performClick()
+            compose.waitUntil(8000) { editor.draft.key != draft.key }
+            assertEquals("calm",files.loadBook().second.single().mood)
+            compose.onNodeWithContentDescription("记录正文").performTextInput("早晨的茶")
+            compose.onNodeWithText("草稿箱 · 1").performClick()
+            compose.onNodeWithText("河边的晚风").performClick()
+            compose.waitUntil(8000) { editor.draft.key == draft.key }
+            assertEquals("早晨的茶",files.loadBook().second.single().text)
+            assertEquals(photos.reversed(),files.load().photos)
+            compose.onNodeWithText("草稿箱 · 1").performClick()
+            compose.onNodeWithText("删除").performClick()
+            compose.onNodeWithText("确认删除").performClick()
+            compose.waitUntil(8000) { editor.shelf.isEmpty() }
+            assertTrue(photos.all { it.file(files.dir).isFile })
+            assertEquals(draft.key,files.load().key)
+            preview("draft33")
+        } finally {
+            compose.runOnIdle { editor.close() }
+            scope.cancel()
+            files.clear(draft)
+        }
+    }
+
+    @Test fun clearingActiveDraftPreservesOtherDraftOnDisk() {
+        val active = Draft(text="当前")
+        val parked = Draft(text="稍后继续",photos=listOf(files.importStream(sample().inputStream())))
+        try {
+            files.save(active,listOf(parked))
+            files.clear(active,listOf(parked))
+            val reopened = DraftFiles(context,-91,true).loadBook()
+            assertFalse(reopened.first.hasChanges)
+            assertEquals(parked,reopened.second.single())
+            assertTrue(parked.photos.single().file(files.dir).exists())
+        } finally { files.clear(parked) }
     }
 
     @Test fun draftPreviewKeepsOrderUntilConfirmed() {

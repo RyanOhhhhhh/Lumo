@@ -7,6 +7,18 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,13 +59,15 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
     val draft = editor.draft
     val enabled = editor.editable
     val openAlbum = rememberAlbumPicker(editor.user, actions.pick) { editor.importPhotos(it.uris, matched = it.pairs) }
-    val waiting = editor.importing || editor.sending
+    val waiting = editor.importing || editor.sending || editor.switching
+    var drafts by remember(editor) { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     var mood by remember { mutableStateOf(false) }
     var picking by remember(editor) { mutableStateOf(false) }
     var preview by remember(editor) { mutableStateOf<Int?>(null) }
     var removal by remember(editor) { mutableStateOf<Attachment?>(null) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    if (drafts) DraftShelf(editor) { drafts = false }
     removal?.let { photo ->
         AlertDialog(onDismissRequest = { removal = null },
             title = { Text("从草稿移除照片？") },
@@ -112,6 +126,10 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                 verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ leave() }, enabled = !waiting) { Text("返回") }
                 Text("记一笔", Modifier.weight(1f).padding(start = 6.dp), fontWeight = FontWeight.Bold, fontSize = 21.sp)
+                if (editor.loaded && editor.prefs.drafts && !draft.started) TextButton({
+                    focus.clearFocus()
+                    drafts = true
+                }, enabled=enabled) { Text("草稿箱" + if (editor.shelf.isEmpty()) "" else " · ${editor.shelf.size}") }
                 Button(editor::send, enabled = editor.loaded && !waiting && draft.publishable) {
                     Text(when {
                         editor.sending -> "处理中…"
@@ -136,7 +154,7 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                 Text(progress, Modifier.padding(12.dp), color = colors.onSurfaceVariant)
             }
             Column(
-                Modifier.widthIn(max = 660.dp).fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                Modifier.widthIn(max = 660.dp).fillMaxWidth().weight(1f).verticalScroll(key(draft.key) { rememberScrollState() })
                     .padding(16.dp, 10.dp, 16.dp, 30.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -145,7 +163,7 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         BasicTextField(
                             value = draft.text, onValueChange = { editor.edit(editor.draft.copy(text = it)) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp)
                                 .semantics { contentDescription = "记录正文" },
                             readOnly = !enabled, textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = colors.onSurface, fontSize = 18.sp, lineHeight = 29.sp
@@ -159,9 +177,9 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                             }
                         )
                         if (draft.photos.isNotEmpty()) {
-                            PhotoStrip(editor, { focus.clearFocus(); preview = it }, { removal = it })
+                            key(draft.key) { PhotoStrip(editor, { focus.clearFocus(); preview = it }, { removal = it }) }
                             if (enabled) {
-                                Text("共 ${draft.photos.size} 张 · 点开预览" + if (draft.photos.size > 1) "或设为首图" else "", fontSize = 12.sp,
+                                Text("共 ${draft.photos.size} 张 · 点开预览" + if (draft.photos.size > 1) " · 长按拖动排序" else "", fontSize = 12.sp,
                                     color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
                             }
                         }
@@ -173,7 +191,15 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                             Spacer(Modifier.weight(1f))
                             TextButton({ mood = true }, enabled = enabled) { Text(draft.mood?.moodLabel() ?: "选心情") }
                         }
-                        Text(MOTION_HINT, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        if (enabled && !mood) LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            itemsIndexed(listOf("happy","calm","relaxed","tired","missing","excited")) { _,id ->
+                                FilterChip(draft.mood == id,{
+                                    editor.edit(editor.draft.copy(mood=if (draft.mood == id) null else id))
+                                },{ Text(id.moodLabel()) })
+                            }
+                        }
+                        if (draft.photos.isEmpty()) Text(MOTION_HINT, style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,modifier=Modifier.padding(bottom=8.dp))
                     }
                 }
                 Surface(color = colors.surface, shape = RoundedCornerShape(20.dp)) {
@@ -202,14 +228,78 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
 
 @Composable
 private fun PhotoStrip(editor: Editor, preview: (Int) -> Unit, remove: (Attachment) -> Unit) {
-    LazyRow(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val state = rememberLazyListState()
+    val photos = editor.draft.photos
+    var source by remember(photos) { mutableIntStateOf(-1) }
+    var finger by remember { mutableFloatStateOf(0f) }
+    val target by remember(state,photos) { derivedStateOf {
+        state.layoutInfo.visibleItemsInfo.minByOrNull { kotlin.math.abs(it.offset + it.size/2 - finger) }?.index ?: -1
+    } }
+    fun move(from: Int,to: Int): Boolean {
+        if (!editor.editable || from !in photos.indices || to !in photos.indices || from == to) return false
+        val ordered = photos.toMutableList().apply { add(to,removeAt(from)) }
+        editor.edit(editor.draft.copy(photos=ordered))
+        return true
+    }
+    LaunchedEffect(source) {
+        while (source >= 0) {
+            val edge = state.layoutInfo.visibleItemsInfo.firstOrNull()?.size?.times(.24f) ?: 0f
+            val step = when {
+                finger < edge -> -edge
+                finger > state.layoutInfo.viewportEndOffset - edge -> edge
+                else -> 0f
+            }
+            if (step != 0f) state.scrollBy(step*.24f)
+            kotlinx.coroutines.delay(16)
+        }
+    }
+    Box {
+    LazyRow(Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("draft-order")
+        .pointerInput(photos,editor.editable) {
+            if (!editor.editable || photos.size < 2) return@pointerInput
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed=false)
+                val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                finger = press.position.x
+                source = state.layoutInfo.visibleItemsInfo.firstOrNull {
+                    finger >= it.offset && finger < it.offset + it.size
+                }?.index ?: return@awaitEachGesture
+                try {
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                        if (change.id != press.id || change.isConsumed) break
+                        finger = change.position.x
+                        change.consume()
+                        if (!change.pressed) {
+                            move(source,target)
+                            break
+                        }
+                    }
+                } finally { source = -1 }
+            }
+        },state=state,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         itemsIndexed(editor.draft.photos, key = { _, photo -> photo.key }) { i, photo ->
-            Box(Modifier.size(106.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.outlineVariant)) {
+            val shape = RoundedCornerShape(14.dp)
+            Box(Modifier.size(106.dp).zIndex(if (i==source) 1f else 0f)
+                .graphicsLayer {
+                    if (i==source) {
+                        val left = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index==i }?.offset ?: 0
+                        translationX = finger - left - size.width/2
+                        alpha = .72f
+                    } else { translationX = 0f; alpha = 1f }
+                }.clip(shape).background(MaterialTheme.colorScheme.outlineVariant)
+                .then(if (source>=0 && i==target) Modifier.border(3.dp,MaterialTheme.colorScheme.primary,shape) else Modifier)
+                .semantics {
+                    if (editor.editable) customActions = buildList {
+                        if (i>0) add(CustomAccessibilityAction("向前移动") { move(i,i-1) })
+                        if (i<photos.lastIndex) add(CustomAccessibilityAction("向后移动") { move(i,i+1) })
+                    }
+                }) {
                 AsyncImage(photo.file(editor.directory), "已选照片 ${i+1}", Modifier.fillMaxSize()
                     .clickable(enabled = editor.editable, onClickLabel = "预览照片") { preview(i) },
                     contentScale = ContentScale.Crop)
                 if (hasMotion(photo.file(editor.directory))) Text("实况",
-                    Modifier.align(Alignment.BottomStart).background(Color.Black.copy(alpha=.65f)).padding(4.dp),
+                    Modifier.align(Alignment.BottomEnd).background(Color.Black.copy(alpha=.65f)).padding(4.dp),
                     color = Color.White, fontSize = 12.sp)
                 if (editor.editable && i == 0) Text("首图", Modifier.align(Alignment.BottomStart)
                     .padding(6.dp).background(Color.Black.copy(.62f), CircleShape).padding(8.dp, 2.dp),
@@ -224,6 +314,10 @@ private fun PhotoStrip(editor: Editor, preview: (Int) -> Unit, remove: (Attachme
                     .background(Color.Black.copy(.55f)).padding(4.dp), color = Color.White, fontSize = 12.sp)
             }
         }
+    }
+    if (source >= 0 && target >= 0) Text("移至第 ${target+1} 张",
+        Modifier.align(Alignment.TopCenter).background(MaterialTheme.colorScheme.primary,CircleShape)
+            .padding(12.dp,4.dp),color=MaterialTheme.colorScheme.onPrimary,fontSize=13.sp)
     }
 }
 
