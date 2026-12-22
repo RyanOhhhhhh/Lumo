@@ -1223,6 +1223,43 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun organizeSearchReturnAndReuse() {
+        val uid = -36042L
+        val prefs = context.getSharedPreferences("$HOST-$uid-organize",0)
+        prefs.edit().clear().apply()
+        val store = Organizer(context,uid)
+        val entries = listOf(item,text).map { parseEntry(JSONObject(it)).entry }
+        store.change(setOf(1L),"tags",true,"旅行")
+        store.change(setOf(9L),"tags",true,"不可见")
+        val state = OrganizeState()
+        val detail = androidx.compose.runtime.mutableStateOf(false)
+        compose.setContent {
+            LumoTheme {
+                if (!detail.value) OrganizePage(entries,store,{},state) { detail.value = true }
+            }
+        }
+        val travel = hasText("#旅行") and isSelectable()
+        compose.onNode(travel).performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("旅行 早晨")
+        compose.onNodeWithText("早晨的第一缕光").performClick()
+        compose.runOnIdle { detail.value = false }
+        compose.onNodeWithText("旅行 早晨").assertExists()
+        compose.onNode(travel).assertIsSelected()
+        compose.onNodeWithText("清除").performClick()
+        compose.onNodeWithText("全部").performClick()
+        compose.onNodeWithText("多选").performClick()
+        compose.onNodeWithText("全选").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("走路")
+        compose.onNodeWithText("整理 0 条").assertIsNotEnabled()
+        compose.onNodeWithText("早晨的第一缕光").assertDoesNotExist()
+        compose.onNodeWithText("全选").performClick()
+        compose.onNodeWithText("整理 1 条").performClick()
+        compose.onNodeWithText("+ 不可见").assertDoesNotExist()
+        compose.onNodeWithText("+ 旅行").performClick()
+        compose.runOnIdle { assertEquals(listOf("旅行"),store.rows[2L]?.tags) }
+        prefs.edit().clear().apply()
+    }
+
     @Test fun organizeBatchAndRestore() {
         val uid = -35041L
         val prefs = context.getSharedPreferences("$HOST-$uid-organize",0)

@@ -86,6 +86,7 @@ internal fun JournalPage(
     val today = LocalDate.now()
     val year = today.year
     var organizing by remember(reader) { mutableStateOf(false) }
+    val organizeState = remember(reader,organizing) { OrganizeState() }
     val pinned = remember(entries, reader.organizer.rows) {
         entries.filter { reader.organizer.rows[it.story.id]?.pinned == true }
     }
@@ -285,6 +286,7 @@ internal fun JournalPage(
                 }
             }
             selected != null -> DetailPage(selected, reader, expired, { selection = null }, home.offline,
+                visibleEntries = entries,
                 outbox = outbox, photosChanged = { reports.loaded = false; synced() },
                 canHide = rows.none { it.draft().entryId == selected.story.id },
                 onRemoved = { deleted ->
@@ -304,7 +306,7 @@ internal fun JournalPage(
                     message = "这条记录已不可见"
                 }
             }
-            organizing -> OrganizePage(entries,reader.organizer,{ organizing = false }) { selection = it }
+            organizing -> OrganizePage(entries,reader.organizer,{ organizing = false },organizeState) { selection = it }
             memories.section >= 0 -> MemoryPage(memories, entries, reader, revisionLoaded, home.offline) { selection = it }
             else -> Column(Modifier.safeDrawingPadding().fillMaxSize()) {
                 BackHandler(tab == 4) { tab = beforeSearch }

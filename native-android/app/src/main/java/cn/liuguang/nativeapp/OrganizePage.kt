@@ -37,7 +37,7 @@ internal fun PinnedStories(entries: List<Entry>, open: (Entry) -> Unit) {
 }
 
 @Composable
-internal fun OrganizeDialog(store: Organizer, ids: Set<Long>, dismiss: () -> Unit) {
+internal fun OrganizeDialog(store: Organizer, ids: Set<Long>, visible: List<Entry>, dismiss: () -> Unit) {
     val marks = ids.map { store.rows[it] ?: Marks() }
     var input by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
@@ -57,6 +57,16 @@ internal fun OrganizeDialog(store: Organizer, ids: Set<Long>, dismiss: () -> Uni
                     Text(if (error) "请检查字符和标签数量" else "每条最多 20 个标签，每个最多 24 字")
                 })
             val tags = marks.flatMap { it.tags }.distinct()
+            val suggestions = remember(visible,store.rows,ids) {
+                visible.flatMap { store.rows[it.story.id]?.tags.orEmpty() }.distinct()
+                    .filter { tag -> marks.any { tag !in it.tags } }
+            }
+            if (suggestions.isNotEmpty()) {
+                Text("点选已有标签添加到所选记录",style = MaterialTheme.typography.labelMedium)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(suggestions) { tag -> AssistChip({ applyChange("tags",true,tag) },{ Text("+ $tag") }) }
+                }
+            }
             if (tags.isNotEmpty()) {
                 Text("点击移除已有标签",style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -69,9 +79,17 @@ internal fun OrganizeDialog(store: Organizer, ids: Set<Long>, dismiss: () -> Uni
     },dismissButton = { TextButton(dismiss) { Text("取消") } })
 }
 
+internal class OrganizeState {
+    var filter by mutableStateOf("全部")
+    var query by mutableStateOf("")
+    var list by mutableStateOf(LazyListState())
+    val chips = LazyListState()
+}
+
 @Composable
-internal fun OrganizePage(entries: List<Entry>, store: Organizer, close: () -> Unit, open: (Entry) -> Unit) {
-    var filter by remember { mutableStateOf("全部") }
+internal fun OrganizePage(entries: List<Entry>, store: Organizer, close: () -> Unit,
+    state: OrganizeState = remember { OrganizeState() }, open: (Entry) -> Unit) {
+    val filter = state.filter
     var multi by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<Long>()) }
     var dialog by remember { mutableStateOf(false) }
@@ -82,21 +100,32 @@ internal fun OrganizePage(entries: List<Entry>, store: Organizer, close: () -> U
     val filters = remember(entries,rows) {
         listOf("全部","收藏","置顶") + entries.flatMap { rows[it.story.id]?.tags.orEmpty() }.distinct().map { "#$it" }
     }
-    if (filter !in filters) LaunchedEffect(filter) { filter = "全部" }
-    val shown = remember(entries,rows,filter) {
+    fun refine(next: String, query: String) {
+        state.filter = next
+        state.query = query
+        state.list = LazyListState()
+        selected = emptySet()
+    }
+    if (filter !in filters) LaunchedEffect(filter) { refine("全部",state.query) }
+    val shown = remember(entries,rows,filter,state.query) {
+        val terms = state.query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         entries.filter {
             val m = rows[it.story.id]
-            when (filter) {
+            val matches = when (filter) {
                 "全部" -> true
                 "收藏" -> m?.starred == true
                 "置顶" -> m?.pinned == true
                 else -> filter.drop(1) in m?.tags.orEmpty()
             }
+            matches && terms.all { term ->
+                it.story.content.contains(term,true) || it.story.place.orEmpty().contains(term,true) ||
+                    m?.tags?.any { tag -> tag.contains(term,true) } == true
+            }
         }
     }
     val ids = remember(shown) { shown.mapTo(mutableSetOf()) { it.story.id } }
     val active = selected.intersect(ids)
-    if (dialog && active.isNotEmpty()) OrganizeDialog(store,active) { reset() }
+    if (dialog && active.isNotEmpty()) OrganizeDialog(store,active,entries) { reset() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton({ back() }) { Text(if (multi) "取消" else "‹ 返回") }
@@ -106,14 +135,21 @@ internal fun OrganizePage(entries: List<Entry>, store: Organizer, close: () -> U
                 Button({ dialog = true },enabled = active.isNotEmpty()) { Text("整理 ${active.size} 条") }
             } else TextButton({ multi = true }) { Text("多选") }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(state.query,{ refine(filter,it) },Modifier.fillMaxWidth(),singleLine = true,
+            placeholder = { Text("搜正文、地点或标签") },
+            trailingIcon = {
+                if (state.query.isNotEmpty()) TextButton({ refine(filter,"") }) { Text("清除") }
+            })
+        LazyRow(state = state.chips,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(filters) { f ->
-                FilterChip(filter == f,{ filter = f; selected = emptySet() },{ Text(f) })
+                FilterChip(filter == f,{ refine(f,state.query) },{ Text(f) })
             }
         }
         if (shown.isEmpty()) Text("还没有符合条件的记录",Modifier.padding(20.dp))
-        key(filter) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (shown.isNotEmpty()) Text("共 ${shown.size} 条",Modifier.padding(vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium)
+        key(state.list) {
+            LazyColumn(state = state.list,verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(shown,key = { it.story.id }) { entry ->
                     val id = entry.story.id
                     Surface(onClick = {

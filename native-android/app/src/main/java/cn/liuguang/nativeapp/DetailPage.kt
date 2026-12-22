@@ -46,6 +46,7 @@ import coil.request.ImageRequest
 internal fun DetailPage(
     initial: Entry, reader: JournalReader, expired: () -> Unit, back: () -> Unit,
     offline: Boolean = false, canHide: Boolean = true, onRemoved: (Boolean) -> Unit = {},
+    visibleEntries: List<Entry> = emptyList(),
     outbox: Outbox? = null, photosChanged: () -> Unit = {}, changed: (Entry?) -> Unit
 ) {
     var current by remember { mutableStateOf<RemoteEntry?>(null) }
@@ -73,7 +74,7 @@ internal fun DetailPage(
     val entry = data?.entry ?: initial
     val s = entry.story
     var organizing by remember(s.id) { mutableStateOf(false) }
-    if (organizing) OrganizeDialog(reader.organizer,setOf(s.id)) { organizing = false }
+    if (organizing) OrganizeDialog(reader.organizer,setOf(s.id),visibleEntries) { organizing = false }
     val colors = MaterialTheme.colorScheme
     val scroll = rememberLazyListState()
     val index = viewer
