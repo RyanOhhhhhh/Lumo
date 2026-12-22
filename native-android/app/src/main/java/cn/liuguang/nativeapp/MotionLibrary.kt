@@ -4,6 +4,10 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -113,6 +117,36 @@ internal fun BoxScope.MotionBadge(reader: JournalReader, photo: Photo, crop: Boo
     enabled: Boolean = true, offline: Boolean = LocalPhotoOffline.current, signed: Links? = null) {
     if (!reader.motion.known(photo)) return
     val play = remember(reader,photo) { InlinePlayback() }
+    var holding by remember(play) { mutableStateOf(false) }
+    if (enabled) Box(Modifier.matchParentSize().pointerInput(play) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // Leave taps and movement to the parent card or scrolling container.
+            val cancelled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (true) {
+                    val finger = awaitPointerEvent(PointerEventPass.Final).changes.singleOrNull() ?: break
+                    if (finger.id != down.id || !finger.pressed ||
+                        (finger.position - down.position).getDistance() > viewConfiguration.touchSlop ||
+                        (finger.isConsumed && finger.position != finger.previousPosition)) break
+                }
+                true
+            }
+            if (cancelled == true) return@awaitEachGesture
+            holding = true
+            play.playing = true
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val finger = event.changes.firstOrNull { it.id == down.id } ?: break
+                    finger.consume()
+                    if (!finger.pressed || event.changes.size != 1) break
+                }
+            } finally {
+                holding = false
+                play.stop()
+            }
+        }
+    })
     if (enabled && play.playing) {
         StopOnBackground(play)
         DisposableEffect(play) {
@@ -121,14 +155,14 @@ internal fun BoxScope.MotionBadge(reader: JournalReader, photo: Photo, crop: Boo
             onDispose { if (reader.motion.inline === play) reader.motion.inline = null }
         }
         Box(Modifier.matchParentSize(),contentAlignment = Alignment.Center) {
-            MotionLayer(play,photo,reader.motion,true,offline,crop,loop=false) {
+            MotionLayer(play,photo,reader.motion,true,offline,crop,loop=holding) {
                 val link = signed ?: reader.photoLinks(photo.id) ?: reader.detail(photo.storyId).links.getValue(photo.id)
                 reader.originalFile(photo,link).file
             }
         }
     }
     val badge = Modifier.align(Alignment.BottomStart).padding(5.dp)
-    Text(if (play.playing && enabled) "停止" else "实况",
+    Text(if (holding) "松开停止" else if (play.playing && enabled) "停止" else "实况",
         badge.background(Color.Black.copy(alpha=.64f),CircleShape)
             .then(if (enabled) Modifier.clickable(onClickLabel = if (play.playing) "停止" else "原位播放实况") {
                 if (play.playing) play.stop() else play.playing = true

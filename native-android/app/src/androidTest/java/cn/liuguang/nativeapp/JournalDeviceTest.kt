@@ -187,7 +187,22 @@ class JournalDeviceTest {
             compose.onNodeWithText("关闭").assertDoesNotExist()
             compose.waitUntil(15000) { reader.motion.inline == null }
             compose.onNode(badge).assertExists()
-            compose.onNodeWithText("1/2").assertExists()
+            val tile = compose.onNodeWithText("1/2")
+            tile.performTouchInput { down(center) }
+            compose.mainClock.advanceTimeBy(800)
+            compose.waitUntil(15000) { reader.motion.inline?.ready == true }
+            compose.onNodeWithText("松开停止").assertExists()
+            tile.performTouchInput { up() }
+            compose.waitUntil(5000) { reader.motion.inline == null }
+            compose.onNodeWithText("关闭").assertDoesNotExist()
+            tile.performTouchInput { swipeUp() }
+            compose.runOnIdle { assertNull(reader.motion.inline) }
+            compose.onNodeWithText("多选").performClick()
+            tile.performTouchInput { longClick() }
+            compose.runOnIdle { assertNull(reader.motion.inline) }
+            compose.onNodeWithText("取消").performClick()
+            tile.performClick()
+            compose.onNodeWithText("关闭").assertExists()
         } finally { reader.motion.clear(); reader.close(); clip.delete() }
     }
 

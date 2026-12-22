@@ -44,6 +44,7 @@ internal fun InlineClip(file: File, play: InlinePlayback, crop: Boolean, loop: B
     val texture = remember(file) { TextureView(context).apply { isOpaque = false; alpha = 0f } }
     var player by remember(file) { mutableStateOf<MediaPlayer?>(null) }
     val muted = play.muted
+    LaunchedEffect(player,loop) { player?.isLooping = loop }
     LaunchedEffect(player,muted) {
         val level = if (muted) 0f else 1f
         player?.setVolume(level,level)
