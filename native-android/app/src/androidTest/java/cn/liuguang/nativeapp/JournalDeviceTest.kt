@@ -1223,6 +1223,38 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun organizeBatchAndRestore() {
+        val uid = -35041L
+        val prefs = context.getSharedPreferences("$HOST-$uid-organize",0)
+        prefs.edit().clear().apply()
+        val store = Organizer(context,uid)
+        val entries = listOf(item,text).map { parseEntry(JSONObject(it)).entry }
+        compose.setContent { LumoTheme { OrganizePage(entries,store,{}) {} } }
+        for (action in listOf("多选","全选","整理 2 条","置顶记录"))
+            compose.onNodeWithText(action).performClick()
+        compose.runOnIdle {
+            assertEquals(2,store.rows.values.count { it.pinned })
+            assertTrue(store.change(setOf(1L,2L),"tags",true,"旅行"))
+            assertTrue(store.change(setOf(2L),"tags",false,"旅行"))
+            assertTrue(store.change(setOf(1L),"starred",true))
+        }
+        compose.onNodeWithText("#旅行").performClick()
+        compose.onNodeWithText("风小了，走路回家。").assertDoesNotExist()
+        compose.onNodeWithText("早晨的第一缕光").assertExists()
+        val restored = Organizer(context,uid)
+        assertEquals(store.rows,restored.rows)
+        assertTrue(Organizer(context,uid-1).rows.isEmpty())
+        runBlocking {
+            restored.sync(setOf(2L)) { batch ->
+                assertEquals(1,batch.length())
+                assertFalse(batch.getJSONObject(0).has("starred"))
+                org.json.JSONArray()
+            }
+        }
+        assertEquals(setOf(1L),restored.rows.keys)
+        prefs.edit().clear().apply()
+    }
+
     @Test fun searchHistoryIsOptInBoundedAndLocalToMember() {
         val history = SearchHistory(context,-24811)
         history.enable(false)

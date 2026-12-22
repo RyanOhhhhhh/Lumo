@@ -72,6 +72,8 @@ internal fun DetailPage(
     val data = current
     val entry = data?.entry ?: initial
     val s = entry.story
+    var organizing by remember(s.id) { mutableStateOf(false) }
+    if (organizing) OrganizeDialog(reader.organizer,setOf(s.id)) { organizing = false }
     val colors = MaterialTheme.colorScheme
     val scroll = rememberLazyListState()
     val index = viewer
@@ -127,7 +129,8 @@ internal fun DetailPage(
             verticalAlignment = Alignment.CenterVertically) {
             TextButton(back) { Text("‹  返回时光") }
             Spacer(Modifier.weight(1f))
-            if (s.edits > 0) Text("已编辑 ${s.edits} 次", fontSize = 12.sp, color = colors.onSurfaceVariant)
+            if (s.edits > 0) Text("已编辑 ${s.edits} 次", Modifier.weight(1f),maxLines = 1,fontSize = 12.sp, color = colors.onSurfaceVariant)
+            TextButton({ organizing = true }) { Text("整理") }
             if (data != null || offline) TextButton({ editing = true }) {
                 Text(if (s.id in reader.edits.ids) "继续修改" else if (offline) "离线编辑" else "编辑")
             }

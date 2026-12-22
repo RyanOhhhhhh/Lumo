@@ -85,6 +85,10 @@ internal fun JournalPage(
     }
     val today = LocalDate.now()
     val year = today.year
+    var organizing by remember(reader) { mutableStateOf(false) }
+    val pinned = remember(entries, reader.organizer.rows) {
+        entries.filter { reader.organizer.rows[it.story.id]?.pinned == true }
+    }
     val highlight = remember(entries, today) { dailyHighlight(entries, today) }
     val yearOverrides = remember(reader, year) { mutableStateMapOf<Int, Boolean>() }
     val closedYears = grouped.keys.filter { yearOverrides[it] ?: (it != year) }
@@ -138,6 +142,13 @@ internal fun JournalPage(
         } finally {
             syncing = false
         }
+    }
+    LaunchedEffect(reader, revisionLoaded, reader.organizer.revision, home.offline) {
+        if (!home.offline && revisionLoaded > 0) try {
+            kotlinx.coroutines.delay(350)
+            reader.syncOrganizer(entries)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { if (e.needsLogin()) expired() }
     }
     LaunchedEffect(reader, revisionLoaded, reader.favorites.revision, home.offline) {
         if (!home.offline && revisionLoaded > 0) {
@@ -293,6 +304,7 @@ internal fun JournalPage(
                     message = "这条记录已不可见"
                 }
             }
+            organizing -> OrganizePage(entries,reader.organizer,{ organizing = false }) { selection = it }
             memories.section >= 0 -> MemoryPage(memories, entries, reader, revisionLoaded, home.offline) { selection = it }
             else -> Column(Modifier.safeDrawingPadding().fillMaxSize()) {
                 BackHandler(tab == 4) { tab = beforeSearch }
@@ -304,7 +316,7 @@ internal fun JournalPage(
                         yearOverrides[month.year] = false
                         if (month !in expanded) expanded.add(month)
                         val target = monthIndex(grouped, closedYears - month.year, expanded, month, latest, showAll) +
-                            if (highlight == null) 0 else 1
+                            (if (highlight == null) 0 else 1) + (if (pinned.isEmpty()) 0 else 1)
                         scope.launch { list.scrollToItem(target) }
                     }
                 }
@@ -319,7 +331,10 @@ internal fun JournalPage(
                         else -> "  ${entries.size} 条"
                     }, Modifier.weight(1f),
                         color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = 1)
-                    if (tab == 0 && entries.isNotEmpty()) TextButton({ choosing = true }) { Text("年月") }
+                    if (tab == 0 && entries.isNotEmpty()) {
+                        TextButton({ organizing = true },Modifier.width(48.dp),contentPadding = PaddingValues(0.dp)) { Text("整理") }
+                        TextButton({ choosing = true },Modifier.width(48.dp),contentPadding = PaddingValues(0.dp)) { Text("年月") }
+                    }
                     if (home.offline) TextButton(reconnect) { Text("重连") }
                     else if (tab != 3) TextButton({ revision++ }, enabled = !syncing) { Text(if (syncing) "更新中" else "刷新") }
                     if (tab == 4) TextButton({ tab = beforeSearch }) { Text("返回") }
@@ -397,7 +412,7 @@ internal fun JournalPage(
                             if (!syncing && message == null) Text(if (home.offline) "还没有已缓存的记录" else "还没有记录", color = colors.onSurfaceVariant)
                             if (!syncing && message != null) TextButton({ revision++ }) { Text("重试") }
                         }
-                    } else Timeline(grouped, reader, revisionLoaded, list, highlight, closedYears,
+                    } else Timeline(grouped, reader, revisionLoaded, list, pinned, highlight, closedYears,
                         { yearOverrides[it] = it !in closedYears }, expanded,
                         latest, showAll, { showAll = !showAll }) { selection = it }
                 }
@@ -476,13 +491,14 @@ private fun MonthPicker(grouped: CalendarEntries, dismiss: () -> Unit, select: (
 
 @Composable
 private fun Timeline(
-    grouped: CalendarEntries, reader: JournalReader, revision: Int, state: LazyListState, highlight: Entry?,
+    grouped: CalendarEntries, reader: JournalReader, revision: Int, state: LazyListState, pinned: List<Entry>, highlight: Entry?,
     years: List<Int>, toggleYear: (Int) -> Unit, expanded: MutableList<YearMonth>, latest: YearMonth?,
     showAll: Boolean, togglePreview: () -> Unit, open: (Entry) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     LazyColumn(Modifier.widthIn(max = 660.dp).fillMaxSize(), state = state,
         contentPadding = PaddingValues(start = 16.dp, end = 18.dp, bottom = 104.dp)) {
+        if (pinned.isNotEmpty()) item("pinned") { PinnedStories(pinned,open) }
         if (highlight != null) item("daily-memory") {
             HomeMemory(highlight, reader, revision) { open(highlight) }
         }
@@ -566,6 +582,7 @@ internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modif
                     .padding(horizontal = 9.dp, vertical = 2.dp), fontSize = 13.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSecondaryContainer) }
             }
+            MarkLabel(reader.organizer.rows[s.id])
             if (s.content.isNotBlank()) Text(markedText(searchExcerpt(s.content,terms),terms), maxLines = 4, overflow = TextOverflow.Ellipsis,
                 fontSize = 16.sp, lineHeight = 25.sp)
             val count = entry.photos.size

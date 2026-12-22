@@ -17,6 +17,10 @@ internal class JournalReader(
     private val dao = db.journal()
     private val app = context.applicationContext
     val motion = MotionLibrary(app, userId)
+    val organizer = Organizer(app,userId)
+    suspend fun syncOrganizer(entries: List<Entry>) {
+        organizer.sync(entries.mapTo(mutableSetOf()) { it.story.id }) { api.organize(token,it) }
+    }
     val favorites = PhotoFavorites(app,userId)
     suspend fun syncFavorites(entries: List<Entry>) {
         val visible = entries.flatMap { it.photos }.mapTo(mutableSetOf()) { it.albumKey }
