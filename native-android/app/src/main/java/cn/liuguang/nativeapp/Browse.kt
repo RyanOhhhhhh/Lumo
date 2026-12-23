@@ -240,6 +240,7 @@ private fun WallGrid(months: Map<java.time.YearMonth,List<Entry>>,compact: Boole
 }
 
 internal class MapCamera {
+    var filter by mutableStateOf(TripFilter())
     var x by mutableDoubleStateOf(.5)
     var y by mutableDoubleStateOf(.5)
     var zoom by mutableDoubleStateOf(0.0)
@@ -257,14 +258,14 @@ internal class MapCamera {
 
 @Composable
 internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReader, revision: Int,
-                        offline: Boolean, open: (Entry) -> Unit) {
+                        offline: Boolean, open: (Entry) -> Unit, route: Boolean = false) {
     if (pins.isEmpty()) {
         Text("还没有带地点坐标的照片记录", Modifier.padding(28.dp))
         return
     }
     var group by remember(pins) { mutableStateOf(emptyList<Pin>()) }
     if (group.isNotEmpty()) AlertDialog(onDismissRequest = { group = emptyList() },
-        title = { Text("附近的 ${group.size} 条记录") },
+        title = { Text("附近的 ${group.size} 条记录 · ${group.sumOf { it.entry.photos.size }} 张") },
         text = {
             LazyColumn(Modifier.heightIn(max = 400.dp)) {
                 items(group, key = { it.entry.story.id }) { pin ->
@@ -275,12 +276,18 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
                             Cover(entry.photos.first(), reader, revision, "首图")
                         }
                         Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                            Text(entry.localTime.toLocalDate().toString(), color = MaterialTheme.colorScheme.primary)
+                            Text(entry.localTime.format(DateTimeFormatter.ofPattern("MM-dd HH:mm")) +
+                                " · ${entry.photos.size} 张", color = MaterialTheme.colorScheme.primary)
                             Text(entry.story.place ?: entry.story.content, maxLines = 2)
                         }
                     }
                 }
             }
+        }, dismissButton = {
+            if (group.any { it.x != group.first().x || it.y != group.first().y }) TextButton({
+                camera.fit(group,180.0,210.0)
+                group = emptyList()
+            }) { Text("放大这片区域") }
         }, confirmButton = { TextButton({ group = emptyList() }) { Text("关闭") } })
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(MaterialTheme.colorScheme.surfaceVariant)) {
         val w = maxWidth.value.toDouble()
@@ -308,6 +315,7 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
             if (!offline && frame.zoom > 0) {
                 MapTiles(camera, frame, w, h, density, reader) { failed = true }
             }
+            if (route) TripLine(pins,camera)
             val clusters = remember(pins, frame, w, h) { groups(pins, frame, w, h) }
             clusters.forEach { nearby ->
                 val pin = nearby.first()
@@ -319,8 +327,13 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
                     },
                     shape = RoundedCornerShape(13.dp), border = BorderStroke(2.dp, Color.White), shadowElevation = 4.dp) {
                     Box {
-                        Cover(pin.entry.photos.first(), reader, revision, pin.entry.story.place ?: "足迹照片")
-                        if (nearby.size > 1) Text(nearby.size.toString(), Modifier.align(Alignment.BottomEnd)
+                        Cover(pin.entry.photos.first(), reader, revision, pin.entry.story.place ?: "足迹照片",enableMotion=false)
+                        if (route && (pins.first() in nearby || pins.last() in nearby)) {
+                            val label = if (pins.first() in nearby && pins.last() in nearby) "起终" else if (pins.first() in nearby) "起" else "终"
+                            Text(label,Modifier.align(Alignment.TopStart).background(Color.Black.copy(.7f)).padding(horizontal=4.dp),
+                                color=Color.White,fontSize=11.sp)
+                        }
+                        if (nearby.size > 1) Text("${nearby.sumOf { it.entry.photos.size }}张", Modifier.align(Alignment.BottomEnd)
                             .background(MaterialTheme.colorScheme.primary).padding(horizontal = 5.dp),
                             color = MaterialTheme.colorScheme.onPrimary, fontSize = 12.sp)
                     }

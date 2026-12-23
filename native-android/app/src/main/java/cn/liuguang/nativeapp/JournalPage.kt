@@ -373,8 +373,7 @@ internal fun JournalPage(
                     PhotoWall(photos, reader, revisionLoaded, grid, home.offline) { selection = it }
                 }
                 else if (tab == 2) {
-                    FootprintTools(allPins, pins, period) { period = it }
-                    Footprints(pins, camera, reader, revisionLoaded, home.offline) { selection = it }
+                    TripMap(allPins,pins,period,camera,reader,revisionLoaded,home.offline,{ period = it }) { selection = it }
                 }
                 else if (tab == 3) {
                     if (home.offline) Text("联网后可查看生活总结", Modifier.padding(24.dp))

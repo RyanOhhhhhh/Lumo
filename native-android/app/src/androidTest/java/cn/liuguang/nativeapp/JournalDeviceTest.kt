@@ -166,6 +166,42 @@ class JournalDeviceTest {
         prefs.edit().clear().apply()
     }
 
+    @Test fun dailyTripAndPlaceDrillDown() {
+        val reader = JournalReader(context,-41047L,LumoApi(),"fixture",memory())
+        val original = parseEntry(JSONObject(item)).entry
+        val first = original.copy(story=original.story.copy(place="湖边",lat=30.0,lng=120.0))
+        val later = first.copy(story=first.story.copy(id=2,place="山顶",lat=30.2,lng=120.3,
+            happenedAt="2026-12-01T07:00:00+06:00",offset=360),photos=listOf(Photo(28,2,0,100,100)))
+        assertNull(first.copy(photos=emptyList()).pin())
+        val pins = listOf(later,first).mapNotNull { it.pin() }
+        val date = java.time.LocalDate.of(2026,12,1)
+        assertEquals(listOf(date),tripDays(pins).keys.toList())
+        assertEquals(listOf(1L,2L),tripPins(pins,TripFilter(day=date)).map { it.entry.story.id })
+        val camera = MapCamera()
+        try {
+            compose.setContent { LumoTheme {
+                androidx.compose.foundation.layout.Column {
+                    TripMap(pins,pins,FootprintPeriod(),camera,reader,0,true,{}) {}
+                }
+            } }
+            fun tap(label: String) = compose.onNodeWithText(label).performClick()
+            tap("轨迹")
+            tap("2026-12-01")
+            compose.onNodeWithText("起").assertExists()
+            compose.onNodeWithText("终").assertExists()
+            tap("2026-12-01 · 2 条 ›")
+            compose.onNodeWithText("当天行程").assertExists()
+            tap("关闭")
+            tap("退出筛选")
+            compose.onNodeWithText("省级地区",substring=true).performClick()
+            tap("湖边")
+            compose.onNodeWithText("湖边 · 1 条 ›").assertExists()
+            compose.onNodeWithContentDescription("山顶").assertDoesNotExist()
+            tap("退出筛选")
+            compose.onNodeWithText("轨迹").assertExists()
+        } finally { reader.close() }
+    }
+
     @Test fun wallBadgePlaysInPlaceThenRestoresPhoto() {
         val reader = JournalReader(context,-39045L,LumoApi(),"fixture",memory())
         val entry = parseEntry(JSONObject(item)).entry

@@ -32,17 +32,19 @@ internal fun region(place: String?): Pair<String?, String?> {
 }
 
 @Composable
-internal fun FootprintTools(all: List<Pin>, visible: List<Pin>, period: FootprintPeriod, update: (FootprintPeriod) -> Unit) {
+internal fun FootprintTools(all: List<Pin>, visible: List<Pin>, period: FootprintPeriod,
+    trips: (() -> Unit)? = null, locate: ((String) -> Unit)? = null, update: (FootprintPeriod) -> Unit) {
     val months = remember(all) { all.map { YearMonth.from(it.entry.localTime) }.distinct().sortedDescending() }
     val areas = remember(visible) { visible.map { region(it.entry.story.place) } }
     val cities = remember(areas) { areas.mapNotNull { it.second }.groupingBy { it }.eachCount() }
     val states = remember(areas) { areas.mapNotNull { it.first }.groupingBy { it }.eachCount() }
     var filter by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf(false) }
-    Row(Modifier.widthIn(max = 660.dp).fillMaxWidth().padding(horizontal = 12.dp),
+    val places = remember(visible) { visible.groupBy { it.placeName() }.entries.sortedByDescending { it.value.size } }
+    Row(Modifier.widthIn(max = 660.dp).fillMaxWidth().padding(horizontal = 8.dp).horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton({ filter = true }) { Text(period.title + " ▾") }
-        Spacer(Modifier.weight(1f))
+        OutlinedButton({ filter = true },contentPadding = PaddingValues(horizontal = 10.dp)) { Text(period.title + " ▾") }
+        if (trips != null) TextButton(trips) { Text("轨迹") }
         TextButton({ stats = true }) { Text("${states.size} 省级地区 · ${cities.size} 城市 ›") }
     }
     if (filter) {
@@ -75,6 +77,16 @@ internal fun FootprintTools(all: List<Pin>, visible: List<Pin>, period: Footprin
                     Text("${period.title} · ${visible.size} 条 · ${visible.sumOf { it.entry.photos.size }} 张照片")
                     Text("按记录地点名称识别，省级地区未识别 ${areas.count { it.first == null }} 条，城市未识别 ${areas.count { it.second == null }} 条。",
                         style = MaterialTheme.typography.bodySmall)
+                }
+                if (locate != null && places.isNotEmpty()) {
+                    item { Text("常去地点 · 按名称归类，点击查看地图",color = MaterialTheme.colorScheme.primary) }
+                    items(places) { (name,records) ->
+                        Row(Modifier.fillMaxWidth().clickable { stats = false; locate(name) }.padding(vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(name,Modifier.weight(1f),maxLines = 2)
+                            Text("${records.size} 条 · ${records.sumOf { it.entry.photos.size }} 张 ›")
+                        }
+                    }
                 }
                 listOf("省级地区" to states, "城市及地区" to cities).forEach { (label, counts) ->
                     item { Text(label, color = MaterialTheme.colorScheme.primary) }
