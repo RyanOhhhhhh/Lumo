@@ -74,12 +74,12 @@ internal suspend fun renderSummary(context: Context, report: Summary): List<Post
     }
 }
 
-internal fun posterShare(context: Context, pages: List<Poster>): Intent {
+internal fun posterShare(context: Context, pages: List<Poster>, title: String = "分享总结长图"): Intent {
     require(pages.isNotEmpty())
     val uris = ArrayList(pages.map { FileProvider.getUriForFile(context, context.packageName + ".camera", it.file) })
     val intent = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM,uris.first())
         else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM,uris)
-    return Intent.createChooser(intent.setType("image/png").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"分享总结长图")
+    return Intent.createChooser(intent.setType("image/png").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),title)
 }
 
 @Composable

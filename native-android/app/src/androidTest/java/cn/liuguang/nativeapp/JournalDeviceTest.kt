@@ -166,6 +166,28 @@ class JournalDeviceTest {
         prefs.edit().clear().apply()
     }
 
+    @Test fun memoryPosterUsesStaticPixelsAndOptionalCaptions() = runBlocking {
+        val entry = parseEntry(JSONObject(item)).entry
+        val sample = Bitmap.createBitmap(120,80,Bitmap.Config.ARGB_8888)
+        sample.eraseColor(android.graphics.Color.BLUE)
+        val bytes = java.io.ByteArrayOutputStream().also { sample.compress(Bitmap.CompressFormat.PNG,100,it) }.toByteArray()
+        sample.recycle()
+        val leaf = MemoryLeaf(entry,entry.photos.first(),1)
+        val card = renderMemory(context,listOf(leaf),false) { bytes }
+        try {
+            val image = BitmapFactory.decodeFile(card.file.path)
+            assertEquals(960,image.width)
+            assertEquals(android.graphics.Color.BLUE,image.getPixel(480,400))
+            image.recycle()
+            val poster = renderMemory(context,List(6) { leaf },true) { bytes }
+            try {
+                assertEquals(card.height+5*598+6*156,poster.height)
+                assertEquals(android.content.Intent.ACTION_CHOOSER,posterShare(context,listOf(poster),"分享回忆").action)
+            } finally { poster.file.delete() }
+        } finally { card.file.delete() }
+        Unit
+    }
+
     @Test fun annualBookIncludesTextAndKeepsPage() {
         val reader = JournalReader(context,-42048L,LumoApi(),"fixture",memory())
         val entries = listOf(item,text).map { parseEntry(JSONObject(it)).entry }
@@ -179,6 +201,10 @@ class JournalDeviceTest {
             compose.setContent { LumoTheme { MemoryPage(state,entries,reader,0,true) {} } }
             fun tap(label: String) = compose.onNodeWithText(label).performClick()
             tap("年度回忆")
+            tap("分享回忆")
+            compose.onNodeWithText("回忆卡片").assertExists()
+            compose.waitUntil(12000) { compose.onAllNodesWithText("选择接收方").fetchSemanticsNodes().isNotEmpty() }
+            tap("返回")
             compose.onNodeWithText("风小了，走路回家。").assertExists()
             compose.onNodeWithText("风小了，走路回家。").performTouchInput { swipeLeft() }
             compose.waitForIdle()
@@ -187,6 +213,11 @@ class JournalDeviceTest {
             compose.onNodeWithText("2026 年 12 月").assertExists()
             tap("照片故事")
             compose.onNodeWithText("1 / 2").assertExists()
+            tap("自动轮播")
+            compose.onNodeWithText("暂停轮播").assertExists()
+            compose.waitUntil(12000) { compose.onAllNodesWithText("2 / 2").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+            compose.onNodeWithText("自动轮播").assertExists()
             tap("照片目录")
             compose.onNodeWithContentDescription("跳到第 2 张").performClick()
             compose.onNodeWithText("2 / 2").assertExists()

@@ -9,6 +9,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +58,10 @@ internal fun MemoryBook(state: MemoryState, book: Book, entries: List<Entry>, re
     val stars = reader.favorites.keys
     val pages = remember(book,entries,marks,stars,book.favoritesOnly) { memoryLeaves(entries,book,marks,stars) }
     var directory by remember { mutableStateOf(false) }
+    var playing by remember(pages) { mutableStateOf(false) }
+    var poster by remember(pages) { mutableStateOf<List<MemoryLeaf>?>(null) }
+    LifecycleResumeEffect(book) { onPauseOrDispose { playing = false } }
+    poster?.let { MemoryPoster(it,reader,offline) { poster = null } }
     var viewer by remember(entries) { mutableStateOf<Pair<List<Photo>,Int>?>(null) }
     viewer?.let { (photos,start) ->
         val owners = remember(entries) { entries.associateBy { it.story.id } }
@@ -78,11 +86,12 @@ internal fun MemoryBook(state: MemoryState, book: Book, entries: List<Entry>, re
         }
         if (book.photosOnly) Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
             FilterChip(book.favoritesOnly,{
+                playing = false
                 book.favoritesOnly = !book.favoritesOnly
                 book.page = 0
             },{ Text("只看收藏") })
             Spacer(Modifier.weight(1f))
-            TextButton({ directory = true },enabled = pages.isNotEmpty()) { Text("照片目录") }
+            TextButton({ playing = false; directory = true },enabled = pages.isNotEmpty()) { Text("照片目录") }
         }
         if (pages.isEmpty()) {
             Text(if (book.favoritesOnly) "$period 还没有收藏照片" else "$period 暂无可回顾的记录",Modifier.padding(24.dp))
@@ -107,12 +116,28 @@ internal fun MemoryBook(state: MemoryState, book: Book, entries: List<Entry>, re
             scope.launch { pager.scrollToPage(destination) }
         }
         val current = pages[index]
+        val animate = LocalDisplay.current.motion
+        LaunchedEffect(playing,pager) {
+            if (!playing) return@LaunchedEffect
+            if (pager.currentPage == pages.lastIndex) pager.scrollToPage(0)
+            while (pager.currentPage < pages.lastIndex) {
+                delay(4000)
+                val next = pager.currentPage + 1
+                if (next !in pages.indices) break
+                if (animate) pager.animateScrollToPage(next) else pager.scrollToPage(next)
+            }
+            playing = false
+        }
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
             Text(period,Modifier.weight(1f))
             Text("${index+1} / ${pages.size}",color = MaterialTheme.colorScheme.primary)
         }
         LinearProgressIndicator(progress = { (index+1f)/pages.size },modifier = Modifier.fillMaxWidth())
-        HorizontalPager(pager,Modifier.weight(1f).fillMaxWidth(),pageSpacing = 12.dp,
+        HorizontalPager(pager,Modifier.weight(1f).fillMaxWidth().pointerInput(book) {
+            awaitPointerEventScope {
+                while (true) if (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) playing = false
+            }
+        },pageSpacing = 12.dp,
             key = { i -> pages[i].let { "${it.entry.story.id}-${it.photo?.id}" } }) { i ->
             val leaf = pages[i]
             val e = leaf.entry
@@ -125,6 +150,7 @@ internal fun MemoryBook(state: MemoryState, book: Book, entries: List<Entry>, re
                 if (p != null) {
                     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp))
                         .clickable(onClickLabel = "查看大图") {
+                            playing = false
                             reader.motion.inline?.stop()
                             val sequence = if (book.photosOnly) pages.mapNotNull { it.photo } else e.photos
                             viewer = sequence to sequence.indexOf(p).coerceAtLeast(0)
@@ -153,7 +179,15 @@ internal fun MemoryBook(state: MemoryState, book: Book, entries: List<Entry>, re
                 }
             Button({ book.page = index; open(current.entry) }) { Text("查看原记录") }
         }
-        Text("左右滑动翻页",Modifier.padding(8.dp),style = MaterialTheme.typography.labelSmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (book.photosOnly && pages.size > 1) TextButton({ playing = !playing }) {
+                Text(if (playing) "暂停轮播" else "自动轮播")
+            }
+            TextButton({
+                playing = false
+                poster = pages.subList(index,minOf(index+6,pages.size)).toList()
+            }) { Text("分享回忆") }
+        }
     }
 }
 
