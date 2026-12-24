@@ -59,9 +59,9 @@ internal fun MemoryBook(state: MemoryState, book: Book, entries: List<Entry>, re
     val pages = remember(book,entries,marks,stars,book.favoritesOnly) { memoryLeaves(entries,book,marks,stars) }
     var directory by remember { mutableStateOf(false) }
     var playing by remember(pages) { mutableStateOf(false) }
-    var poster by remember(pages) { mutableStateOf<List<MemoryLeaf>?>(null) }
+    var poster by remember(pages) { mutableStateOf<Int?>(null) }
     LifecycleResumeEffect(book) { onPauseOrDispose { playing = false } }
-    poster?.let { MemoryPoster(it,reader,offline) { poster = null } }
+    poster?.let { MemoryPoster(pages,it,reader,offline) { poster = null } }
     var viewer by remember(entries) { mutableStateOf<Pair<List<Photo>,Int>?>(null) }
     viewer?.let { (photos,start) ->
         val owners = remember(entries) { entries.associateBy { it.story.id } }
@@ -185,7 +185,7 @@ internal fun MemoryBook(state: MemoryState, book: Book, entries: List<Entry>, re
             }
             TextButton({
                 playing = false
-                poster = pages.subList(index,minOf(index+6,pages.size)).toList()
+                poster = index
             }) { Text("分享回忆") }
         }
     }

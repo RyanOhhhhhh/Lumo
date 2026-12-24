@@ -179,6 +179,13 @@ class JournalDeviceTest {
             assertEquals(960,image.width)
             assertEquals(android.graphics.Color.BLUE,image.getPixel(480,400))
             image.recycle()
+            val undated = renderMemory(context,listOf(leaf),false,false) { bytes }
+            val saved = java.io.File.createTempFile("memory-saved",".png",context.cacheDir)
+            try {
+                assertEquals(card.height-74,undated.height)
+                OriginalFile(undated.file,"image/png").write(context,android.net.Uri.fromFile(saved))
+                assertArrayEquals(undated.file.readBytes(),saved.readBytes())
+            } finally { saved.delete(); undated.file.delete() }
             val poster = renderMemory(context,List(6) { leaf },true) { bytes }
             try {
                 assertEquals(card.height+5*598+6*156,poster.height)
@@ -204,6 +211,16 @@ class JournalDeviceTest {
             tap("分享回忆")
             compose.onNodeWithText("回忆卡片").assertExists()
             compose.waitUntil(12000) { compose.onAllNodesWithText("选择接收方").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("保存图片").assertExists()
+            tap("选页")
+            tap("第 1 页")
+            tap("第 2 页")
+            tap("第 1 页")
+            compose.onNode(hasText("第 2 页") and hasText("已选 1")).assertExists()
+            tap("应用顺序")
+            compose.onNodeWithText("回忆长图").assertExists()
+            tap("−")
+            compose.onNodeWithText("回忆卡片").assertExists()
             tap("返回")
             compose.onNodeWithText("风小了，走路回家。").assertExists()
             compose.onNodeWithText("风小了，走路回家。").performTouchInput { swipeLeft() }
