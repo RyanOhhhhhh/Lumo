@@ -197,7 +197,7 @@ internal fun DetailPage(
 }
 
 @Composable
-private fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, original: Boolean, label: String) {
+internal fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, original: Boolean, label: String) {
     val context = LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
     var failed by remember(urls, original, retry) { mutableStateOf(false) }

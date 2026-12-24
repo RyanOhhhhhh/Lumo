@@ -19,8 +19,8 @@ android {
         applicationId 'cn.liuguang.nativeapp'
         minSdk 26
         targetSdk 36
-        versionCode 47
-        versionName '0.41.0'
+        versionCode 48
+        versionName '0.42.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildFeatures {

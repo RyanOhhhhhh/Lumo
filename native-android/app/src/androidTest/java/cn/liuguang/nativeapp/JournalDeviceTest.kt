@@ -166,6 +166,32 @@ class JournalDeviceTest {
         prefs.edit().clear().apply()
     }
 
+    @Test fun annualBookIncludesTextAndKeepsPage() {
+        val reader = JournalReader(context,-42048L,LumoApi(),"fixture",memory())
+        val entries = listOf(item,text).map { parseEntry(JSONObject(it)).entry }
+        val state = MemoryState().apply { year = 2026; show(2) }
+        val both = entries + entries.last().copy(story = entries.last().story.copy(id=3,
+            happenedAt=entries.first().story.happenedAt,offset=480))
+        assertEquals(3L,memoryLeaves(both,Book(2026),mapOf(3L to Marks(starred=true)),emptySet()).last().entry.story.id)
+        assertEquals(2,memoryLeaves(entries,Book(2026,12,true),emptyMap(),emptySet()).size)
+        try {
+            compose.setContent { LumoTheme { MemoryPage(state,entries,reader,0,true) {} } }
+            fun tap(label: String) = compose.onNodeWithText(label).performClick()
+            tap("年度回忆")
+            compose.onNodeWithText("风小了，走路回家。").assertExists()
+            compose.onNodeWithText("风小了，走路回家。").performTouchInput { swipeLeft() }
+            compose.waitForIdle()
+            compose.onNodeWithText("2 / 2").assertExists()
+            tap("月度回顾")
+            compose.onNodeWithText("2026 年 12 月").assertExists()
+            tap("照片故事")
+            compose.onNodeWithText("1 / 2").assertExists()
+            tap("‹ 返回")
+            tap("‹ 返回")
+            compose.onNodeWithText("2 / 2").assertExists()
+        } finally { reader.close() }
+    }
+
     @Test fun dailyTripAndPlaceDrillDown() {
         val reader = JournalReader(context,-41047L,LumoApi(),"fixture",memory())
         val original = parseEntry(JSONObject(item)).entry

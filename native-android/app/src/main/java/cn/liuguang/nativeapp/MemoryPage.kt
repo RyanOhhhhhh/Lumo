@@ -48,6 +48,7 @@ internal class YearReview(entries: List<Entry>, val year: Int) {
 }
 
 internal class MemoryState {
+    var book by mutableStateOf<Book?>(null)
     var section by mutableIntStateOf(-1)
     var date by mutableStateOf(LocalDate.now())
     var year by mutableIntStateOf(date.year)
@@ -89,6 +90,10 @@ internal fun MemoryLinks(state: MemoryState) {
 @Composable
 internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: JournalReader, revision: Int,
                         offline: Boolean, open: (Entry) -> Unit) {
+    state.book?.let { book ->
+        key(book) { MemoryBook(state,book,entries,reader,revision,offline,open) }
+        return
+    }
     val today = LocalDate.now()
     val byDay by remember(entries) { lazy { entries.groupBy { it.localTime.toLocalDate() } } }
     val date = state.date
@@ -178,6 +183,7 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("$date · ${matches.size} 条", Modifier.weight(1f))
+                            if (monthRows.isNotEmpty()) TextButton({ state.book = Book(month.year,month.monthValue) }) { Text("月度回顾") }
                             TextButton({ state.date = today }) { Text("今天") }
                         }
                         Text("本月记录 ${monthRows.size} 条 · ${monthRows.sumOf { it.photos.size }} 张照片",
@@ -218,6 +224,7 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                             }
                         }
                         Text("${review.dates.size} 天留下了记录", fontWeight = FontWeight.Bold, fontSize = 23.sp)
+                        if (review.rows.isNotEmpty()) FilledTonalButton({ state.book = Book(selectedYear) }) { Text("年度回忆") }
                         Text("${review.rows.size} 条记录 · ${review.photos} 张照片 · 最长连续 ${review.longest} 天")
                         if (review.moods.isNotEmpty()) Text(review.moods.take(3).joinToString("   ") { "${it.key.moodLabel()} ${it.value} 次" })
                         HorizontalDivider()
