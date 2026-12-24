@@ -169,6 +169,7 @@ class JournalDeviceTest {
     @Test fun annualBookIncludesTextAndKeepsPage() {
         val reader = JournalReader(context,-42048L,LumoApi(),"fixture",memory())
         val entries = listOf(item,text).map { parseEntry(JSONObject(it)).entry }
+        reader.favorites.setSaved(entries.first().photos.map { it.albumKey }.toSet(),false)
         val state = MemoryState().apply { year = 2026; show(2) }
         val both = entries + entries.last().copy(story = entries.last().story.copy(id=3,
             happenedAt=entries.first().story.happenedAt,offset=480))
@@ -186,6 +187,22 @@ class JournalDeviceTest {
             compose.onNodeWithText("2026 年 12 月").assertExists()
             tap("照片故事")
             compose.onNodeWithText("1 / 2").assertExists()
+            tap("照片目录")
+            compose.onNodeWithContentDescription("跳到第 2 张").performClick()
+            compose.onNodeWithText("2 / 2").assertExists()
+            compose.onNodeWithContentDescription("放大回忆照片").performClick()
+            compose.onNode(isDialog()).performTouchInput { swipeRight() }
+            compose.waitForIdle()
+            tap("收藏")
+            tap("关闭")
+            compose.onNodeWithText("1 / 2").assertExists()
+            tap("只看收藏")
+            compose.onNodeWithText("1 / 1").assertExists()
+            compose.onNodeWithContentDescription("放大回忆照片").performClick()
+            tap("已收藏")
+            tap("关闭")
+            compose.onNodeWithText("还没有收藏照片",substring=true).assertExists()
+            tap("只看收藏")
             tap("‹ 返回")
             tap("‹ 返回")
             compose.onNodeWithText("2 / 2").assertExists()

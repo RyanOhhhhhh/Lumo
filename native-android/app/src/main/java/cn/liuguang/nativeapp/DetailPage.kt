@@ -235,7 +235,8 @@ private fun Modifier.photoEntrance(): Modifier {
 
 @Composable
 internal fun PhotoViewer(photos: List<Photo>, reader: JournalReader, start: Int,
-    links: (Long) -> Links?, owner: (Photo) -> Entry, open: ((Entry) -> Unit)? = null, close: () -> Unit) {
+    links: (Long) -> Links?, owner: (Photo) -> Entry, open: ((Entry) -> Unit)? = null,
+    viewed: (Photo) -> Unit = {}, close: () -> Unit) {
     var original by remember { mutableStateOf<Int?>(null) }
     PhotoPager(photos.size, start, close, canHold = { page ->
         val photo = photos[page]
@@ -258,7 +259,7 @@ internal fun PhotoViewer(photos: List<Photo>, reader: JournalReader, start: Int,
         if (urls != null) TextButton({ original = if (original == page) null else page }) {
             Text(if (original == page) "看展示图" else "查看原图", color = Color.White)
         }
-    }, onPageChange = { original = null }, footer = { page, visible ->
+    }, onPageChange = { original = null; viewed(photos[it]) }, footer = { page, visible ->
         val photo = photos[page]
         val urls = links(photo.id)
         val entry = owner(photo)
@@ -286,10 +287,10 @@ internal fun PhotoViewer(photos: List<Photo>, reader: JournalReader, start: Int,
 internal fun PhotoPager(
     count: Int, start: Int, close: () -> Unit, action: @Composable (Int) -> Unit,
     canHold: @Composable (Int) -> Boolean = { false }, preview: @Composable (Int) -> Unit = {},
-    onPageChange: () -> Unit = {}, footer: @Composable (Int, Boolean) -> Unit = { _, _ -> }, content: @Composable (Int) -> Unit
+    onPageChange: (Int) -> Unit = {}, footer: @Composable (Int, Boolean) -> Unit = { _, _ -> }, content: @Composable (Int) -> Unit
 ) {
     val pager = rememberPagerState(initialPage = start, pageCount = { count })
-    LaunchedEffect(pager.currentPage) { onPageChange() }
+    LaunchedEffect(pager.currentPage) { onPageChange(pager.currentPage) }
     var scale by remember(pager.currentPage) { mutableFloatStateOf(1f) }
     var offset by remember(pager.currentPage) { mutableStateOf(Offset.Zero) }
     var controls by remember { mutableStateOf(true) }
