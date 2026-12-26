@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..config import get_settings
 from ..db import get_db
+from ..services.page_totals import page_total
 from ..deps import get_current_user
 from ..security import verify_password
 from ..models import Entry, Media, User, utcnow
@@ -282,7 +283,8 @@ def list_entries(
     ).all()
     has_more = len(rows) > limit
     items = rows[:limit]
-    total = len(items) if not cursor and not has_more else db.scalar(
+    total = len(items) if not cursor and not has_more else page_total(
+        db, user.id, ("timeline", start, end),
         select(func.count(Entry.id)).where(
             Entry.user_id == user.id, *visible_clause(), *range_filters
         )

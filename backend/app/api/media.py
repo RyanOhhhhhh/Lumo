@@ -24,6 +24,7 @@ from ..deps import get_current_user
 from ..models import AlbumMember, Entry, Media, User
 from ..schemas import GalleryPage
 from ..serializers import gallery_item_to_out
+from ..services.page_totals import page_total
 from ..services import storage
 
 router = APIRouter(prefix="/api/media", tags=["media"])
@@ -169,7 +170,8 @@ def list_gallery(
     rows = db.execute(query.order_by(Media.id.desc()).limit(limit + 1)).all()
     has_more = len(rows) > limit
     items = rows[:limit]
-    total = len(items) if not cursor and not has_more else db.scalar(
+    total = len(items) if not cursor and not has_more else page_total(
+        db, user.id, ("gallery",),
         select(func.count(Media.id))
         .join(Entry, Media.entry_id == Entry.id)
         .where(Media.user_id == user.id, Entry.user_id == user.id, *_VISIBLE)

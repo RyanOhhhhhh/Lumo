@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.28.0'
+export const APP_VERSION = '0.28.1'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.28.1',
+    date: '2026-12-27',
+    items: ['时间轴和照片墙连续翻页时复用总数，记录或照片变化后重新统计。']
+  },
   {
     version: '0.28.0',
     date: '2026-12-26',

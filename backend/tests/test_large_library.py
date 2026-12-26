@@ -8,11 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.api.entries import list_entries, timeline_summary
 from app.api.media import list_gallery
+from app import db as database
 from app.db import Base
 from app.models import Entry, Media, User
 
 
-def test_large_library(tmp_path):
+def test_large_library(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{(tmp_path / 'library.db').as_posix()}")
     Base.metadata.create_all(engine)
     n = 10000
@@ -34,6 +35,9 @@ def test_large_library(tmp_path):
                 for i in ids
             ])
         db.commit()
+        # Exercise the same indexes and per-account triggers as a migrated library.
+        monkeypatch.setattr(database, "engine", engine)
+        database.init_db()
         t0 = perf_counter()
         months = timeline_summary(user=user, db=db)
         t1 = perf_counter()
@@ -42,7 +46,7 @@ def test_large_library(tmp_path):
         first = list_gallery(limit=90, user=user, db=db)
         t3 = perf_counter()
         more = list_gallery(limit=90, cursor=first.next_cursor, user=user, db=db)
-        assert sum(month.count for month in months) == timeline.total == first.total == n
+        assert sum(month.count for month in months) == timeline.total == first.total == more.total == n
         assert len(timeline.items) == 20
         assert [m.id for m in first.items + more.items] == list(range(n, n-180, -1))
         print(f"months {(t1-t0)*1000:.1f}ms, timeline {(t2-t1)*1000:.1f}ms, gallery {(t3-t2)*1000:.1f}ms")

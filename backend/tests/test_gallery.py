@@ -106,6 +106,37 @@ def test_gallery_lists_own_photos_with_entry_link(
     assert len(linked) == 2
 
 
+def test_multi_page_counts_follow_changes(client, user_headers, sample_jpeg):
+    from sqlalchemy import event
+    from app.db import engine
+
+    entry = _entry_with_photos(client, user_headers, sample_jpeg, count=3)
+    _entry_with_photos(client, user_headers, sample_jpeg, count=1)
+    counts = []
+
+    def capture(conn, cursor, statement, params, context, many):
+        if "count(media.id)" in statement or "count(entries.id)" in statement:
+            counts.append(statement)
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        totals = {}
+        for route in ("/api/media", "/api/entries"):
+            first = client.get(route, params={"limit": 1}, headers=user_headers).json()
+            assert first["next_cursor"]
+            totals[route] = first["total"]
+            page = client.get(route, params={"limit": 1, "cursor": first["next_cursor"]},
+                              headers=user_headers).json()
+            assert page["total"] == first["total"]
+        assert len(counts) == 2
+        assert client.post(f"/api/entries/{entry['id']}/hide", headers=user_headers).is_success
+        for route, diff in (("/api/media", 3), ("/api/entries", 1)):
+            page = client.get(route, params={"limit": 1}, headers=user_headers).json()
+            assert page["total"] == totals[route] - diff
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+
 def test_gallery_cursor_pagination(
     client: TestClient, user_headers: dict[str, str], sample_jpeg: bytes
 ) -> None:
