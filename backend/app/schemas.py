@@ -606,7 +606,26 @@ class RegistrationPolicy(BaseModel):
     enabled: bool
 
 
+class CloudCheck(BaseModel):
+    attempt: int
+    success: int | None = None
+    failed: bool
+    versions: int = 0
+    size: int = 0
+
+
+class MediaCheck(BaseModel):
+    checked: int
+    failed: bool
+    files: int = 0
+    missing: int = 0
+    orphan: int = 0
+    invalid: int = 0
+
+
 class HostStatus(BaseModel):
+    cloud: CloudCheck | None = None
+    audit: MediaCheck | None = None
     checked_at: int
     unhealthy_ports: list[int] = []
     last_outage: int | None = None

@@ -33,7 +33,14 @@ def test_health_boundaries():
     now = 1700000000
     host = HostStatus(checked_at=now, last_sync=now-3600, cert_end=now+31*86400,
                       recycle_installed=True, timer_active=True)
+    from app.schemas import CloudCheck, MediaCheck
+    host.cloud = CloudCheck(attempt=now,success=now,failed=False)
+    host.audit = MediaCheck(checked=now,failed=False)
     assert checks.warnings(host, now, 100*1024**3, 200*1024**3) == []
+    host.cloud.failed = True
+    host.audit.orphan = 1
+    alerts = " ".join(checks.warnings(host, now, 100*1024**3, 200*1024**3))
+    assert "备份失败" in alerts and "未引用 1" in alerts
     host.last_sync = now - 37*3600
     host.cert_end = now + 30*86400
     host.checked_at -= 3601
@@ -53,3 +60,24 @@ def test_host_status_never_returns_raw_logs(client, admin_headers, monkeypatch, 
         assert response.status_code == 200
         assert "internal-value" not in response.text
         assert response.json()["warnings"]
+
+
+def test_backup_status_filters_private_fields(client, admin_headers, monkeypatch, tmp_path):
+    import time
+    import json
+
+    now = int(time.time())
+    path = tmp_path/"status.json"
+    monkeypatch.setattr(checks, "REPORT", path)
+    path.write_text(json.dumps({"checked_at":now}))
+    (tmp_path/"cloud.json").write_text(json.dumps(dict(attempt=now, success=now, failed=False,
+                                                     versions=3, token="ignored-value")))
+    (tmp_path/"audit.json").write_text(json.dumps(dict(checked=now, failed=False, missing=1)))
+    r = client.get("/api/admin/checks", headers=admin_headers)
+    assert r.json()["host"]["cloud"]["versions"] == 3
+    assert "ignored-value" not in r.text
+    assert "缺失 1" in " ".join(r.json()["warnings"])
+    (tmp_path/"cloud.json").write_text("broken")
+    r = client.get("/api/admin/checks", headers=admin_headers)
+    assert r.json()["host"]["cloud"] is None
+    assert r.json()["host"]["audit"]["missing"] == 1

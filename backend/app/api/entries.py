@@ -264,56 +264,42 @@ def timeline_summary(
     """时间轴首屏用：按月聚合，只给条数、最近一条时间和一张封面缩略图。
 
     按**记录自己的时区偏移**归月，不按服务器时区，否则月初月末的记录会串月。
-    只取归月所需列并分批迭代，避免一次性把所有行保留在内存里。
+    SQLite 负责归月和排名，查询只返回每月一行。
     """
-    rows = db.execute(
-        select(Entry.id, Entry.happened_at, Entry.happened_tz_offset)
-        .where(Entry.user_id == user.id, *visible_clause())
-        .order_by(Entry.happened_at.desc(), Entry.id.desc())
-        .execution_options(yield_per=256)
+    # SQLite 日期函数会把 .999999 四舍五入到下一秒，先去掉小数。
+    month = func.strftime(
+        "%Y-%m", func.substr(Entry.happened_at, 1, 19),
+        func.printf("%+d minutes", func.coalesce(Entry.happened_tz_offset, 0)),
     )
-
-    months: dict[tuple[int, int], dict] = {}
-    for entry_id, happened_at, offset in rows:
-        local = happened_at + timedelta(minutes=offset or 0)
-        key = (local.year, local.month)
-        bucket = months.get(key)
-        if bucket is None:
-            months[key] = {
-                "count": 1,
-                "latest_id": entry_id,
-                "latest_at": happened_at,
-                "offset": offset or 0,
-            }
-        else:
-            bucket["count"] += 1
-
-    # 每个月的封面 = 该月最新一条记录的第一张图（只签缩略图，不签大图）
-    covers: dict[int, int] = {}
-    latest_ids = [bucket["latest_id"] for bucket in months.values()]
-    if latest_ids:
-        media_rows = db.execute(
-            select(Media.entry_id, Media.id)
-            .where(Media.user_id == user.id, Media.entry_id.in_(latest_ids))
-            .order_by(Media.entry_id, Media.sort, Media.id)
-        ).all()
-        for entry_id, media_id in media_rows:
-            covers.setdefault(entry_id, media_id)
-
-    out: list[MonthSummary] = []
-    for (year, month), bucket in sorted(months.items(), key=lambda item: item[0], reverse=True):
-        cover_id = covers.get(bucket["latest_id"])
-        out.append(
-            MonthSummary(
-                year=year,
-                month=month,
-                count=bucket["count"],
-                latest_at=bucket["latest_at"],
-                latest_tz_offset=bucket["offset"],
-                cover_thumb_url=signed_url(cover_id, "thumb") if cover_id else None,
-            )
+    ranked = (
+        select(
+            Entry.id, Entry.happened_at, Entry.happened_tz_offset, month.label("local_month"),
+            func.count().over(partition_by=month).label("amount"),
+            func.row_number().over(
+                partition_by=month, order_by=(Entry.happened_at.desc(), Entry.id.desc())
+            ).label("position"),
         )
-    return out
+        .where(Entry.user_id == user.id, *visible_clause())
+        .subquery()
+    )
+    cover = (
+        select(Media.id)
+        .where(Media.user_id == user.id, Media.entry_id == ranked.c.id)
+        .order_by(Media.sort, Media.id).limit(1).scalar_subquery()
+    )
+    rows = db.execute(
+        select(ranked, cover.label("cover")).where(ranked.c.position == 1)
+        .order_by(ranked.c.local_month.desc())
+    )
+    return [
+        MonthSummary(
+            year=int(row.local_month[:4]), month=int(row.local_month[5:]),
+            count=row.amount, latest_at=row.happened_at,
+            latest_tz_offset=row.happened_tz_offset or 0,
+            cover_thumb_url=signed_url(row.cover, "thumb") if row.cover else None,
+        )
+        for row in rows
+    ]
 
 
 @router.get("/map", response_model=MapPoints)
@@ -328,9 +314,14 @@ def map_points(
 
     注意这个路由必须排在 /{entry_id} 前面，否则 "map" 会被当成 id 解析。
     """
+    photo = (Media.entry_id == Entry.id, Media.kind == "image")
+    cover = (select(Media.id).where(*photo).order_by(Media.sort, Media.id)
+             .limit(1).correlate(Entry).scalar_subquery())
+    count = select(func.count(Media.id)).where(*photo).correlate(Entry).scalar_subquery()
     query = (
-        select(Entry)
-        .options(selectinload(Entry.media.and_(Media.kind == "image")))
+        select(Entry.id, Entry.lat, Entry.lng, Entry.happened_at, Entry.happened_tz_offset,
+               Entry.place_name, func.substr(Entry.content, 1, 120).label("excerpt"),
+               cover.label("cover"), count.label("photos"))
         .where(
             Entry.user_id == user.id,
             *visible_clause(),
@@ -343,7 +334,7 @@ def map_points(
         query = query.where(Entry.happened_at >= _split_time(start, None)[0])
     if end is not None:
         query = query.where(Entry.happened_at < _split_time(end, None)[0])
-    rows = db.scalars(query.order_by(Entry.happened_at.desc()).limit(limit)).all()
+    rows = db.execute(query.order_by(Entry.happened_at.desc(), Entry.id.desc()).limit(limit))
     items = [
         MapPin(
             id=entry.id,
@@ -352,13 +343,12 @@ def map_points(
             happened_at=entry.happened_at,
             happened_tz_offset=entry.happened_tz_offset,
             place_name=entry.place_name,
-            content=entry.content[:120],
-            thumb_url=signed_url(entry.media[0].id, "thumb"),
-            display_url=signed_url(entry.media[0].id, "display"),
-            media_count=len(entry.media),
+            content=entry.excerpt,
+            thumb_url=signed_url(entry.cover, "thumb"),
+            display_url=signed_url(entry.cover, "display"),
+            media_count=entry.photos,
         )
         for entry in rows
-        if entry.media  # 两次查询之间可能刚好删掉了最后一张照片
     ]
     return MapPoints(items=items, total=len(items))
 

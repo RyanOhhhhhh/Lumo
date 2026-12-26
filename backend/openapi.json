@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.19.1"
+    "version": "0.24.0"
   },
   "paths": {
     "/api/auth/login": {
@@ -1533,6 +1533,54 @@
         ]
       }
     },
+    "/api/entries/organize": {
+      "post": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Organize Entries",
+        "operationId": "organize_entries_api_entries_organize_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrganizeBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Organize Entries Api Entries Organize Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/entries": {
       "post": {
         "tags": [
@@ -1696,13 +1744,66 @@
         }
       }
     },
+    "/api/entries/changes": {
+      "post": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Entry Changes",
+        "description": "Compare a client's manifest against this account's complete visible set.",
+        "operationId": "entry_changes_api_entries_changes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object",
+                "title": "Known"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Entry Changes Api Entries Changes Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/entries/summary": {
       "get": {
         "tags": [
           "entries"
         ],
         "summary": "Timeline Summary",
-        "description": "时间轴首屏用：按月聚合，只给条数、最近一条时间和一张封面缩略图。\n\n按**记录自己的时区偏移**归月，不按服务器时区，否则月初月末的记录会串月。\n只取归月所需列并分批迭代，避免一次性把所有行保留在内存里。",
+        "description": "时间轴首屏用：按月聚合，只给条数、最近一条时间和一张封面缩略图。\n\n按**记录自己的时区偏移**归月，不按服务器时区，否则月初月末的记录会串月。\nSQLite 负责归月和排名，查询只返回每月一行。",
         "operationId": "timeline_summary_api_entries_summary_get",
         "responses": {
           "200": {
@@ -2189,6 +2290,16 @@
             }
           },
           {
+            "name": "use-photo-location",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Use-Photo-Location"
+            }
+          },
+          {
             "name": "idempotency-key",
             "in": "header",
             "required": false,
@@ -2287,6 +2398,102 @@
             }
           }
         }
+      }
+    },
+    "/api/media/albums": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Sync Albums",
+        "operationId": "sync_albums_api_media_albums_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlbumBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Sync Albums Api Media Albums Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/media/favorites": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Sync Favorites",
+        "operationId": "sync_favorites_api_media_favorites_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Sync Favorites Api Media Favorites Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/media": {
@@ -3669,6 +3876,62 @@
         ],
         "title": "AdminUserRow"
       },
+      "AlbumBatch": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/AlbumChange"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Changes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changes"
+        ],
+        "title": "AlbumBatch"
+      },
+      "AlbumChange": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "add",
+              "remove",
+              "cover",
+              "rename",
+              "delete"
+            ],
+            "title": "Action"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 24,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "key": {
+            "type": "string",
+            "maxLength": 41,
+            "title": "Key",
+            "default": ""
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 24,
+            "title": "Target",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "name"
+        ],
+        "title": "AlbumChange"
+      },
       "AppliedLocation": {
         "properties": {
           "lat": {
@@ -3740,6 +4003,45 @@
           "file"
         ],
         "title": "Body_upload_media_api_entries__entry_id__media_post"
+      },
+      "CloudCheck": {
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt"
+          },
+          "success": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success"
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed"
+          },
+          "versions": {
+            "type": "integer",
+            "title": "Versions",
+            "default": 0
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempt",
+          "failed"
+        ],
+        "title": "CloudCheck"
       },
       "EntryCreate": {
         "properties": {
@@ -3846,6 +4148,17 @@
       },
       "EntryOut": {
         "properties": {
+          "sync_stamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Stamp"
+          },
           "id": {
             "type": "integer",
             "title": "Id"
@@ -4102,6 +4415,50 @@
         "type": "object",
         "title": "EntryPatch"
       },
+      "FavoriteBatch": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/FavoriteChange"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Changes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changes"
+        ],
+        "title": "FavoriteBatch"
+      },
+      "FavoriteChange": {
+        "properties": {
+          "entry": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Entry"
+          },
+          "photo": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Photo"
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry",
+          "photo",
+          "saved"
+        ],
+        "title": "FavoriteChange"
+      },
       "GalleryItem": {
         "properties": {
           "id": {
@@ -4258,6 +4615,26 @@
       },
       "HostStatus": {
         "properties": {
+          "cloud": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "audit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "checked_at": {
             "type": "integer",
             "title": "Checked At"
@@ -4526,6 +4903,44 @@
         ],
         "title": "MapPoints"
       },
+      "MediaCheck": {
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "title": "Checked"
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files",
+            "default": 0
+          },
+          "missing": {
+            "type": "integer",
+            "title": "Missing",
+            "default": 0
+          },
+          "orphan": {
+            "type": "integer",
+            "title": "Orphan",
+            "default": 0
+          },
+          "invalid": {
+            "type": "integer",
+            "title": "Invalid",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "checked",
+          "failed"
+        ],
+        "title": "MediaCheck"
+      },
       "MediaOut": {
         "properties": {
           "id": {
@@ -4657,6 +5072,75 @@
         ],
         "title": "NicknamePatch",
         "description": "改昵称：1-24 字，首尾空格会去掉。"
+      },
+      "OrganizeBatch": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/OrganizeChange"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Changes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changes"
+        ],
+        "title": "OrganizeBatch"
+      },
+      "OrganizeChange": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Id"
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned"
+          },
+          "starred": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starred"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "OrganizeChange"
       },
       "PasswordChange": {
         "properties": {

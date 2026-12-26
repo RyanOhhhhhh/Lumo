@@ -242,6 +242,8 @@ internal class LumoApi(
         return AdminSession(credential)
     }
 
+    fun backupStatus(admin: AdminSession) = call("/admin/checks", admin.token)
+
     fun trash(admin: AdminSession, page: Int): TrashPage {
         require(page >= 1)
         val result = call("/admin/entries?state=deleted&page=$page&size=20", admin.token)

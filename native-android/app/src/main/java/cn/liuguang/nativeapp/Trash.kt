@@ -80,7 +80,42 @@ internal fun DeleteAction(entry: Entry, reader: JournalReader, expired: () -> Un
 }
 
 @Composable
-internal fun AdminTrash(reader: JournalReader, back: () -> Unit, recovered: (Long) -> Unit) {
+private fun BackupStatus(data: org.json.JSONObject) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val host = data.optJSONObject("host")
+    val cloud = host?.optJSONObject("cloud")
+    val audit = host?.optJSONObject("audit")
+    fun stamp(value: Long?): String = if (value == null || value <= 0) "暂无记录"
+        else java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(value * 1000))
+    fun capacity(bytes: Long) = android.text.format.Formatter.formatFileSize(
+        context, bytes)
+    val warnings = data.optJSONArray("warnings")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (warnings != null) for (i in 0 until warnings.length()) {
+            Text(warnings.getString(i), color = MaterialTheme.colorScheme.error)
+        }
+        Text("NAS · 最近同步", style = MaterialTheme.typography.titleMedium)
+        Text(stamp(host?.optLong("last_sync")))
+        HorizontalDivider()
+        Text("百度网盘 · 最近成功检查", style = MaterialTheme.typography.titleMedium)
+        Text(stamp(cloud?.optLong("success")))
+        if (cloud != null) Text("保留快照 ${cloud.optInt("versions")} 份 · 引用数据 ${capacity(cloud.optLong("size"))}")
+        else Text("暂未收到网盘状态")
+        HorizontalDivider()
+        Text("数据库与媒体巡检", style = MaterialTheme.typography.titleMedium)
+        Text(stamp(audit?.optLong("checked")))
+        if (audit != null && !audit.optBoolean("failed")) {
+            Text("共 ${audit.optInt("files")} 个文件 · 缺失 ${audit.optInt("missing")} · 异常 ${audit.optInt("invalid")} · 未引用 ${audit.optInt("orphan")}")
+        }
+        Text("数据盘可用 ${capacity(data.optLong("disk_free"))}")
+    }
+}
+
+@Composable
+internal fun AdminTrash(reader: JournalReader, back: () -> Unit, backups: Boolean = false, recovered: (Long) -> Unit) {
+    var health by remember { mutableStateOf<org.json.JSONObject?>(null) }
     // Never store the admin credential in the journal session, saved state, or account cache.
     var session by remember { mutableStateOf<AdminSession?>(null) }
     var account by remember { mutableStateOf("") }
@@ -94,6 +129,7 @@ internal fun AdminTrash(reader: JournalReader, back: () -> Unit, recovered: (Lon
     var task by remember { mutableStateOf<Job?>(null) }
     fun forget() {
         session = null
+        health = null
         account = ""
         password = ""
         selected = null
@@ -115,6 +151,11 @@ internal fun AdminTrash(reader: JournalReader, back: () -> Unit, recovered: (Lon
         task = scope.launch(Dispatchers.Main.immediate) {
             try {
                 val admin = session ?: reader.adminLogin(account, input).also { session = it }
+                if (backups) {
+                    health = null
+                    health = reader.backupStatus(admin)
+                    return@launch
+                }
                 var next = target
                 if (restore != null) {
                     val hidden = reader.recover(admin, restore)
@@ -141,6 +182,7 @@ internal fun AdminTrash(reader: JournalReader, back: () -> Unit, recovered: (Lon
                     e is ApiFailure && e.status == 429 -> explain(e)
                     message != null -> "已恢复，请刷新列表"
                     restore != null -> "恢复结果未确认，请刷新核对"
+                    backups -> "暂时无法获取备份状态，请刷新重试"
                     else -> "暂时无法访问回收站，请重试"
                 }
             } finally { busy = false }
@@ -159,12 +201,13 @@ internal fun AdminTrash(reader: JournalReader, back: () -> Unit, recovered: (Lon
             TextButton(back, enabled = !busy) { Text(if (session == null) "‹  返回我的" else "退出管理") }
             if (session != null) TextButton({ request(page) }, enabled = !busy) { Text("刷新") }
         }
-        Text("回收站", style = MaterialTheme.typography.headlineMedium)
+        Text(if (backups) "数据与备份" else "回收站", style = MaterialTheme.typography.headlineMedium)
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (session == null) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("仅管理员可查看和恢复各账号已删除的记录。此处独立登录，退出页面或进入后台后需重新验证。")
+                Text(if (backups) "管理员验证后可查看 NAS、百度网盘和媒体巡检结果。退出页面或切到后台后需重新验证。"
+                    else "仅管理员可查看和恢复各账号已删除的记录。此处独立登录，退出页面或进入后台后需重新验证。")
                 OutlinedTextField(account, { account = it }, Modifier.fillMaxWidth(), enabled = !busy,
                     label = { Text("管理员用户名或邮箱") }, singleLine = true)
                 SecretField(password, "管理员密码", busy) { password = it }
@@ -172,6 +215,8 @@ internal fun AdminTrash(reader: JournalReader, back: () -> Unit, recovered: (Lon
                     Text("登录管理")
                 }
             }
+        } else if (backups) {
+            health?.let { BackupStatus(it) }
         } else result?.let { data ->
             if (data.total == 0) Text("回收站为空")
             else {

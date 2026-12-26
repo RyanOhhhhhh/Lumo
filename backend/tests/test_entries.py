@@ -372,5 +372,20 @@ def test_timeline_summary_groups_by_local_month(
     assert pairs == sorted(pairs, reverse=True)
 
 
+def test_month_summary_keeps_last_microsecond_and_negative_offsets(client, user_headers):
+    def counts():
+        rows = client.get("/api/entries/summary", headers=user_headers).json()
+        return {(r["year"], r["month"]): r["count"] for r in rows}
+
+    before = counts()
+    _create(client, user_headers, content="月底", happened_at="2024-02-29T23:59:59.999999-05:00",
+            tz_offset_minutes=-300)
+    _create(client, user_headers, content="月初", happened_at="2024-03-01T00:00:00-05:00",
+            tz_offset_minutes=-300)
+    after = counts()
+    for month in (2, 3):
+        assert after[(2024, month)] == before.get((2024, month), 0) + 1
+
+
 def test_timeline_summary_requires_auth(client: TestClient) -> None:
     assert client.get("/api/entries/summary").status_code == 401

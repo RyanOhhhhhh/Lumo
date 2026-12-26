@@ -168,6 +168,8 @@ def run():
         if sys.argv[1:]==["prepare"]:
             return
         cloud_whole.sync(root,data,cfg,lambda path,item:upload(cfg,path,item))
+        from cloud_health import record
+        record(True,data)
         print("upload confirmed")
         (ROOT/"FAILED").unlink(missing_ok=True)
 
@@ -179,6 +181,8 @@ if __name__=="__main__":
     except Exception as exc:
         error = datetime.now(ZONE).isoformat()+" "+type(exc).__name__
         (ROOT/"FAILED").write_text(error)
+        from cloud_health import record
+        record(False)
         subprocess.run(["logger","-p","user.err","-t","lumo-backup",error])
         subprocess.run(["wall","Lumo backup failed: "+error],check=False)
         print(error,file=sys.stderr)

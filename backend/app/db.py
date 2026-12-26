@@ -96,6 +96,18 @@ def _ensure_columns() -> None:
                 f"ON {table}({scope}, request_key)"
             )
 
+        if {"user_id", "happened_at", "id", "deleted_at"} <= entry_columns:
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_entries_visible_timeline "
+                "ON entries(user_id, happened_at DESC, id DESC) "
+                "WHERE hidden_at IS NULL AND deleted_at IS NULL"
+            )
+        media_columns = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(media)")}
+        if {"entry_id", "kind", "sort", "id"} <= media_columns:
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_media_entry_kind_sort ON media(entry_id, kind, sort, id)"
+            )
+
         # reports 表是后加的，老库要补这几列（记录变没变，靠指纹判断要不要重写报告）
         report_columns = {
             row[1] for row in conn.exec_driver_sql("PRAGMA table_info(reports)")

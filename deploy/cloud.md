@@ -37,6 +37,10 @@ $f = Read-Host '输入旧版完整包路径'
 
 ## N100
 
+宿主机还需 cloud_whole.py 和 cloud_health.py。cloud_delta.py 成功或失败写入 /srv/lumo/lumo-data/ops/cloud.json，成功时间对应最近一次核实云端清单和大小，不代表逐字节解密验证。size 仅统计当前保留快照引用的密文。周日北京时间 02:30 运行 python3 -B cloud_health.py，检查 SQLite 完整性、外键和媒体引用、空文件、原图长度，输出 ops/audit.json。检查只读，不移除未引用照片。
+
+whole 下已确认上传且不再被保留快照引用的本地密文，登记满七天并复核摘要后才回收。云端文件不自动删除。API 通过原有只读挂载读取汇总。管理员打开巡检页面时可见异常，未配置手机后台推送。
+
 lumo 的 ~/.local/share/lumo-cloud 放 cloud_backup.py、cloud_baidu.py、cloud_delta.py 和 bin/usr/bin/age。依赖 Python 3.11+、requests、cron。~/.config/lumo-cloud 放 recipient.txt、recipient.sha256 和 baidu.json。目录权限 700，配置 600。delta/index.json 为本地去重索引，禁止上传。丢失索引后将重建基线，旧版本仍可由网盘恢复。
 
 北京时间 03:00 和 05:00 执行同一增量检查，未授权时等待。手动重试及查看错误如下。

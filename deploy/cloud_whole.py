@@ -2,6 +2,8 @@
 import hashlib
 import json
 import os
+import re
+import time
 import subprocess
 import tarfile
 import tempfile
@@ -141,6 +143,29 @@ def build(state,root,pub,age,scratch,budget=BUDGET):
         return data
 
 
+def retire_cache(root, data, previous, now):
+    """Only evict known, confirmed local ciphertext after a seven-day grace period."""
+    live = set(data["packs"]) | {s["file"] for s in data["history"]}
+    pending = data.setdefault("retired", {})
+    for obj in previous:
+        if obj.get("sent") and obj["file"] not in live:
+            pending.setdefault(obj["file"], dict(at=now, digest=obj["sha256"]))
+    for name, info in list(pending.items()):
+        if name in live:
+            del pending[name]
+            continue
+        if now-info["at"] < 7*86400 or not re.fullmatch(r"[a-f0-9]{32}(?:\.snapshot)?\.age",name):
+            continue
+        path = root/name
+        if path.is_symlink():
+            continue
+        if path.exists():
+            if not path.is_file() or sha(path)!=info["digest"]:
+                continue
+            path.unlink()
+        del pending[name]
+
+
 def sync(root,data,cfg,send):
     items = [*data["packs"].values(),*data["history"]]
     sizes = remote_sizes(cfg)
@@ -159,4 +184,5 @@ def sync(root,data,cfg,send):
     live = {k for entry in data["history"] for k in entry["refs"]}
     data["packs"] = {k:p for k,p in data["packs"].items() if k in live}
     data["objects"] = {h:v for h,v in data["objects"].items() if all(p[0] in live for p in v)}
+    retire_cache(root,data,items,int(time.time()))
     atomic(root/"index.json",data)

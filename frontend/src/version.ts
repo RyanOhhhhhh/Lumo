@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.23.0'
+export const APP_VERSION = '0.24.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.24.0',
+    date: '2026-12-26',
+    items: ['管理员巡检增加百度网盘、数据库与媒体异常提示，优化地图和时间轴查询。']
+  },
   {
     version: '0.23.0',
     date: '2026-12-22',

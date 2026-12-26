@@ -107,6 +107,9 @@ internal class JournalReader(
     suspend fun adminLogin(account: String, password: String) =
         withContext(Dispatchers.IO) { api.adminSession(account, password) }
 
+    suspend fun backupStatus(admin: AdminSession) =
+        withContext(Dispatchers.IO) { api.backupStatus(admin) }
+
     suspend fun trash(admin: AdminSession, page: Int) =
         withContext(Dispatchers.IO) { api.trash(admin, page) }
 

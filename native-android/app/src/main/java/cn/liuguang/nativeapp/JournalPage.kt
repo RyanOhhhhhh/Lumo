@@ -109,6 +109,7 @@ internal fun JournalPage(
     }
     var hidden by remember(reader) { mutableStateOf(false) }
     var trash by remember(reader) { mutableStateOf(false) }
+    var backups by remember(reader) { mutableStateOf(false) }
     var query by remember(reader) { mutableStateOf("") }
     var filters by remember(reader) { mutableStateOf(SearchFilters()) }
     val results = remember(entries, query, filters) { filters.apply(entries, query) }
@@ -216,6 +217,7 @@ internal fun JournalPage(
                 }
             }
             showQueue && outbox != null -> QueuePage(outbox, rows, { showQueue = false }, reconnect)
+            backups -> AdminTrash(reader, { backups = false }, backups = true) {}
             trash -> AdminTrash(reader, { trash = false }) { owner ->
                 if (owner == home.member.id) {
                     reports.loaded = false
@@ -259,9 +261,9 @@ internal fun JournalPage(
                         Spacer(Modifier.height(16.dp))
                         Column(Modifier.clip(RoundedCornerShape(22.dp)).background(colors.surface)) {
                             listOf("记录偏好", "外观与阅读", "已隐藏", "回收站 · 管理员登录",
-                                "存储与导出", "关于留光与更新", "桌面与提醒").forEachIndexed { index, title ->
+                                "存储与导出", "关于留光与更新", "桌面与提醒", "数据与备份 · 管理员登录").forEachIndexed { index, title ->
                                 if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.outlineVariant.copy(.55f))
-                                val available = index == 1 || index >= 4 || !home.offline
+                                val available = index == 1 || index in 4..6 || !home.offline
                                 Row(Modifier.fillMaxWidth().clickable(enabled = available) {
                                     when (index) {
                                         0 -> preferences = true
@@ -271,6 +273,7 @@ internal fun JournalPage(
                                         4 -> storage = true
                                         5 -> about = true
                                         6 -> daily = true
+                                        7 -> backups = true
                                     }
                                 }.padding(18.dp, 15.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(title, Modifier.weight(1f), color = if (available) colors.onSurface else colors.onSurfaceVariant)
