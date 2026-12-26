@@ -17,6 +17,9 @@ def decrypt(age,key,path):
 
 
 def restore(age,key,manifest,dest):
+    if manifest.get("format")==3:
+        from cloud_unpack import restore as unpack_whole
+        return unpack_whole(age,key,manifest,dest)
     files = manifest["files"]
     dest.mkdir(mode=0o700)
     def unpack(name):

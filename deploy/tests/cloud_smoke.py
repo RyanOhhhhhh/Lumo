@@ -74,6 +74,23 @@ with tempfile.TemporaryDirectory() as tmp:
     db.execute("update entries set secret='fixture-only'")
     db.commit()
     print("PASS delta, retry, retention, old and new restore")
+    import cloud_whole as w
+    whole = home/"whole"
+    def run_whole():
+        return w.build(home,whole,pub,age,home,budget=2048)
+    v = run_whole()
+    assert v==run_whole()
+    snap = read(age,key,whole/v["history"][-1]["file"])
+    assert restore(age,key,snap,home/"whole-out")["media"]==1
+    media_ids = snap["objects"][snap["files"]["media/orig.jpg"]]
+    assert len(media_ids)==1 and len(snap["objects"][snap["files"]["db/liuguang.db"]])>1
+    db.execute("update entries set secret='test2'")
+    db.commit()
+    v2 = run_whole()
+    assert v2["objects"][snap["files"]["media/orig.jpg"]]==media_ids
+    db.execute("update entries set secret='fixture-only'")
+    db.commit()
+    print("PASS whole archive, split database, media reuse")
     pack,counts = seal(home,pub,age,out,home)
     decrypted = subprocess.run([age,"-d","-i",key,pack],stdout=subprocess.PIPE,check=True)
     import io

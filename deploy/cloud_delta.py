@@ -154,7 +154,8 @@ def run():
     from cloud_baidu import upload
     cfg = CONFIG/"baidu.json"
     pub = CONFIG/"recipient.txt"
-    root = ROOT/"delta"
+    import cloud_whole
+    root = ROOT/"whole"
     with (ROOT/"lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if not cfg.exists() and sys.argv[1:]!=["prepare"]:
@@ -162,11 +163,11 @@ def run():
             return
         if sha(pub)!=(CONFIG/"recipient.sha256").read_text().strip():
             raise ValueError("wrong recipient")
-        data = build(STATE,root,pub,AGE,"/dev/shm")
+        data = cloud_whole.build(STATE,root,pub,AGE,"/dev/shm")
         print("objects",len(data["objects"]),"versions",len(data["history"]))
         if sys.argv[1:]==["prepare"]:
             return
-        sync(root,data,lambda path,item:upload(cfg,path,item),cfg)
+        cloud_whole.sync(root,data,cfg,lambda path,item:upload(cfg,path,item))
         print("upload confirmed")
         (ROOT/"FAILED").unlink(missing_ok=True)
 
