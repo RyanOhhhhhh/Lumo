@@ -13,6 +13,20 @@ import pytest
 from app.services import reporting
 
 
+def test_default_period_uses_beijing_midnight(monkeypatch):
+    from datetime import timezone
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 31, 16, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(reporting, "datetime", Clock)
+    for kind in ("daily", "weekly", "monthly", "yearly"):
+        assert reporting.period_bounds(kind, None) == reporting.period_bounds(kind, date(2027, 1, 1))
+    assert reporting.period_bounds("daily", date(2026, 12, 31))[1] == datetime(2026, 12, 31, 16)
+
+
 def test_period_bounds_daily_weekly_monthly_yearly() -> None:
     # 2026-11-22 是周日；本地 0 点 = UTC 前一天 16:00
     daily_start, daily_end = reporting.period_bounds("daily", date(2026, 11, 22))

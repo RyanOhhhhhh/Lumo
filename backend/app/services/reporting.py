@@ -16,7 +16,7 @@ import base64
 import hashlib
 import json
 from collections import Counter
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -61,8 +61,10 @@ def local_dt(value: datetime, offset_minutes: int | None) -> datetime:
     return value + timedelta(minutes=offset_minutes or LOCAL_TZ_OFFSET)
 
 
-def period_bounds(kind: str, anchor: date) -> tuple[datetime, datetime]:
+def period_bounds(kind: str, anchor: date | None) -> tuple[datetime, datetime]:
     """返回该周期的 [start, end)，是给数据库用的 UTC naive 时间。"""
+    if anchor is None:
+        anchor = datetime.now(timezone(timedelta(minutes=LOCAL_TZ_OFFSET))).date()
     if kind == "daily":
         start = datetime.combine(anchor, time.min)
         end = start + timedelta(days=1)
@@ -362,7 +364,7 @@ def generate_report(
         raise ReportError(
             "还没有配置 DeepSeek API Key：把它写进 backend/.env 的 DEEPSEEK_API_KEY 再重启后端"
         )
-    start, end = period_bounds(kind, anchor or date.today())
+    start, end = period_bounds(kind, anchor)
 
     existing = db.scalar(
         select(Report).where(

@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.28.1'
+export const APP_VERSION = '0.28.2'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.28.2',
+    date: '2026-12-27',
+    items: ['修复 UTC 服务器在北京时间凌晨生成总结时默认日期偏早一天的问题。']
+  },
   {
     version: '0.28.1',
     date: '2026-12-27',
