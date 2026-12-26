@@ -46,7 +46,7 @@ def credentials(path, new=None):
 
 
 def upload(path, file, meta):
-    if file.is_symlink() or not re.fullmatch("[0-9a-f]{32}\\.age", file.name):
+    if file.is_symlink() or not re.fullmatch(r"[0-9a-f]{32}(?:\.snapshot)?\.age", file.name):
         raise ValueError("not an encrypted backup")
     size = file.stat().st_size
     if size != meta["bytes"] or size > BLOCK*1024:

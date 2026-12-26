@@ -31,7 +31,7 @@ def main():
     if not code:
         raise SystemExit("缺少授权码")
     payload = json.dumps(dict(app=app,key=key,secret=secret,code=code)).encode()
-    subprocess.run(ssh+[base+"python3 -Bu cloud_baidu.py authorize && python3 -Bu cloud_backup.py upload"],
+    subprocess.run(ssh+[base+"python3 -Bu cloud_baidu.py authorize && python3 -Bu cloud_delta.py"],
                    input=payload,check=True)
     print("已完成。请在网盘应用目录核对 .age 文件。")
 

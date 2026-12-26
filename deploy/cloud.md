@@ -7,33 +7,31 @@
 3. Windows 连接家庭网络，双击同目录的百度网盘授权.cmd。需要 Python 3.11+ 和已验证主机指纹的 OpenSSH。可用 LUMO_CLOUD_HOST 和 LUMO_CLOUD_IDENTITY 指定 SSH 目标与密钥路径。按提示输入目录名和应用信息，在百度页面确认账号、应用和授权范围，将一次性授权码粘贴回终端。授权后立即上传最新密文。若授权失效，重新运行。
 4. 核对网盘 /apps/应用目录名/ 下的随机文件名与大小。首次建议下载到独立目录，用下面的 verify 校验。仅在下载后验证成功才能确认云端可恢复。
 
+## 增量备份与恢复
+
+首次授权上传全部对象和加密清单。之后以 SHA-256 判断内容变化，媒体逐文件去重，数据库发生改变才上传新的完整 SQLite 快照。每个版本都包含完整引用，先确认对象再发布清单。云端可见对象大小、时间、清单类型和复用情况。隐私记录、回收站和账号密码哈希随业务库备份。网盘凭据、部署配置和证书不入包。
+
+从网盘将整个应用目录中的 .age 文件原名下载到同一文件夹，包括 .snapshot.age 文件。不要只下载最近一天的文件。双击本目录的留光恢复.cmd，选择下载目录和版本，先验证再恢复。工具从 Windows 的 Recovery 目录读取私钥和 age.exe。验证会在临时目录短暂写出明文，请使用受保护的磁盘。恢复会新建目录，包含 db/liuguang.db 和 media/。请在隔离环境验证后再安排停服切换，另行配置部署密钥。工具不会覆盖生产数据。
+
+旧单包仍可在 PowerShell 里单独解密到安全目录。
+
+```powershell
+$r = "$env:LOCALAPPDATA\Liuguang\Recovery"
+$f = Read-Host '输入旧版完整包路径'
+& "$r\age.exe" -d -i "$r\liuguang-recovery.txt" -o backup.tar.gz "$f"
+```
+
 ## N100
 
-lumo 用户的 ~/.local/share/lumo-cloud 下放 cloud_backup.py、cloud_baidu.py 和 bin/usr/bin/age，依赖 Python 3.11+、requests 和 cron。~/.config/lumo-cloud 保存 recipient.txt 公钥、recipient.sha256 纯十六进制摘要和授权生成的 baidu.json。目录权限 700，配置 600。重装时从离线副本核对公钥摘要并重新授权。
+lumo 的 ~/.local/share/lumo-cloud 放 cloud_backup.py、cloud_baidu.py、cloud_delta.py 和 bin/usr/bin/age。依赖 Python 3.11+、requests、cron。~/.config/lumo-cloud 放 recipient.txt、recipient.sha256 和 baidu.json。目录权限 700，配置 600。delta/index.json 为本地去重索引，禁止上传。丢失索引后将重建基线，旧版本仍可由网盘恢复。
 
-UTC 主机的 crontab 在 19:00 执行 daily，21:00 执行 upload。对应北京时间次日 03:00 和 05:00。未授权时等待。进入任务目录后可运行以下命令。
+北京时间 03:00 和 05:00 执行同一增量检查，未授权时等待。手动重试及查看错误如下。
 
 ```sh
 cd ~/.local/share/lumo-cloud
 tail -n 20 daily.log
-cat latest.json
-python3 -Bu cloud_backup.py upload
+journalctl -t lumo-backup -n 10
+python3 -Bu cloud_delta.py
 ```
 
-upload 只重试最新包。latest.json 的 uploaded 表示接口确认文件路径、大小和文件 ID。连续失败时旧包仍在 out，新一天只跟踪最新包。每日全量，无自动删除，定期检查磁盘和云盘容量。单包上限 4 GiB，数据库表集合改变、媒体缺失或剩余空间不足时需检查任务。无独立告警。
-
-SQLite 在线快照在 /dev/shm 创建。数据库包括所有账号的密码哈希、隐藏记录、回收站、总结等。仅加入数据库引用的原图、显示图、缩略图、头像等媒体。排除 .env、部署证书、SSH 私钥和网盘凭据。压缩流经过 age 加密后写入 out。云端可见密文大小和时间。NAS 独立运行。
-
-## 离线校验与恢复
-
-在 Windows PowerShell 中指定下载文件。第一条校验命令不写出明文，第二条解密命令仅限恢复时在受保护的离线目录执行。
-
-```powershell
-$r = "$env:LOCALAPPDATA\Liuguang\Recovery"
-$f = Read-Host '输入 .age 文件完整路径'
-python.exe -B D:\留光\deploy\cloud_backup.py verify "$r\age.exe" "$r\liuguang-recovery.txt" "$f"
-if ($LASTEXITCODE -ne 0) { throw '校验失败' }
-& "$r\age.exe" -d -i "$r\liuguang-recovery.txt" -o backup.tar.gz "$f"
-```
-
-解密结果含 db/liuguang.db 和 media/。先在隔离环境试恢复，另行配置部署密钥。避免覆盖正在运行的数据库。
+失败写 FAILED 并通知在线终端。每次检查本地密文摘要和远端文件名、长度，补传缺件。单对象上限 4 GiB。云端完整性最终需下载解密验证。确认上传后本地缓存按 30 天、12 周、12 月、历年各周期最新版本保留，只回收不再引用的对象。没有变化不创建新版本。云端仅累积清理候选 delta/cleanup-plan.json，不自动删除。NAS 独立运行。

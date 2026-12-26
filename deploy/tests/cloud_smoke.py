@@ -30,6 +30,42 @@ with tempfile.TemporaryDirectory() as tmp:
       create table reports(id);create table report_runs(id);create table site_policy(id);create table album_members(id);
     """)
     out = home/"out"
+    from cloud_delta import build, sync
+    from cloud_restore import read, restore
+    delta = home/"delta"
+    def capture():
+        return build(home,delta,pub,age,home)
+    first = capture()
+    assert len(first["objects"])==2 and first==capture()
+    sent = []
+    def fail(path,item):
+        if sent:
+            raise OSError()
+        sent.append(path)
+    try:
+        sync(delta,first,fail)
+    except OSError:
+        pass
+    sync(delta,capture(),lambda p,i:sent.append(p))
+    assert len(set(sent))==len(sent)==3
+    db.execute("update entries set secret='changed'")
+    db.commit()
+    second = capture()
+    assert len(second["objects"])==3
+    db.execute("delete from media")
+    db.commit()
+    third = capture()
+    assert len(third["history"])==3
+    old = read(age,key,sent[-1])
+    assert restore(age,key,old,home/"old")["media"]==1
+    assert (home/"old/media/orig.jpg").read_bytes()==b"fixture-only"
+    sync(delta,third,lambda p,i:sent.append(p))
+    assert len(third["history"])==1
+    assert restore(age,key,read(age,key,sent[-1]),home/"new")["media"]==0
+    db.execute("insert into media values('orig.jpg','display.jpg','thumb.jpg',12)")
+    db.execute("update entries set secret='fixture-only'")
+    db.commit()
+    print("PASS delta, retry, retention, old and new restore")
     pack,counts = seal(home,pub,age,out,home)
     decrypted = subprocess.run([age,"-d","-i",key,pack],stdout=subprocess.PIPE,check=True)
     import io
