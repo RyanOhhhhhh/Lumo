@@ -54,6 +54,12 @@ def build(state,root,pub,age,scratch,budget=BUDGET):
                 raise ValueError("missing media")
             paths["media/"+key] = p
         files = {k:sha(p) for k,p in paths.items()}
+        # Original keys are immutable. Refuse same-length corruption as well.
+        originals = {k:files["media/"+k] for k,n in refs.items() if n is not None}
+        prior = data.get("verified_originals",{})
+        if any(k in prior and prior[k]!=digest for k,digest in originals.items()):
+            raise ValueError("original digest mismatch")
+        data["candidate_originals"] = originals
         version = hashlib.sha256(json.dumps(files,sort_keys=True).encode()).hexdigest()
         if data["history"] and data["history"][-1]["version"]==version:
             return data
@@ -185,4 +191,6 @@ def sync(root,data,cfg,send):
     data["packs"] = {k:p for k,p in data["packs"].items() if k in live}
     data["objects"] = {h:v for h,v in data["objects"].items() if all(p[0] in live for p in v)}
     retire_cache(root,data,items,int(time.time()))
+    if "candidate_originals" in data:
+        data["verified_originals"] = data.pop("candidate_originals")
     atomic(root/"index.json",data)

@@ -80,6 +80,17 @@ with tempfile.TemporaryDirectory() as tmp:
         return w.build(home,whole,pub,age,home,budget=2048)
     v = run_whole()
     assert v==run_whole()
+    v["verified_originals"] = v.pop("candidate_originals")
+    from cloud_backup import atomic
+    atomic(whole/"index.json",v)
+    (media/"orig.jpg").write_bytes(b"altered-data")
+    try:
+        run_whole()
+    except ValueError as e:
+        assert "digest mismatch" in str(e)
+    else:
+        raise AssertionError("same-length corruption accepted")
+    (media/"orig.jpg").write_bytes(b"fixture-only")
     snap = read(age,key,whole/v["history"][-1]["file"])
     assert restore(age,key,snap,home/"whole-out")["media"]==1
     media_ids = snap["objects"][snap["files"]["media/orig.jpg"]]
