@@ -2,6 +2,7 @@
 import json
 import re
 import os
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -62,6 +63,56 @@ def read(age,key,path):
     return item
 
 
+def preflight(item, folder):
+    """Check v3 inputs without decrypting media or creating plaintext."""
+    if item.get("format") != 3:
+        return
+    source = Path(item["_source"])
+    objects = item["objects"]
+    sizes = {}
+    bundles = set()
+    for digest, parts in objects.items():
+        if not parts or not re.fullmatch("[a-f0-9]{64}", digest):
+            raise ValueError("invalid object")
+        sizes[digest] = 0
+        for name, _, length, _ in parts:
+            if not re.fullmatch(r"[a-f0-9]{32}\.age", name) or type(length) is not int or length < 0:
+                raise ValueError("invalid part")
+            bundles.add(name)
+            sizes[digest] += length
+    missing = []
+    largest = 0
+    for name in sorted(bundles):
+        path = source / name
+        if not path.is_file() or not path.stat().st_size:
+            missing.append(name)
+        else:
+            largest = max(largest, path.stat().st_size)
+    if missing:
+        raise FileNotFoundError("以下数据包缺失或为空，请从网盘补下载到同一目录。\n" + "\n".join(missing))
+    # All unique parts coexist with either one TAR or the restored files.
+    output = sum(sizes[h] for h in item["files"].values())
+    need = sum(sizes.values()) + max(output, largest)
+    free = shutil.disk_usage(folder).free
+    if free < need:
+        raise OSError(f"目标盘空间不足，预计需要 {need/2**20:.1f} MiB，当前可用 {free/2**20:.1f} MiB。")
+
+
+def scan(age, key, folder):
+    versions = []
+    failures = 0
+    for path in Path(folder).glob("*.snapshot.age"):
+        try:
+            item = read(age, key, path)
+            if not isinstance(item["time"], str) or not isinstance(item["counts"]["entries"], int):
+                raise ValueError("invalid snapshot")
+            versions.append(item)
+        except Exception:
+            failures += 1
+    versions.sort(key=lambda v: v["time"], reverse=True)
+    return versions, failures
+
+
 def gui():
     import tkinter as tk
     from tkinter import filedialog, messagebox
@@ -76,19 +127,60 @@ def gui():
     tk.Label(root,textvariable=status,pady=16).pack()
     box = tk.Listbox(root,width=68,height=12,exportselection=False)
     box.pack(padx=20)
+    def background(task, done, message):
+        q = Queue()
+        def job():
+            try:
+                q.put((True, task()))
+            except (OSError, subprocess.CalledProcessError) as exc:
+                q.put((False, str(exc) if isinstance(exc, OSError) and exc.errno is None
+                       else "请检查文件、密钥和磁盘空间。"))
+            except Exception:
+                q.put((False, "备份校验失败，请检查下载的文件是否完整。"))
+
+        def poll():
+            if q.empty():
+                root.after(150, poll)
+                return
+            ok, result = q.get()
+            for b in buttons:
+                b.config(state="normal")
+            box.config(state="normal")
+            root.protocol("WM_DELETE_WINDOW", root.destroy)
+            status.set("操作完成" if ok else "操作失败")
+            if ok:
+                done(result)
+            else:
+                dialog = tk.Toplevel(root)
+                dialog.title("留光 · 检查结果")
+                detail = tk.Text(dialog, width=64, height=14, wrap="word")
+                detail.insert("1.0", result)
+                detail.config(state="disabled")
+                detail.pack(padx=12, pady=12)
+                def copy():
+                    root.clipboard_clear()
+                    root.clipboard_append(result)
+                tk.Button(dialog, text="复制检查结果", command=copy).pack(pady=8)
+
+        for b in buttons:
+            b.config(state="disabled")
+        box.config(state="disabled")
+        root.protocol("WM_DELETE_WINDOW", lambda: None)
+        status.set(message)
+        Thread(target=job).start()
+        poll()
+
     def choose():
         folder = filedialog.askdirectory()
         if not folder:
             return
         versions.clear()
         box.delete(0,"end")
-        failures = 0
-        for path in Path(folder).glob("*.snapshot.age"):
-            try:
-                versions.append(read(age,key,path))
-            except Exception:
-                failures += 1
-        versions.sort(key=lambda v:v["time"],reverse=True)
+        background(lambda: scan(age, key, folder), show_versions, "正在读取本地备份清单…")
+
+    def show_versions(result):
+        items, failures = result
+        versions.extend(items)
         for v in versions:
             box.insert("end",v["time"][:19]+"    "+str(v["counts"]["entries"])+" 条记录")
         status.set(f"可选 {len(versions)} 个版本，无法读取 {failures} 个")
@@ -102,35 +194,17 @@ def gui():
         folder = None if check else filedialog.askdirectory(title="选择安全的本地位置，将新建恢复目录")
         if not check and not folder:
             return
-        q = Queue()
         def job():
-            try:
-                with tempfile.TemporaryDirectory(dir=folder) as tmp:
-                    dest = Path(tmp)/"data"
-                    restore(age,key,item,dest)
-                    result = "验证成功"
-                    if folder:
-                        target = Path(folder)/("留光恢复-"+os.urandom(5).hex())
-                        dest.rename(target)
-                        result = "已恢复到 "+str(target)
-                    q.put(result)
-            except Exception as e:
-                q.put("恢复失败，请检查密钥、文件和磁盘空间 "+type(e).__name__)
-        def poll():
-            if q.empty():
-                root.after(150,poll)
-            else:
-                for b in buttons:
-                    b.config(state="normal")
-                root.protocol("WM_DELETE_WINDOW",root.destroy)
-                status.set("操作结束")
-                messagebox.showinfo("留光",q.get())
-        for b in buttons:
-            b.config(state="disabled")
-        root.protocol("WM_DELETE_WINDOW",lambda:None)
-        status.set("正在本地解密并校验，请稍候…")
-        Thread(target=job).start()
-        poll()
+            preflight(item, folder or tempfile.gettempdir())
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                dest = Path(tmp)/"data"
+                restore(age,key,item,dest)
+                if folder:
+                    target = Path(folder)/("留光恢复-"+os.urandom(5).hex())
+                    dest.rename(target)
+                    return "已恢复到 "+str(target)
+                return "验证成功"
+        background(job, lambda result: messagebox.showinfo("留光", result), "正在检查文件和空间并校验备份…")
 
     buttons = []
     for title,cmd in [("选择目录",choose),("验证备份",lambda:start(True)),("恢复到新目录",lambda:start(False))]:

@@ -92,6 +92,25 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError("same-length corruption accepted")
     (media/"orig.jpg").write_bytes(b"fixture-only")
     snap = read(age,key,whole/v["history"][-1]["file"])
+    from cloud_restore import preflight, scan
+    from unittest.mock import patch
+    preflight(snap,home)
+    with patch("cloud_restore.shutil.disk_usage") as usage:
+        usage.return_value.free = 0
+        try:
+            preflight(snap,home)
+            raise AssertionError("full disk accepted")
+        except OSError as exc:
+            assert "MiB" in str(exc)
+    missing = {part[0] for parts in snap["objects"].values() for part in parts}
+    try:
+        preflight(dict(snap,_source=str(home/"not-downloaded")),home)
+        raise AssertionError("missing packages accepted")
+    except FileNotFoundError as exc:
+        assert all(name in str(exc) for name in missing)
+    (whole/"damaged.snapshot.age").write_bytes(b"broken")
+    versions, failed = scan(age,key,whole)
+    assert failed == 1 and versions[0]["time"] == snap["time"]
     assert restore(age,key,snap,home/"whole-out")["media"]==1
     media_ids = snap["objects"][snap["files"]["media/orig.jpg"]]
     assert len(media_ids)==1 and len(snap["objects"][snap["files"]["db/liuguang.db"]])>1

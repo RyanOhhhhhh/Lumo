@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.27.1'
+export const APP_VERSION = '0.27.2'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.27.2',
+    date: '2026-12-26',
+    items: ['Windows 离线恢复工具在解密新版数据包前列出缺失或空包，估算目标盘空间，后台扫描历史清单。']
+  },
   {
     version: '0.27.1',
     date: '2026-12-26',
