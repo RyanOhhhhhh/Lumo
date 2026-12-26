@@ -58,6 +58,8 @@ def test_health_boundaries():
     host.audit.checked = now
     assert "校验不一致" in " ".join(checks.warnings(host,now,100*1024**3,200*1024**3))
     host.cloud.failed = True
+    host.cloud.stage = "authorization"
+    assert "令牌刷新" in "".join(checks.warnings(host, now, 100*1024**3, 200*1024**3))
     host.audit.orphan = 1
     alerts = " ".join(checks.warnings(host, now, 100*1024**3, 200*1024**3))
     assert "备份失败" in alerts and "未引用 1" in alerts

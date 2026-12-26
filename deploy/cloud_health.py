@@ -19,10 +19,12 @@ def publish(name, values, directory=OPS):
     os.replace(f.name,directory/name)
 
 
-def record(success, data=None, directory=OPS):
+def record(success, data=None, directory=OPS, stage=None):
     try:
         last = json.loads((directory/"cloud.json").read_bytes())
     except (OSError,ValueError):
+        last = {}
+    if not isinstance(last, dict):
         last = {}
     now = int(time.time())
     report = dict(attempt=now,failed=not success,success=last.get("success"),
@@ -30,9 +32,11 @@ def record(success, data=None, directory=OPS):
     if success:
         items = [*data["packs"].values(),*data["history"]]
         report.update(success=now,versions=len(data["history"]),size=sum(i["bytes"] for i in items))
-    publish("cloud.json",report,directory)
+    if not success and stage in ("recipient","authorization","archive","sync","report"):
+        report["stage"] = stage
     if success and "space" in data:
         publish("space.json",data["space"],directory)
+    publish("cloud.json",report,directory)
 
 
 def audit(state=STATE):

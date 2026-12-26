@@ -607,6 +607,7 @@ class RegistrationPolicy(BaseModel):
 
 
 class CloudCheck(BaseModel):
+    stage: Literal["recipient", "authorization", "archive", "sync", "report"] | None = None
     attempt: int
     success: int | None = None
     failed: bool

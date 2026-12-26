@@ -149,40 +149,58 @@ def sync(root,data,send,cfg=None):
             path.unlink()
 
 
-def run():
+class ReportedFailure(Exception):
+    """The current failure was recorded while holding the backup lock."""
+
+
+def run(prepare=False):
     import fcntl
-    from cloud_baidu import upload
+    from cloud_baidu import upload, credentials
+    from cloud_health import record
     cfg = CONFIG/"baidu.json"
     pub = CONFIG/"recipient.txt"
     import cloud_whole
     root = ROOT/"whole"
     with (ROOT/"lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if not cfg.exists() and sys.argv[1:]!=["prepare"]:
-            print("pending Baidu authorization")
-            return
-        if sha(pub)!=(CONFIG/"recipient.sha256").read_text().strip():
-            raise ValueError("wrong recipient")
-        data = cloud_whole.build(STATE,root,pub,AGE,"/dev/shm")
-        print("objects",len(data["objects"]),"versions",len(data["history"]))
-        if sys.argv[1:]==["prepare"]:
-            return
-        cloud_whole.sync(root,data,cfg,lambda path,item:upload(cfg,path,item))
-        from cloud_health import record
-        record(True,data)
-        print("upload confirmed")
-        (ROOT/"FAILED").unlink(missing_ok=True)
+        stage = "recipient"
+        try:
+            if sha(pub)!=(CONFIG/"recipient.sha256").read_text().strip():
+                raise ValueError("wrong recipient")
+            if not prepare:
+                stage = "authorization"
+                credentials(cfg)
+            stage = "archive"
+            data = cloud_whole.build(STATE,root,pub,AGE,"/dev/shm")
+            print("objects",len(data["objects"]),"versions",len(data["history"]))
+            if prepare:
+                return
+            stage = "sync"
+            cloud_whole.sync(root,data,cfg,lambda path,item:upload(cfg,path,item))
+            stage = "report"
+            (ROOT/"FAILED").unlink(missing_ok=True)
+            record(True,data)
+            print("upload confirmed")
+        except Exception as exc:
+            if prepare:
+                raise
+            record(False, stage=stage)
+            raise ReportedFailure(stage) from exc
 
 
 if __name__=="__main__":
     os.umask(0o077)
     try:
-        run()
+        run(prepare=sys.argv[1:]==["prepare"])
     except Exception as exc:
-        error = datetime.now(ZONE).isoformat()+" "+type(exc).__name__
+        detail = type(exc).__name__
+        if isinstance(exc, ReportedFailure):
+            detail = str(exc)+" "+type(exc.__cause__).__name__
+        elif sys.argv[1:] != ["prepare"]:
+            from cloud_health import record
+            record(False)
+        error = datetime.now(ZONE).isoformat()+" "+detail
         (ROOT/"FAILED").write_text(error)
-        from cloud_health import record
-        record(False)
         subprocess.run(["logger","-p","user.err","-t","lumo-backup",error])
         subprocess.run(["wall","Lumo backup failed: "+error],check=False)
         print(error,file=sys.stderr)

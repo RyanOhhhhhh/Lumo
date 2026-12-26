@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.27.2"
+    "version": "0.27.3"
   },
   "paths": {
     "/api/auth/login": {
@@ -4055,6 +4055,24 @@
       },
       "CloudCheck": {
         "properties": {
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "recipient",
+                  "authorization",
+                  "archive",
+                  "sync",
+                  "report"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
           "attempt": {
             "type": "integer",
             "title": "Attempt"

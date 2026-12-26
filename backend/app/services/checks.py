@@ -35,7 +35,14 @@ def warnings(host: HostStatus | None, now: int, free: int, total: int) -> list[s
     if not host.cloud or not host.cloud.success or not 0 <= now-host.cloud.success <= 36*3600:
         alerts.append("最近 36 小时未确认百度网盘备份成功。")
     if host.cloud and host.cloud.failed:
-        alerts.append("百度网盘最近一次备份失败，请检查授权、网络和容量。")
+        reason = {
+            "recipient": "恢复公钥校验未通过，请核对公钥和已保存的指纹。",
+            "authorization": "请检查网盘授权配置和令牌刷新时的网络连接。",
+            "archive": "请检查数据库、媒体文件和本地打包空间。",
+            "sync": "请检查网盘连接、授权、剩余容量和上传结果。",
+            "report": "请检查本地巡检报告目录和可用空间。",
+        }.get(host.cloud.stage, "请检查授权、网络和容量。")
+        alerts.append("百度网盘最近一次备份失败，" + reason)
     space = host.space
     if space is None:
         alerts.append("未收到有效的网盘空间统计，请检查备份任务。")

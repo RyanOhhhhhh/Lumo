@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.27.2'
+export const APP_VERSION = '0.27.3'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.27.3',
+    date: '2026-12-26',
+    items: ['修复网盘授权文件缺失时定时备份静默退出的问题，管理员巡检按失败阶段给出排查提示。']
+  },
   {
     version: '0.27.2',
     date: '2026-12-26',
