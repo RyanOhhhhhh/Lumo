@@ -47,7 +47,7 @@ $f = Read-Host '输入旧版完整包路径'
 
 修复模式把汇总写入 ops/audit.json 和任务日志。recovered 为补回原图数，rebuilt 为重建派生图数，errors 为执行异常数。显示和缩略图检查针对解码错误，不能识别所有外观异常。首次建立原图摘要基线应先核对现有备份。已验证原图内容发生改变会阻止下一次云同步，核实后再处理，勿直接删除备份索引。
 
-宿主机还需 cloud_whole.py 和 cloud_health.py。cloud_delta.py 成功或失败写入 /srv/lumo/lumo-data/ops/cloud.json，成功时间对应最近一次核实云端清单和大小，不代表逐字节解密验证。size 仅统计当前保留快照引用的密文。周日北京时间 02:30 运行 python3 -B cloud_health.py，检查 SQLite 完整性、外键和媒体引用、空文件、原图长度，输出 ops/audit.json。检查只读，不移除未引用照片。
+宿主机还需 cloud_whole.py 和 cloud_health.py。cloud_delta.py 成功或失败写入 /srv/lumo/lumo-data/ops/cloud.json，成功时间对应最近一次核实云端清单和大小，不代表逐字节解密验证。size 仅统计当前保留快照引用的密文。北京时间每天 00:55 运行 python3 -B media_repair.py --apply --wait-nas 1200，取代原每周只读任务。N100 当前使用 UTC，对应 cron 为 55 16 * * *。结果写入 ops/audit.json，不移除未引用照片。
 
 whole 下已确认上传且不再被保留快照引用的本地密文，登记满七天并复核摘要后才回收。云端文件不自动删除。API 通过原有只读挂载读取汇总。管理员打开巡检页面时可见异常，未配置手机后台推送。
 
