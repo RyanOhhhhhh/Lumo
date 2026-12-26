@@ -105,6 +105,17 @@ private fun BackupStatus(data: org.json.JSONObject, owner: Long?) {
         Text(stamp(cloud?.optLong("success")))
         if (cloud != null) Text("保留快照 ${cloud.optInt("versions")} 份 · 引用数据 ${capacity(cloud.optLong("size"))}")
         else Text("暂未收到网盘状态")
+        host?.optJSONObject("space")?.let { space ->
+            val total = space.optLong("total")
+            val pending = space.optLong("pending")
+            Text("网盘备份目录 · ${space.optInt("files")} 个文件 · ${capacity(total)}")
+            if (space.optBoolean("blocked")) {
+                Text("目录或快照引用异常，已暂停清理")
+            } else {
+                Text("保留版本占用 ${capacity(total - pending)} · 历史文件 ${capacity(pending)}")
+                Text("已过 30 天保护期可清理 ${capacity(space.optLong("eligible"))}")
+            }
+        }
         val verify = host?.optJSONObject("verify")
         Text("密文回读 · 最近成功校验",style=MaterialTheme.typography.titleMedium)
         Text(stamp(verify?.optLong("success")))

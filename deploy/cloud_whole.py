@@ -35,6 +35,35 @@ def batches(records, budget):
         yield group
 
 
+def media_hashes(paths,data,now):
+    # Always read the DB. Recheck every media byte at least once per week.
+    old = data.get("fingerprints",{})
+    cache = {}
+    hashes = {}
+    hits = 0
+    for name,path in paths.items():
+        if not name.startswith("media/"):
+            hashes[name] = sha(path)
+            continue
+        def stamp():
+            stat = path.stat()
+            return [stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns]
+        before = stamp()
+        entry = old.get(name)
+        if (entry and entry["stat"]==before and 0<=now-entry["checked"]<7*86400
+                and entry["digest"] in data["objects"]):
+            hits += 1
+        else:
+            entry = dict(stat=before,checked=now,digest=sha(path))
+            if before!=stamp():
+                raise ValueError("media changed while hashing")
+        hashes[name] = entry["digest"]
+        cache[name] = entry
+    data["fingerprints"] = cache
+    print("media fingerprint hits",hits,"of",len(cache))
+    return hashes
+
+
 def build(state,root,pub,age,scratch,budget=BUDGET):
     root.mkdir(mode=0o700,exist_ok=True)
     index = root/"index.json"
@@ -53,7 +82,7 @@ def build(state,root,pub,age,scratch,budget=BUDGET):
                     length is not None and length!=p.stat().st_size):
                 raise ValueError("missing media")
             paths["media/"+key] = p
-        files = {k:sha(p) for k,p in paths.items()}
+        files = media_hashes(paths,data,int(time.time()))
         # Original keys are immutable. Refuse same-length corruption as well.
         originals = {k:files["media/"+k] for k,n in refs.items() if n is not None}
         prior = data.get("verified_originals",{})
@@ -190,6 +219,8 @@ def sync(root,data,cfg,send):
     live = {k for entry in data["history"] for k in entry["refs"]}
     data["packs"] = {k:p for k,p in data["packs"].items() if k in live}
     data["objects"] = {h:v for h,v in data["objects"].items() if all(p[0] in live for p in v)}
+    from cloud_space import track
+    track(data,items,sizes,int(time.time()))
     retire_cache(root,data,items,int(time.time()))
     if "candidate_originals" in data:
         data["verified_originals"] = data.pop("candidate_originals")

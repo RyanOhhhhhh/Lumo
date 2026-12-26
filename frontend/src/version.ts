@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.26.0'
+export const APP_VERSION = '0.27.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.27.0',
+    date: '2026-12-26',
+    items: ['新增网盘备份空间明细，加快容量统计和增量备份。']
+  },
   {
     version: '0.26.0',
     date: '2026-12-26',

@@ -38,6 +38,10 @@ def test_health_boundaries():
     host.cloud = CloudCheck(attempt=now,success=now,failed=False)
     host.audit = MediaCheck(checked=now,failed=False)
     assert checks.warnings(host, now, 100*1024**3, 200*1024**3) == []
+    from app.schemas import SpaceCheck
+    host.space = SpaceCheck(checked=now,total=20,files=2,pending=10,eligible=0,blocked=True)
+    assert "暂停清理" in "".join(checks.warnings(host,now,100*1024**3,200*1024**3))
+    host.space.blocked = False
     host.audit.checked = now-36*3600
     assert not checks.warnings(host,now,100*1024**3,200*1024**3)
     host.audit.checked -= 1

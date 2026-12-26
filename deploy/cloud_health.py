@@ -31,6 +31,8 @@ def record(success, data=None, directory=OPS):
         items = [*data["packs"].values(),*data["history"]]
         report.update(success=now,versions=len(data["history"]),size=sum(i["bytes"] for i in items))
     publish("cloud.json",report,directory)
+    if success and "space" in data:
+        publish("space.json",data["space"],directory)
 
 
 def audit(state=STATE):

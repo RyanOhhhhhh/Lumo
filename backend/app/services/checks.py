@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import SitePolicy
-from ..schemas import AdminChecks, HostStatus, CloudCheck, MediaCheck, VerifyCheck
+from ..schemas import AdminChecks, HostStatus, CloudCheck, MediaCheck, VerifyCheck, SpaceCheck
 
 REPORT = Path("/run/lumo-ops/status.json")
 
@@ -36,6 +36,8 @@ def warnings(host: HostStatus | None, now: int, free: int, total: int) -> list[s
         alerts.append("最近 36 小时未确认百度网盘备份成功。")
     if host.cloud and host.cloud.failed:
         alerts.append("百度网盘最近一次备份失败，请检查授权、网络和容量。")
+    if host.space and host.space.blocked:
+        alerts.append("网盘备份目录或引用异常，已暂停清理。")
     if host.verify and host.verify.failed:
         alerts.append("云端备份文件缺失或校验不一致，请保留本地副本并检查。" if host.verify.mismatch
                       else "云端回读未完成，请检查网络、授权和任务日志。")
@@ -67,7 +69,7 @@ def inspect(db: Session) -> AdminChecks:
     usage = shutil.disk_usage(settings.media_root)
     try:
         host = HostStatus.model_validate_json(REPORT.read_bytes())
-        for field, model in (("cloud", CloudCheck), ("audit", MediaCheck), ("verify", VerifyCheck)):
+        for field, model in (("cloud", CloudCheck), ("audit", MediaCheck), ("verify", VerifyCheck), ("space", SpaceCheck)):
             try:
                 value = model.model_validate_json(REPORT.with_name(field+".json").read_bytes())
             except (OSError, ValueError):

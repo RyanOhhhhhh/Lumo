@@ -11,7 +11,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
-from sqlalchemy import func, select
+from collections import OrderedDict
+from threading import Lock
+from time import monotonic
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from ..deps import get_current_user
@@ -57,6 +60,45 @@ def _dir_bytes(keys: list[str | None]) -> int:
     return total
 
 
+_capacity = OrderedDict()
+_capacity_lock = Lock()
+
+
+def _media_capacity(db, uid, visible):
+    revision = db.scalar(text(
+        "SELECT json_extract(journal_window, '$[#-1][0]') FROM users WHERE id=:uid"
+    ), {"uid": uid})
+    key = (uid, revision)
+    now = monotonic()
+    with _capacity_lock:
+        cached = _capacity.get(key)
+        if revision and cached and now - cached[0] < 300:
+            return cached[1:]
+
+    return _scan_capacity(db, uid, visible, key, now)
+
+
+def _scan_capacity(db, uid, visible, key, now):
+    media_rows = db.execute(
+        select(Media.original_key, Media.display_key, Media.thumb_key).where(
+            Media.user_id == uid, Media.entry_id.in_(
+            select(Entry.id).where(*visible)
+        ))
+        .execution_options(yield_per=256)
+    )
+    media_count = storage_bytes = 0
+    for batch in media_rows.partitions(256):
+        media_count += len(batch)
+        storage_bytes += _dir_bytes([k for row in batch for k in row])
+
+    if key[1]:
+        with _capacity_lock:
+            _capacity[key] = (now, media_count, storage_bytes)
+            if len(_capacity) > 128:
+                _capacity.popitem(last=False)
+    return media_count, storage_bytes
+
+
 @router.get("/stats", response_model=SettingsStats)
 def stats(
     user: User = Depends(get_current_user),
@@ -73,17 +115,7 @@ def stats(
         or 0
     )
 
-    media_rows = db.execute(
-        select(Media.original_key, Media.display_key, Media.thumb_key).where(
-            Media.user_id == user.id, Media.entry_id.in_(
-            select(Entry.id).where(*visible)
-        ))
-        .execution_options(yield_per=256)
-    )
-    media_count = storage_bytes = 0
-    for batch in media_rows.partitions(256):
-        media_count += len(batch)
-        storage_bytes += _dir_bytes([k for row in batch for k in row])
+    media_count, storage_bytes = _media_capacity(db, user.id, visible)
 
     first_entry = db.execute(
         select(Entry)

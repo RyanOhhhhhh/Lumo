@@ -193,6 +193,11 @@ def test_stats_counts_entries_and_media(
     assert after["entry_count"] == before["entry_count"] + 1
     assert after["media_count"] == before["media_count"] + 1
     assert after["storage_bytes"] > before["storage_bytes"]
+    from unittest.mock import patch
+    with patch("app.api.settings._dir_bytes", side_effect=AssertionError):
+        assert client.get("/api/settings/stats", headers=user_headers).json()["storage_bytes"] == after["storage_bytes"]
+    assert client.request("DELETE", f"/api/entries/{entry_id}", headers=user_headers, json={"password": "adminpass123"}).is_success
+    assert client.get("/api/settings/stats", headers=user_headers).json()["storage_bytes"] == before["storage_bytes"]
     assert after["latest_entry_at"] is not None
 
 

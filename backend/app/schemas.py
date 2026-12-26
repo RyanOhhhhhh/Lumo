@@ -634,8 +634,18 @@ class MediaCheck(BaseModel):
     invalid: int = 0
 
 
+class SpaceCheck(BaseModel):
+    checked: int
+    total: int
+    files: int
+    pending: int
+    eligible: int
+    blocked: bool
+
+
 class HostStatus(BaseModel):
     verify: VerifyCheck | None = None
+    space: SpaceCheck | None = None
     cloud: CloudCheck | None = None
     audit: MediaCheck | None = None
     checked_at: int

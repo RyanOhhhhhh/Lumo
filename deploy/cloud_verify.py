@@ -2,6 +2,9 @@
 import hashlib
 import json
 import os
+import sys
+from cloud_backup import atomic
+from cloud_space import prune, track
 import time
 from urllib.parse import urlsplit, urlunsplit, urljoin
 
@@ -57,12 +60,7 @@ def verify_chunks(item,chunks):
         raise IntegrityError()
 
 
-def run(stats):
-    index = json.loads((ROOT/"whole/index.json").read_bytes())
-    items = [*index["history"],*index["packs"].values()]
-    if not index["history"] or not items or not all(i.get("sent") for i in items):
-        raise RuntimeError("incomplete upload")
-    auth = credentials(CONFIG/"baidu.json")
+def listing(auth):
     remote = {}
     start = 0
     while True:
@@ -76,6 +74,17 @@ def run(stats):
                 raise RuntimeError("listing changed")
             remote[name] = row
         start += len(page)
+    return remote
+
+
+def run(stats,cleanup=False):
+    path = ROOT/"whole/index.json"
+    index = json.loads(path.read_bytes())
+    items = [*index["history"],*index["packs"].values()]
+    if not index["history"] or not items or not all(i.get("sent") for i in items):
+        raise RuntimeError("incomplete upload")
+    auth = credentials(CONFIG/"baidu.json")
+    remote = listing(auth)
     for item in items:
         row = remote.get(item["file"])
         if not row or int(row["size"])!=item["bytes"]:
@@ -92,6 +101,13 @@ def run(stats):
                 time.sleep(4)
         stats["files"] += 1
         stats["size"] += item["bytes"]
+    if cleanup:
+        stats["removed"] = prune(index,remote,auth,int(time.time()),read_back,listing)
+        if stats["removed"]:
+            remote = listing(auth)
+    track(index,[],{k:int(v["size"]) for k,v in remote.items()},int(time.time()))
+    atomic(path,index)
+    publish("space.json",index["space"])
 
 
 def main():
@@ -105,7 +121,7 @@ def main():
             previous = None
         stats = dict(attempt=int(time.time()),success=previous,failed=True,mismatch=False,files=0,size=0)
         try:
-            run(stats)
+            run(stats,sys.argv[1:]==["--prune"])
         except Exception as exc:
             stats["mismatch"] = isinstance(exc,IntegrityError)
             print("read-back failed",type(exc).__name__)

@@ -53,7 +53,7 @@ $f = Read-Host '输入旧版完整包路径'
 
 宿主机还需 cloud_whole.py 和 cloud_health.py。cloud_delta.py 成功或失败写入 /srv/lumo/lumo-data/ops/cloud.json，成功时间对应最近一次核实云端清单和大小，不代表逐字节解密验证。size 仅统计当前保留快照引用的密文。北京时间每天 00:55 运行 python3 -B media_repair.py --apply --wait-nas 1200，取代原每周只读任务。N100 当前使用 UTC，对应 cron 为 55 16 * * *。结果写入 ops/audit.json，不移除未引用照片。
 
-whole 下已确认上传且不再被保留快照引用的本地密文，登记满七天并复核摘要后才回收。云端文件不自动删除。API 通过原有只读挂载读取汇总。管理员打开巡检页面时可见异常，未配置手机后台推送。
+whole 下已确认上传且不再被保留快照引用的本地密文，登记满七天并复核摘要后才回收。云端默认只统计。仅在获得授权后为每周 cloud_verify.py 添加 --prune。完整回读成功后，仅处理连续登记过期满 30 天的密文，逐件核对摘要，复查目录后先清快照再清数据包。目录异常则停止。部署时同步 cloud_space.py。API 通过原有只读挂载读取汇总。管理员打开巡检页面时可见异常，未配置手机后台推送。
 
 lumo 的 ~/.local/share/lumo-cloud 放 cloud_backup.py、cloud_baidu.py、cloud_delta.py 和 bin/usr/bin/age。依赖 Python 3.11+、requests、cron。~/.config/lumo-cloud 放 recipient.txt、recipient.sha256 和 baidu.json。目录权限 700，配置 600。delta/index.json 为本地去重索引，禁止上传。丢失索引后将重建基线，旧版本仍可由网盘恢复。
 

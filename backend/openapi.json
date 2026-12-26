@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.26.0"
+    "version": "0.27.0"
   },
   "paths": {
     "/api/auth/login": {
@@ -4674,6 +4674,16 @@
               }
             ]
           },
+          "space": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpaceCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cloud": {
             "anyOf": [
               {
@@ -5708,6 +5718,44 @@
         ],
         "title": "SettingsStats",
         "description": "设置页「我的数据」：条数、张数、占用空间、时间跨度。"
+      },
+      "SpaceCheck": {
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "title": "Checked"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "eligible": {
+            "type": "integer",
+            "title": "Eligible"
+          },
+          "blocked": {
+            "type": "boolean",
+            "title": "Blocked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "checked",
+          "total",
+          "files",
+          "pending",
+          "eligible",
+          "blocked"
+        ],
+        "title": "SpaceCheck"
       },
       "TokenOut": {
         "properties": {
