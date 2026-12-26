@@ -33,6 +33,18 @@ def test_upload_image_creates_three_files(
     assert len(detail["media"]) == 1
 
 
+def test_upload_keeps_trailing_motion_bytes(client, user_headers, sample_jpeg):
+    entry = _entry(client, user_headers)
+    original = sample_jpeg + b"ftypisom" + bytes(range(256)) * 5000
+    resp = client.post(
+        f"/api/entries/{entry['id']}/media",
+        files={"file": ("motion.jpg", original, "image/jpeg")},
+        headers=user_headers,
+    )
+    assert resp.status_code == 201
+    assert client.get(resp.json()["original_url"]).content == original
+
+
 def test_unsigned_media_url_is_rejected(
     client: TestClient, user_headers: dict[str, str], sample_jpeg: bytes
 ) -> None:

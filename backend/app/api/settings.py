@@ -74,13 +74,16 @@ def stats(
     )
 
     media_rows = db.execute(
-        select(Media).where(Media.user_id == user.id, Media.entry_id.in_(
+        select(Media.original_key, Media.display_key, Media.thumb_key).where(
+            Media.user_id == user.id, Media.entry_id.in_(
             select(Entry.id).where(*visible)
         ))
-    ).scalars().all()
-    keys: list[str | None] = []
-    for m in media_rows:
-        keys.extend([m.original_key, m.display_key, m.thumb_key])
+        .execution_options(yield_per=256)
+    )
+    media_count = storage_bytes = 0
+    for batch in media_rows.partitions(256):
+        media_count += len(batch)
+        storage_bytes += _dir_bytes([k for row in batch for k in row])
 
     first_entry = db.execute(
         select(Entry)
@@ -100,8 +103,8 @@ def stats(
     return SettingsStats(
         entry_count=entry_count,
         hidden_count=hidden_count,
-        media_count=len(media_rows),
-        storage_bytes=_dir_bytes(keys),
+        media_count=media_count,
+        storage_bytes=storage_bytes,
         first_entry_at=first_entry.happened_at if first_entry else None,
         latest_entry_at=latest_entry.happened_at if latest_entry else None,
         first_entry_tz_offset=first_entry.happened_tz_offset if first_entry else 480,

@@ -195,7 +195,10 @@ def entry_changes(
     """Compare a client's manifest against this account's complete visible set."""
     if len(known) > 20000 or any(len(value) != 64 for value in known.values()):
         raise HTTPException(422, "无效的同步清单")
-    query = (select(Entry).options(selectinload(Entry.media))
+    # 同步摘要及返回值都不用 EXIF、展示图和缩略图的存储键。
+    query = (select(Entry).options(selectinload(Entry.media).load_only(
+                 Media.entry_id, Media.id, Media.width, Media.height, Media.mime, Media.sort,
+                 Media.captured_at, Media.original_key, raiseload=True))
              .where(Entry.user_id == user.id, *visible_clause()).order_by(Entry.id)
              .execution_options(yield_per=200))
     keep, changed = [], []
@@ -499,18 +502,20 @@ def upload_media(
     if key and (existing := db.scalar(previous)) is not None:
         return media_to_out(existing)
     settings = get_settings()
-    data = file.file.read(settings.max_upload_mb * 1024 * 1024 + 1)
-    if not data:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "空文件")
-    if len(data) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(
-            413,
-            f"图片超过 {settings.max_upload_mb}MB",
-        )
-    try:
-        rendered = images.render(data, settings.thumb_size, settings.display_max_size)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "这张图我读不出来") from exc
+    # 排队时保留上传临时文件，避免每个请求都提前持有整张照片。
+    with images.decode_lock:
+        data = file.file.read(settings.max_upload_mb * 1024 * 1024 + 1)
+        size = len(data)
+        if not size:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "空文件")
+        if size > settings.max_upload_mb * 1024 * 1024:
+            raise HTTPException(413, f"图片超过 {settings.max_upload_mb}MB")
+        try:
+            rendered = images.render(data, settings.thumb_size, settings.display_max_size)
+        except Exception as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "这张图我读不出来") from exc
+        finally:
+            del data
 
     original_key = storage.new_key(user.id, rendered.original_ext)
     display_key = storage.new_key(user.id, ".jpg")
@@ -523,7 +528,7 @@ def upload_media(
         display_key=display_key,
         thumb_key=thumb_key,
         mime=rendered.mime,
-        byte_size=len(data),
+        byte_size=size,
         width=rendered.width,
         height=rendered.height,
         captured_at=rendered.captured_at,
@@ -548,7 +553,7 @@ def upload_media(
         )
 
     try:
-        storage.write_bytes(original_key, data)
+        storage.copy_upload(original_key, file.file, size)
         storage.write_bytes(display_key, rendered.display)
         storage.write_bytes(thumb_key, rendered.thumb)
         db.commit()

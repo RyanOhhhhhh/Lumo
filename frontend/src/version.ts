@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.24.0'
+export const APP_VERSION = '0.24.1'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.24.1',
+    date: '2026-12-26',
+    items: ['减少批量上传照片时的内存占用，精简同步和容量统计查询。']
+  },
   {
     version: '0.24.0',
     date: '2026-12-26',

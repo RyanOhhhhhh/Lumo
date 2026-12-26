@@ -29,6 +29,17 @@ def path_for(key: str) -> Path:
     return target
 
 
+def copy_upload(key: str, source, expected: int) -> None:
+    """保留 JPEG 末尾的实况视频等原始字节，限制单次复制内存。"""
+    import shutil
+
+    source.seek(0)
+    with path_for(key).open("xb") as target:
+        shutil.copyfileobj(source, target, length=256 * 1024)
+        if target.tell() != expected:
+            raise OSError("upload length changed")
+
+
 def write_bytes(key: str, data: bytes) -> None:
     path_for(key).write_bytes(data)
 

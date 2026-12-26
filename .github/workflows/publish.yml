@@ -97,6 +97,8 @@ jobs:
         with:
           context: ./backend
           file: ./backend/Dockerfile
+          build-args: |
+            PIP_INDEX_URL=https://pypi.org/simple
           platforms: linux/amd64,linux/arm64
           push: true
           cache-from: type=gha,scope=api
