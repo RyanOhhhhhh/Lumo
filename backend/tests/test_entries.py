@@ -9,6 +9,20 @@ def _create(client: TestClient, headers: dict[str, str], **payload) -> dict:
     return resp.json()
 
 
+def test_timeline_cursor_ties_with_range(client, user_headers):
+    ids = [_create(client, user_headers, content=f"同一时刻 {i}",
+                   happened_at="2002-06-08T12:00:00Z")["id"] for i in range(5)]
+    params = dict(start="2002-06-08T00:00:00Z", end="2002-06-09T00:00:00Z", limit=2)
+    seen = []
+    for _ in range(3):
+        page = client.get("/api/entries", headers=user_headers, params=params).json()
+        assert page["total"] == 5
+        seen.extend(row["id"] for row in page["items"])
+        params["cursor"] = page["next_cursor"]
+    assert params["cursor"] is None
+    assert seen == ids[::-1]
+
+
 def test_organize_is_private_partial_and_does_not_edit_content(client, user_headers, second_user):
     entry = _create(client, user_headers, content="海风")
     eid = entry["id"]

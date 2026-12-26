@@ -25,6 +25,11 @@ def path_for(key: str) -> Path:
     root = get_settings().media_root.resolve()
     target = (root / key).resolve()
     target.relative_to(root)  # 越界直接抛 ValueError，防目录穿越
+    return target
+
+
+def _write_path(key: str) -> Path:
+    target = path_for(key)
     target.parent.mkdir(parents=True, exist_ok=True)
     return target
 
@@ -34,14 +39,14 @@ def copy_upload(key: str, source, expected: int) -> None:
     import shutil
 
     source.seek(0)
-    with path_for(key).open("xb") as target:
+    with _write_path(key).open("xb") as target:
         shutil.copyfileobj(source, target, length=256 * 1024)
         if target.tell() != expected:
             raise OSError("upload length changed")
 
 
 def write_bytes(key: str, data: bytes) -> None:
-    path_for(key).write_bytes(data)
+    _write_path(key).write_bytes(data)
 
 
 def read_bytes(key: str) -> bytes:

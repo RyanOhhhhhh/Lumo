@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import base64
+import stat
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -168,7 +169,7 @@ def list_gallery(
     rows = db.execute(query.order_by(Media.id.desc()).limit(limit + 1)).all()
     has_more = len(rows) > limit
     items = rows[:limit]
-    total = db.scalar(
+    total = len(items) if not cursor and not has_more else db.scalar(
         select(func.count(Media.id))
         .join(Entry, Media.entry_id == Entry.id)
         .where(Media.user_id == user.id, Entry.user_id == user.id, *_VISIBLE)
@@ -192,20 +193,25 @@ def get_file(
 
     db: Session = SessionLocal()
     try:
-        media = db.get(Media, media_id)
-        if media is None:
+        key_column = getattr(Media, _KEY_FIELD[v])
+        row = db.execute(select(key_column, Media.mime).where(Media.id == media_id)).one_or_none()
+        if row is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "图片不存在")
-        key = getattr(media, _KEY_FIELD[v])
-        mime = media.mime
+        key, mime = row
         path = storage.path_for(key)
     finally:
         db.close()
 
-    if not path.exists():
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "文件丢了") from None
+    if not stat.S_ISREG(info.st_mode):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "文件丢了")
 
     return FileResponse(
         path,
+        stat_result=info,
         media_type="image/jpeg" if v != "original" else mime,
         headers={"Cache-Control": "private, max-age=604800, immutable"},
     )

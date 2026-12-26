@@ -33,6 +33,16 @@ def test_upload_image_creates_three_files(
     assert len(detail["media"]) == 1
 
 
+def test_read_path_does_not_create_directories(tmp_path, monkeypatch):
+    from app.services import storage
+    monkeypatch.setattr(storage.get_settings(), "media_root", tmp_path)
+    key = "absent/nested/preview.jpg"
+    assert not storage.path_for(key).exists()
+    assert not (tmp_path / "absent").exists()
+    storage.write_bytes(key, b"test")
+    assert storage.read_bytes(key) == b"test"
+
+
 def test_upload_keeps_trailing_motion_bytes(client, user_headers, sample_jpeg):
     entry = _entry(client, user_headers)
     original = sample_jpeg + b"ftypisom" + bytes(range(256)) * 5000
@@ -43,6 +53,9 @@ def test_upload_keeps_trailing_motion_bytes(client, user_headers, sample_jpeg):
     )
     assert resp.status_code == 201
     assert client.get(resp.json()["original_url"]).content == original
+    partial = client.get(resp.json()["original_url"], headers={"Range": "bytes=1-100"})
+    assert partial.status_code == 206
+    assert partial.content == original[1:101]
 
 
 def test_unsigned_media_url_is_rejected(

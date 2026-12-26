@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.27.3'
+export const APP_VERSION = '0.28.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.28.0',
+    date: '2026-12-26',
+    items: ['优化时间轴深分页和媒体字段读取，减少时间轴与照片墙重复计数，图片读取复用文件信息，仅在写入时创建目录。']
+  },
   {
     version: '0.27.3',
     date: '2026-12-26',

@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field, StrictBool, field_validator
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import func, or_, select, text, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -257,7 +257,10 @@ def list_entries(
 ) -> EntryPage:
     query = (
         select(Entry)
-        .options(selectinload(Entry.media))
+        .options(selectinload(Entry.media).load_only(
+            Media.id, Media.entry_id, Media.width, Media.height, Media.mime,
+            Media.sort, Media.captured_at, Media.original_key, raiseload=True,
+        ))
         .where(Entry.user_id == user.id, *visible_clause())
     )
     # 时间区间条件同时用于总数统计
@@ -272,16 +275,14 @@ def list_entries(
         range_filters.append(Entry.happened_at < end_at)
     if cursor:
         last_at, last_id = _decode_cursor(cursor)
-        query = query.where(
-            (Entry.happened_at < last_at)
-            | ((Entry.happened_at == last_at) & (Entry.id < last_id))
-        )
+        # Match the composite timeline index, including ties at a page boundary.
+        query = query.where(tuple_(Entry.happened_at, Entry.id) < (last_at, last_id))
     rows = db.scalars(
         query.order_by(Entry.happened_at.desc(), Entry.id.desc()).limit(limit + 1)
     ).all()
     has_more = len(rows) > limit
     items = rows[:limit]
-    total = db.scalar(
+    total = len(items) if not cursor and not has_more else db.scalar(
         select(func.count(Entry.id)).where(
             Entry.user_id == user.id, *visible_clause(), *range_filters
         )
