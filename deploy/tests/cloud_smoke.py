@@ -1,0 +1,47 @@
+"""Offline fixture test: python cloud_smoke.py AGE AGE-KEYGEN (age 1.4)."""
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from cloud_backup import seal, verify
+
+age, keygen = sys.argv[1:]
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp).resolve()
+    key, pub = home/"key", home/"recipient"
+    subprocess.run([keygen,"-pq=false","-o",key],check=True,stderr=subprocess.DEVNULL)
+    subprocess.run([keygen,"-y","-o",pub,key],check=True)
+    media = home/"media"
+    media.mkdir()
+    for k in ("orig.jpg","display.jpg","thumb.jpg","avatar.png"):
+        (media/k).write_bytes(b"fixture-only")
+    (home/".env").write_text("not-for-upload")
+    db = sqlite3.connect(home/"liuguang.db")
+    db.executescript("""
+      pragma journal_mode=wal;
+      create table users(avatar_key text);
+      insert into users values('avatar.png');
+      create table media(original_key text,display_key text,thumb_key text,byte_size integer);
+      insert into media values('orig.jpg','display.jpg','thumb.jpg',12);
+      create table entries(secret text);
+      insert into entries values('fixture-only');
+      create table reports(id);create table report_runs(id);create table site_policy(id);create table album_members(id);
+    """)
+    out = home/"out"
+    pack,counts = seal(home,pub,age,out,home)
+    decrypted = subprocess.run([age,"-d","-i",key,pack],stdout=subprocess.PIPE,check=True)
+    import io
+    assert verify(io.BytesIO(decrypted.stdout)) == (counts,4)
+    db.close()
+    (media/"orig.jpg").unlink()
+    try:
+        seal(home,pub,age,out,home)
+        raise AssertionError("missing original accepted")
+    except FileNotFoundError:
+        pass
+    assert list(out.iterdir()) == [pack]
+    pack.write_bytes(pack.read_bytes()[:-3])
+    assert subprocess.run([age,"-d","-i",key,pack],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode != 0
+    print("PASS: WAL snapshot, encrypted roundtrip, allowlist, missing file, damaged ciphertext")
