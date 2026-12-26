@@ -57,6 +57,14 @@ with tempfile.TemporaryDirectory() as tmp:
     third = capture()
     assert len(third["history"])==3
     old = read(age,key,sent[-1])
+    from cloud_pack import plan
+    import shutil
+    remote = home/"remote"
+    remote.mkdir()
+    for pack_info in plan(delta,third):
+        shutil.copy(delta/pack_info["file"],remote)
+    shutil.copy(sent[-1],remote)
+    assert restore(age,key,read(age,key,remote/sent[-1].name),home/"packed")["media"]==1
     assert restore(age,key,old,home/"old")["media"]==1
     assert (home/"old/media/orig.jpg").read_bytes()==b"fixture-only"
     sync(delta,third,lambda p,i:sent.append(p))

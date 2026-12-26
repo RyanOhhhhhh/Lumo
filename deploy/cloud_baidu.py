@@ -46,7 +46,8 @@ def credentials(path, new=None):
 
 
 def upload(path, file, meta):
-    if file.is_symlink() or not re.fullmatch(r"[0-9a-f]{32}(?:\.snapshot)?\.age", file.name):
+    packed = file.name.endswith(".pack.zip")
+    if file.is_symlink() or not re.fullmatch(r"[0-9a-f]{32}(?:(?:\.snapshot)?\.age|\.pack\.zip)", file.name):
         raise ValueError("not an encrypted backup")
     size = file.stat().st_size
     if size != meta["bytes"] or size > BLOCK*1024:
@@ -54,7 +55,10 @@ def upload(path, file, meta):
     blocks = []
     digest = hashlib.sha256()
     with file.open("rb") as stream:
-        if stream.read(22) != b"age-encryption.org/v1\n":
+        if packed:
+            from cloud_pack import validate
+            validate(file)
+        elif stream.read(22) != b"age-encryption.org/v1\n":
             raise ValueError("bad envelope")
         stream.seek(0)
         while chunk := stream.read(BLOCK):

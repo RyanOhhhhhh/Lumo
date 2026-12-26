@@ -27,14 +27,20 @@ def restore(age,key,manifest,dest):
         if not target.resolve().is_relative_to(dest.resolve()):
             raise ValueError("非法路径")
         target.parent.mkdir(exist_ok=True,parents=True)
-        with target.open("xb") as f:
-            subprocess.run([age,"-d","-i",key,dest_source/filename],stdout=f,
+        with tempfile.TemporaryDirectory(dir=dest) as tmp, target.open("xb") as f:
+            source = dest_source/filename
+            if filename in packed:
+                source = Path(tmp)/filename
+                extract(packed,filename,source)
+            subprocess.run([age,"-d","-i",key,source],stdout=f,
                            stderr=subprocess.PIPE,check=True)
         if sha(target)!=digest:
             raise ValueError("内容校验失败")
         return target
 
     dest_source = Path(manifest["_source"])
+    from cloud_pack import catalog, extract
+    packed = catalog(dest_source)
     db = unpack("db/liuguang.db")
     with closing(sqlite3.connect(db)) as conn:
         refs,counts = inventory(conn)

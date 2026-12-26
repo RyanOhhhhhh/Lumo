@@ -103,7 +103,9 @@ def remote_sizes(cfg):
 def sync(root,data,send,cfg=None):
     index = root/"index.json"
     objects = data["objects"]
-    items = [*objects.values(),*data["history"]]
+    from cloud_pack import plan
+    packs = plan(root,data) if cfg else list(objects.values())
+    items = [*packs,*data["history"]]
     if cfg and any(i.get("sent") for i in items):
         sizes = remote_sizes(cfg)
         for item in items:
@@ -122,6 +124,16 @@ def sync(root,data,send,cfg=None):
             raise ValueError("incomplete remote")
     kept = retention(data["history"])
     needed = {h for s in kept for h in s["refs"]}
+    if cfg:
+        live = {objects[h]["file"] for h in needed}
+        for pack in packs[:]:
+            names = {name[:36] for name,n in pack["entries"]}
+            if names & live:
+                if not pack["sealed"]:
+                    needed.update(h for h,o in objects.items() if o["file"] in names)
+            else:
+                packs.remove(pack)
+                data.setdefault("retired",[]).append(pack["file"])
     stale = [s for s in data["history"] if s not in kept]
     stale += [obj for h,obj in objects.items() if h not in needed]
     plan = root/"cleanup-plan.json"
