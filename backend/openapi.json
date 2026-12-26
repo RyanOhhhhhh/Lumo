@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.24.1"
+    "version": "0.25.0"
   },
   "paths": {
     "/api/auth/login": {
@@ -1742,6 +1742,55 @@
             }
           }
         }
+      }
+    },
+    "/api/entries/delta": {
+      "post": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Journal Delta",
+        "description": "Return only current visible versions of changed IDs; an expired cursor needs a baseline.",
+        "operationId": "journal_delta_api_entries_delta_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JournalCursor"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Journal Delta Api Entries Delta Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/entries/changes": {
@@ -4767,6 +4816,24 @@
           "media_dir"
         ],
         "title": "ImportIn"
+      },
+      "JournalCursor": {
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          }
+        },
+        "type": "object",
+        "title": "JournalCursor"
       },
       "LoginRequest": {
         "properties": {

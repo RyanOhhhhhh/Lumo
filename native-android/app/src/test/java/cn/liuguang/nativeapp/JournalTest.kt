@@ -8,6 +8,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class JournalTest {
+    @Test fun cursorSyncMergesVisibilityAndSupportsOldServers() {
+        val cursor = "c".repeat(32)
+        val saved = parseEntry(JSONObject(row)).copy(stamp="a".repeat(64))
+        val known = mapOf(11L to saved)
+        val changed = JSONObject(row).put("id",12).put("sync_stamp","b".repeat(64))
+        reply("""{"cursor":"$cursor","full":false,"removed":[11],"items":[$changed]}""")
+        val change = api.delta("t",cursor)!!
+        assertEquals(12L, mergeDelta(known,change).single().entry.story.id)
+        val request = server.takeRequest()
+        assertEquals("/api/entries/delta",request.path)
+        assertEquals(cursor,JSONObject(request.body.readUtf8()).getString("cursor"))
+        val invalid = JSONObject("""{"removed":[12],"items":[$changed]}""")
+        assertThrows(IllegalStateException::class.java) { mergeDelta(known,invalid) }
+        server.enqueue(MockResponse().setResponseCode(404).setBody("{}"))
+        assertNull(api.delta("t",null))
+    }
+
     @Test fun mergeKeepsOnlyAcknowledgedEntriesAndRejectsBrokenManifest() {
         val saved = parseEntry(JSONObject(row)).copy(stamp="a".repeat(64))
         val known = mapOf(11L to saved)

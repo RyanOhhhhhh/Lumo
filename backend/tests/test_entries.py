@@ -63,6 +63,64 @@ def test_sync_changes_honors_visibility_and_edits(client, user_headers, second_u
     assert eid not in {row["id"] for row in after["items"]}
 
 
+def test_delta_account_media_visibility_and_resume(client, user_headers, second_user, sample_jpeg):
+    url = "/api/entries/delta"
+
+    def delta(cursor=None, headers=user_headers):
+        response = client.post(url, headers=headers, json={"cursor": cursor})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert client.post(url, json={}).status_code == 401
+    assert client.post(url, headers=user_headers, json={"cursor": "invalid"}).status_code == 422
+    base = delta()
+    assert base["full"] and len(base["cursor"]) == 32
+    assert delta(base["cursor"]) == dict(full=False, cursor=base["cursor"], items=[], removed=[])
+    other = {"Authorization": "Bearer " + second_user["token"]}
+    assert delta(base["cursor"], other)["full"]
+    other_head = delta(headers=other)["cursor"]
+    eid = _create(client, user_headers, content="离线变更")["id"]
+    path = f"/api/entries/{eid}"
+    assert client.patch(path, json={"content": "已修改"}, headers=user_headers).is_success
+    add = client.post(path+"/media", headers=user_headers,
+                      files={"file": ("test.jpg", sample_jpeg, "image/jpeg")})
+    assert add.is_success
+    change = delta(base["cursor"])
+    assert [item["id"] for item in change["items"]] == [eid]
+    assert change["items"][0]["content"] == "已修改"
+    assert change["items"][0]["media"][0]["id"] == add.json()["id"]
+    assert client.delete(path+"/media/"+str(add.json()["id"]), headers=user_headers).is_success
+    removed_photo = delta(change["cursor"])
+    assert removed_photo["items"][0]["media"] == []
+    assert client.post(path+"/hide", headers=user_headers).is_success
+    hidden = delta(removed_photo["cursor"])
+    assert hidden["removed"] == [eid] and not hidden["items"]
+    assert client.post(path+"/restore", headers=user_headers).is_success
+    restored = delta(hidden["cursor"])
+    assert restored["items"][0]["id"] == eid
+    assert delta(other_head, other) == dict(full=False, cursor=other_head, items=[], removed=[])
+    assert client.request("DELETE", path, headers=user_headers, json={"password":"adminpass123"}).is_success
+    assert delta(restored["cursor"])["removed"] == [eid]
+
+
+def test_delta_rollback_and_expiration(client, user_headers, db_session):
+    from sqlalchemy import text
+    import json
+    eid = _create(client, user_headers, content="版本窗口")["id"]
+    url = "/api/entries/delta"
+    cursor = client.post(url, headers=user_headers, json={}).json()["cursor"]
+    stmt = text("UPDATE entries SET content=:body WHERE id=:id")
+    db_session.execute(stmt, dict(body="回滚", id=eid))
+    db_session.rollback()
+    assert client.post(url, headers=user_headers, json={}).json()["cursor"] == cursor
+    db_session.execute(stmt, [dict(body=str(i), id=eid) for i in range(260)])
+    db_session.commit()
+    events = db_session.scalar(text("SELECT journal_window FROM users WHERE id="
+                                    "(SELECT user_id FROM entries WHERE id=:eid)"), dict(eid=eid))
+    assert len(json.loads(events)) == 256
+    assert client.post(url, headers=user_headers, json={"cursor":cursor}).json()["full"]
+
+
 def test_create_text_only_entry(client: TestClient, user_headers: dict[str, str]) -> None:
     entry = _create(
         client,

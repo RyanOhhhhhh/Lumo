@@ -139,8 +139,18 @@ internal class LumoApi(
         return execute(request, uploads).getLong("id")
     }
 
+    fun delta(token: String, cursor: String?): JSONObject? {
+        val result = try { call("/entries/delta",token,JSONObject().put("cursor",cursor)) }
+        catch (e: ApiFailure) {
+            if (e.status in listOf(404,405,422)) return null
+            throw e
+        }
+        check(result.getString("cursor").matches(Regex("[0-9a-f]{32}")))
+        return result
+    }
+
     fun changes(token: String, known: Map<Long,RemoteEntry>): List<RemoteEntry>? {
-        if (known.isEmpty()) return null
+        if (known.isEmpty() || known.size > 20000) return null
         val request = JSONObject()
         known.forEach { (id,row) -> request.put(id.toString(),row.stamp) }
         val response = try { call("/entries/changes", token, request) }

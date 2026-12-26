@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field, StrictBool, field_validator
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -184,6 +184,40 @@ def create_entry(
         raise
     db.refresh(entry)
     return entry_to_out(entry)
+
+
+class JournalCursor(BaseModel):
+    cursor: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
+
+
+@router.post("/delta")
+def journal_delta(
+    request: JournalCursor,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Return only current visible versions of changed IDs; an expired cursor needs a baseline."""
+    # Pin the log and both ORM queries to the same SQLite read snapshot.
+    conn = db.connection()
+    if not conn.connection.driver_connection.in_transaction:
+        conn.exec_driver_sql("BEGIN")
+    raw = db.scalar(text("SELECT journal_window FROM users WHERE id=:uid"), {"uid": user.id})
+    events = json.loads(raw)
+    head = events[-1][0]
+    baseline = {"full": True, "cursor": head}
+    start = next((i+1 for i,(token,_) in enumerate(events) if token == request.cursor), None)
+    if start is None:
+        return baseline
+    ids = {eid for _,eid in events[start:]}
+    if len(ids) > 80:
+        return baseline
+    rows = db.scalars(
+        select(Entry).options(selectinload(Entry.media))
+        .where(Entry.user_id == user.id, Entry.id.in_(ids), *visible_clause())
+        .order_by(Entry.id)
+    ).all() if ids else []
+    return {"full": False, "cursor": head, "items": [entry_to_out(e) for e in rows],
+            "removed": sorted(ids - {e.id for e in rows})}
 
 
 @router.post("/changes")

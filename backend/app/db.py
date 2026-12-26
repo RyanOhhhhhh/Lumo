@@ -47,6 +47,38 @@ def get_db() -> Iterator[Session]:
         db.close()
 
 
+def _journal_versions(conn) -> None:
+    """Small per-account change window. SQLite updates it in the writer's transaction."""
+    initial = "json_array(json_array(lower(hex(randomblob(16))),0))"
+    conn.exec_driver_sql(f"UPDATE users SET journal_window={initial} WHERE journal_window IS NULL")
+    conn.exec_driver_sql(f"""
+        CREATE TRIGGER IF NOT EXISTS journal_user_init AFTER INSERT ON users
+        BEGIN
+          UPDATE users SET journal_window={initial} WHERE id=NEW.id;
+        END
+    """)
+    for table, ident in (("entries","id"), ("media","entry_id")):
+        def append(prefix, column=ident):
+            return f"""
+              UPDATE users SET journal_window=json_insert(
+                CASE WHEN json_array_length(journal_window)>=256
+                  THEN json_remove(journal_window,'$[0]') ELSE journal_window END,
+                '$[#]', json_array(lower(hex(randomblob(16))),{prefix}.{column})
+              ) WHERE id={prefix}.user_id;
+            """
+
+        for action, row in (("INSERT","NEW"), ("DELETE","OLD"), ("UPDATE","NEW")):
+            conn.exec_driver_sql(f"""
+                CREATE TRIGGER IF NOT EXISTS journal_{table}_{action} AFTER {action} ON {table}
+                BEGIN {append(row)} END
+            """)
+        conn.exec_driver_sql(f"""
+            CREATE TRIGGER IF NOT EXISTS journal_{table}_moved AFTER UPDATE ON {table}
+            WHEN OLD.user_id != NEW.user_id OR OLD.{ident} != NEW.{ident}
+            BEGIN {append("OLD")} END
+        """)
+
+
 def _ensure_columns() -> None:
     """SQLite 轻量迁移：create_all 只建新表，不会给老表补列，这里按需补。
 
@@ -63,6 +95,10 @@ def _ensure_columns() -> None:
             conn.exec_driver_sql("ALTER TABLE users ADD COLUMN prefs_json TEXT")
         if "session_version" not in columns:
             conn.exec_driver_sql("ALTER TABLE users ADD COLUMN session_version VARCHAR(32)")
+        if "journal_window" not in columns:
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN journal_window TEXT")
+        if "user_id" in {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(media)")}:
+            _journal_versions(conn)
         conn.exec_driver_sql(
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"
         )

@@ -22,7 +22,7 @@ internal class JournalManifest(context: Context, owner: Long) {
     private val prefs = context.getSharedPreferences("$HOST-$owner-manifest",0)
 
     fun reusable(rows: List<Entry>, cached: Set<Long>): Map<Long,RemoteEntry> {
-        if (rows.size !in 1..20000 || prefs.all.isEmpty()) return emptyMap()
+        if (rows.isEmpty()) return emptyMap()
         val result = mutableMapOf<Long, RemoteEntry>()
         for (entry in rows) {
             val id = entry.story.id
@@ -34,13 +34,41 @@ internal class JournalManifest(context: Context, owner: Long) {
         return result
     }
 
-    fun save(rows: List<RemoteEntry>) {
+    // A crash between Room and preferences, a local edit or a missing thumbnail
+    // must invalidate the cursor before accepting a partial server response.
+    fun cursor(size: Int, reusable: Int): String? {
+        if (size != reusable || size != prefs.getInt("count", -1)) return null
+        return prefs.getString("cursor", null)
+    }
+
+    fun save(rows: List<RemoteEntry>, cursor: String?) {
         val edit = prefs.edit().clear()
+        if (cursor != null) edit.putString("cursor",cursor).putInt("count",rows.size)
         for (row in rows) if (row.stamp.length == 64) {
             edit.putString(row.entry.story.id.toString(),row.stamp + row.entry.localStamp())
         }
         edit.apply()
     }
+}
+
+internal fun mergeDelta(known: Map<Long,RemoteEntry>, delta: JSONObject): List<RemoteEntry> {
+    val result = known.toMutableMap()
+    val touched = mutableSetOf<Long>()
+    val removed = delta.getJSONArray("removed")
+    for (i in 0 until removed.length()) {
+        val id = removed.getLong(i)
+        check(touched.add(id))
+        result.remove(id)
+    }
+    val items = delta.getJSONArray("items")
+    for (i in 0 until items.length()) {
+        val row = parseEntry(items.getJSONObject(i))
+        check(row.stamp.length == 64 && touched.add(row.entry.story.id))
+        result[row.entry.story.id] = row
+    }
+    val photos = mutableSetOf<Long>()
+    check(result.values.all { row -> row.entry.photos.all { photos.add(it.id) } })
+    return result.values.toList()
 }
 
 internal fun mergeChanges(known: Map<Long, RemoteEntry>, delta: JSONObject): List<RemoteEntry>? {

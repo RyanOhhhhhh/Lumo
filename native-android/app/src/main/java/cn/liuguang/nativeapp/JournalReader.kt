@@ -148,13 +148,23 @@ internal class JournalReader(
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
         updates.withLock {
-            val known = manifest.reusable(dao.entries(),dao.cachedIds().toSet())
+            val local = dao.entries()
+            val known = manifest.reusable(local,dao.cachedIds().toSet())
             ensureActive()
-            val remote = api.changes(token,known) ?: api.journal(token) { ensureActive() }
+            val cursor = manifest.cursor(local.size,known.size)
+            val delta = api.delta(token,cursor)
+            val next = delta?.getString("cursor")
+            val remote = if (delta != null && cursor != null && !delta.getBoolean("full")) {
+                mergeDelta(known,delta)
+            } else {
+                api.changes(token,known) ?: api.journal(token) { ensureActive() }
+            }
             ensureActive()
             val snapshot = remote.map { it.entry }
-            dao.replace(snapshot)
-            manifest.save(remote)
+            if (cursor == null || cursor != next || delta?.getBoolean("full") != false) {
+                dao.replace(snapshot)
+                manifest.save(remote,next)
+            }
             motion.synced()
             if (motion.clips().isNotEmpty()) motion.prune(snapshot.asSequence().flatMap { it.photos }
                 .map { "${it.storyId}-${it.id}" }.toSet())
