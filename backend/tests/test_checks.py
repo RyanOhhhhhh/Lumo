@@ -37,9 +37,14 @@ def test_health_boundaries():
     host.verify = VerifyCheck(attempt=now,success=now-8*86400,failed=False)
     host.cloud = CloudCheck(attempt=now,success=now,failed=False)
     host.audit = MediaCheck(checked=now,failed=False)
-    assert checks.warnings(host, now, 100*1024**3, 200*1024**3) == []
     from app.schemas import SpaceCheck
-    host.space = SpaceCheck(checked=now,total=20,files=2,pending=10,eligible=0,blocked=True)
+    host.space = SpaceCheck(checked=now-36*3600,total=20,files=2,pending=10,eligible=0,blocked=False)
+    assert checks.warnings(host, now, 100*1024**3, 200*1024**3) == []
+    for timestamp in (now-36*3600-1, now+1):
+        host.space.checked = timestamp
+        assert "网盘空间统计" in "".join(checks.warnings(host,now,100*1024**3,200*1024**3))
+    host.space.checked = now
+    host.space.blocked = True
     assert "暂停清理" in "".join(checks.warnings(host,now,100*1024**3,200*1024**3))
     host.space.blocked = False
     host.audit.checked = now-36*3600
@@ -90,9 +95,24 @@ def test_backup_status_filters_private_fields(client, admin_headers, monkeypatch
     (tmp_path/"audit.json").write_text(json.dumps(dict(checked=now, failed=False, missing=1)))
     r = client.get("/api/admin/checks", headers=admin_headers)
     assert r.json()["host"]["cloud"]["versions"] == 3
+    assert "网盘空间统计" in "".join(r.json()["warnings"])
     assert "ignored-value" not in r.text
     assert "缺失 1" in " ".join(r.json()["warnings"])
     (tmp_path/"cloud.json").write_text("broken")
     r = client.get("/api/admin/checks", headers=admin_headers)
     assert r.json()["host"]["cloud"] is None
     assert r.json()["host"]["audit"]["missing"] == 1
+
+
+
+def test_invalid_space_reports(client, admin_headers, monkeypatch, tmp_path):
+    import json
+    path = tmp_path / "status.json"
+    monkeypatch.setattr(checks, "REPORT", path)
+    path.write_text('{"checked_at":1}')
+    for override in (dict(files=-1), dict(total=1), dict(eligible=6), dict(blocked=True)):
+        values = dict(checked=1, total=10, pending=5, eligible=2, files=2, blocked=False)
+        (tmp_path / "space.json").write_text(json.dumps({**values, **override}))
+        report = client.get("/api/admin/checks", headers=admin_headers).json()
+        assert report["host"]["space"] is None
+        assert "网盘空间统计" in "".join(report["warnings"])

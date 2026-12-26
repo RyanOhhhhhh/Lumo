@@ -36,7 +36,12 @@ def warnings(host: HostStatus | None, now: int, free: int, total: int) -> list[s
         alerts.append("最近 36 小时未确认百度网盘备份成功。")
     if host.cloud and host.cloud.failed:
         alerts.append("百度网盘最近一次备份失败，请检查授权、网络和容量。")
-    if host.space and host.space.blocked:
+    space = host.space
+    if space is None:
+        alerts.append("未收到有效的网盘空间统计，请检查备份任务。")
+    elif not 0 <= now - space.checked <= 36 * 3600:
+        alerts.append("网盘空间统计超过 36 小时未更新或时间异常。")
+    if space and space.blocked:
         alerts.append("网盘备份目录或引用异常，已暂停清理。")
     if host.verify and host.verify.failed:
         alerts.append("云端备份文件缺失或校验不一致，请保留本地副本并检查。" if host.verify.mismatch

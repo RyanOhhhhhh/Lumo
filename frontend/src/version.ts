@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.27.0'
+export const APP_VERSION = '0.27.1'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.27.1',
+    date: '2026-12-26',
+    items: ['网盘空间统计缺失、数值矛盾、时间异常或超过 36 小时未更新时，管理员巡检会提示。']
+  },
   {
     version: '0.27.0',
     date: '2026-12-26',

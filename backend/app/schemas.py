@@ -635,6 +635,13 @@ class MediaCheck(BaseModel):
 
 
 class SpaceCheck(BaseModel):
+    def model_post_init(self, __context) -> None:
+        if not (0 <= self.eligible <= self.pending <= self.total and self.files >= 0):
+            raise ValueError("invalid backup size report")
+        if self.blocked and self.eligible:
+            raise ValueError("cleanup blocked")
+
+
     checked: int
     total: int
     files: int
