@@ -6,6 +6,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TrashTest {
+    @Test fun alertOwnerMustMatchCurrentAccount() {
+        MockWebServer().use { server ->
+            val api = LumoApi(server.url("/api").toString())
+            server.enqueue(MockResponse().setBody("""{"access_token":"test"}"""))
+            server.enqueue(MockResponse().setBody("""{"role":"admin","is_active":true,"id":23}"""))
+            val admin = api.adminSession("a","p")
+            assertEquals(23L,admin.alertOwner(23L))
+            assertNull(admin.alertOwner(24L))
+        }
+    }
+
     @Test fun userAndDisabledAdminCannotOpenTrash() {
         MockWebServer().use { server ->
             val api = LumoApi(server.url("/api").toString())
@@ -21,7 +32,7 @@ class TrashTest {
     @Test fun adminReceivesOnlyDeletedAndRecoveryPreservesHiddenState() {
         MockWebServer().use { server ->
             val api = LumoApi(server.url("/api").toString())
-            val admin = AdminSession("test-admin")
+            val admin = AdminSession("test-admin",1L)
             val row = """{"id":8,"user_id":5,"status":"deleted","happened_at":"2026-12-16T18:30:00",
                 "happened_tz_offset":480,"content":"片段","media_count":2}"""
             server.enqueue(MockResponse().setBody("""{"items":[$row],"total":21}"""))

@@ -104,6 +104,8 @@ internal class JournalReader(
 
     suspend fun hidden() = withContext(Dispatchers.IO) { api.hidden(token) { ensureActive() } }
 
+    val currentOwner: Long get() = userId
+
     suspend fun adminLogin(account: String, password: String) =
         withContext(Dispatchers.IO) { api.adminSession(account, password) }
 

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.25.0"
+    "version": "0.26.0"
   },
   "paths": {
     "/api/auth/login": {
@@ -4664,6 +4664,16 @@
       },
       "HostStatus": {
         "properties": {
+          "verify": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifyCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cloud": {
             "anyOf": [
               {
@@ -4972,6 +4982,16 @@
       },
       "MediaCheck": {
         "properties": {
+          "recovered": {
+            "type": "integer",
+            "title": "Recovered",
+            "default": 0
+          },
+          "rebuilt": {
+            "type": "integer",
+            "title": "Rebuilt",
+            "default": 0
+          },
           "checked": {
             "type": "integer",
             "title": "Checked"
@@ -6329,6 +6349,50 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VerifyCheck": {
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt"
+          },
+          "success": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success"
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed"
+          },
+          "mismatch": {
+            "type": "boolean",
+            "title": "Mismatch",
+            "default": false
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files",
+            "default": 0
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempt",
+          "failed"
+        ],
+        "title": "VerifyCheck"
       }
     },
     "securitySchemes": {

@@ -37,6 +37,10 @@ $f = Read-Host '输入旧版完整包路径'
 
 ## N100
 
+### 每周网盘回读
+
+北京时间每周日 06:30（UTC 的周六 22:30）执行 python3 -Bu cloud_verify.py。读取 whole/index.json 中所有保留的快照与包，按文件名、长度和 SHA-256 逐个核对网盘下载内容，每次下载流量约为当前保留数据总量。流式读取，不保存下载文件和临时链接。ops/verify.json 只发布计数、时间及失败标志。校验失败时保留本地及云端副本，检查授权、网络、任务日志，再运行校验。此检查不能替代 Windows 私钥恢复演练。
+
 ### 照片检查和修复
 
 在 ~/.local/share/lumo-cloud 中以 lumo 运行 python3 -B media_repair.py 只读检查。media_worker.py 通过 Docker Compose 在现有 API 容器中以应用用户执行，使用应用的图片解码和缩放参数。检查数据库完整性、文件引用、原图长度和已确认的摘要，以及原图、展示图、缩略图能否解码。头像仅做基础文件检查。

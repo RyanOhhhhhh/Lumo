@@ -614,7 +614,18 @@ class CloudCheck(BaseModel):
     size: int = 0
 
 
+class VerifyCheck(BaseModel):
+    attempt: int
+    success: int | None = None
+    failed: bool
+    mismatch: bool = False
+    files: int = 0
+    size: int = 0
+
+
 class MediaCheck(BaseModel):
+    recovered: int = 0
+    rebuilt: int = 0
     checked: int
     failed: bool
     files: int = 0
@@ -624,6 +635,7 @@ class MediaCheck(BaseModel):
 
 
 class HostStatus(BaseModel):
+    verify: VerifyCheck | None = None
     cloud: CloudCheck | None = None
     audit: MediaCheck | None = None
     checked_at: int

@@ -18,6 +18,7 @@ internal interface Tokens {
 }
 
 internal class TokenStore(context: Context, name: String = "session") : Tokens {
+    private val alertContext = if (name == "session") context.applicationContext else null
     private val file = AtomicFile(File(context.noBackupFilesDir, name))
     private val alias = "lumo.$name.v1"
     private val store by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
@@ -56,6 +57,7 @@ internal class TokenStore(context: Context, name: String = "session") : Tokens {
 
     override fun clear() {
         file.delete()
+        alertContext?.let { runCatching { disableBackupAlerts(it) } }
         if (store.containsAlias(alias)) store.deleteEntry(alias)
     }
 }

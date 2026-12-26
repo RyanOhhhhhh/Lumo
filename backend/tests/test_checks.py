@@ -33,10 +33,21 @@ def test_health_boundaries():
     now = 1700000000
     host = HostStatus(checked_at=now, last_sync=now-3600, cert_end=now+31*86400,
                       recycle_installed=True, timer_active=True)
-    from app.schemas import CloudCheck, MediaCheck
+    from app.schemas import CloudCheck, MediaCheck, VerifyCheck
+    host.verify = VerifyCheck(attempt=now,success=now-8*86400,failed=False)
     host.cloud = CloudCheck(attempt=now,success=now,failed=False)
     host.audit = MediaCheck(checked=now,failed=False)
     assert checks.warnings(host, now, 100*1024**3, 200*1024**3) == []
+    host.audit.checked = now-36*3600
+    assert not checks.warnings(host,now,100*1024**3,200*1024**3)
+    host.audit.checked -= 1
+    host.verify.success -= 1
+    alerts = " ".join(checks.warnings(host,now,100*1024**3,200*1024**3))
+    assert "36 小时" in alerts and "8 天" in alerts
+    host.verify.failed = True
+    host.verify.mismatch = True
+    host.audit.checked = now
+    assert "校验不一致" in " ".join(checks.warnings(host,now,100*1024**3,200*1024**3))
     host.cloud.failed = True
     host.audit.orphan = 1
     alerts = " ".join(checks.warnings(host, now, 100*1024**3, 200*1024**3))

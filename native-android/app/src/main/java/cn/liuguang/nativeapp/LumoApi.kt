@@ -249,7 +249,7 @@ internal class LumoApi(
         val credential = login(account, password)
         val user = call("/auth/me", credential)
         if (!user.getBoolean("is_active") || user.getString("role") != "admin") throw ApiFailure(403)
-        return AdminSession(credential)
+        return AdminSession(credential,user.getLong("id"))
     }
 
     fun backupStatus(admin: AdminSession) = call("/admin/checks", admin.token)

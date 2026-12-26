@@ -8,6 +8,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class JournalTest {
+    @Test fun repeatedAlertsIgnoreOrderAndDuplicates() {
+        assertEquals("",alertKey(emptyList()))
+        assertEquals(alertKey(listOf("云盘","NAS")),alertKey(listOf("NAS","云盘","NAS")))
+        assertNotEquals(alertKey(listOf("云盘")),alertKey(listOf("云盘","NAS")))
+    }
+
     @Test fun cursorSyncMergesVisibilityAndSupportsOldServers() {
         val cursor = "c".repeat(32)
         val saved = parseEntry(JSONObject(row)).copy(stamp="a".repeat(64))

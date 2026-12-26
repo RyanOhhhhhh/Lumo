@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import SitePolicy
-from ..schemas import AdminChecks, HostStatus, CloudCheck, MediaCheck
+from ..schemas import AdminChecks, HostStatus, CloudCheck, MediaCheck, VerifyCheck
 
 REPORT = Path("/run/lumo-ops/status.json")
 
@@ -36,8 +36,15 @@ def warnings(host: HostStatus | None, now: int, free: int, total: int) -> list[s
         alerts.append("最近 36 小时未确认百度网盘备份成功。")
     if host.cloud and host.cloud.failed:
         alerts.append("百度网盘最近一次备份失败，请检查授权、网络和容量。")
-    if not host.audit or host.audit.failed or not 0 <= now-host.audit.checked <= 8*86400:
-        alerts.append("最近 8 天未完成数据库与媒体巡检。")
+    if host.verify and host.verify.failed:
+        alerts.append("云端备份文件缺失或校验不一致，请保留本地副本并检查。" if host.verify.mismatch
+                      else "云端回读未完成，请检查网络、授权和任务日志。")
+    elif not host.verify or not host.verify.success or not 0 <= now-host.verify.success <= 8*86400:
+        alerts.append("最近 8 天没有成功完成每周网盘回读校验。")
+    if host.audit and host.audit.failed:
+        alerts.append("最近一次数据库与媒体巡检失败，请检查修复日志。")
+    elif not host.audit or not 0 <= now-host.audit.checked <= 36*3600:
+        alerts.append("最近 36 小时未完成数据库与媒体巡检。")
     elif host.audit.missing or host.audit.invalid or host.audit.orphan:
         alerts.append(f"媒体巡检发现缺失 {host.audit.missing}、异常 {host.audit.invalid}、未引用 {host.audit.orphan} 个文件。")
     if host.sync_failed:
@@ -60,7 +67,7 @@ def inspect(db: Session) -> AdminChecks:
     usage = shutil.disk_usage(settings.media_root)
     try:
         host = HostStatus.model_validate_json(REPORT.read_bytes())
-        for field, model in (("cloud", CloudCheck), ("audit", MediaCheck)):
+        for field, model in (("cloud", CloudCheck), ("audit", MediaCheck), ("verify", VerifyCheck)):
             try:
                 value = model.model_validate_json(REPORT.with_name(field+".json").read_bytes())
             except (OSError, ValueError):

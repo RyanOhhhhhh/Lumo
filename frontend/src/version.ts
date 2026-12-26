@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.25.0'
+export const APP_VERSION = '0.26.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.26.0',
+    date: '2026-12-26',
+    items: ['管理员可查看网盘密文回读和照片修复结果，原生安卓可开启异常通知。']
+  },
   {
     version: '0.25.0',
     date: '2026-12-26',

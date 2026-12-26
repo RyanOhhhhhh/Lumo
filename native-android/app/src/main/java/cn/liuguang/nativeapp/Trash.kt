@@ -17,7 +17,9 @@ import kotlinx.coroutines.*
 import java.time.LocalDate
 
 internal class PasswordRejected : Exception()
-internal class AdminSession(val token: String)
+internal class AdminSession(val token: String, val owner: Long) {
+    fun alertOwner(current: Long): Long? = owner.takeIf { it > 0 && it == current }
+}
 internal data class DeletedRow(val id: Long, val owner: Long, val name: String, val date: LocalDate,
                                val excerpt: String, val photos: Int) {
     val label get() = "$name #$owner · $date · ${photos} 张照片"
@@ -80,7 +82,7 @@ internal fun DeleteAction(entry: Entry, reader: JournalReader, expired: () -> Un
 }
 
 @Composable
-private fun BackupStatus(data: org.json.JSONObject) {
+private fun BackupStatus(data: org.json.JSONObject, owner: Long?) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val host = data.optJSONObject("host")
     val cloud = host?.optJSONObject("cloud")
@@ -103,13 +105,23 @@ private fun BackupStatus(data: org.json.JSONObject) {
         Text(stamp(cloud?.optLong("success")))
         if (cloud != null) Text("保留快照 ${cloud.optInt("versions")} 份 · 引用数据 ${capacity(cloud.optLong("size"))}")
         else Text("暂未收到网盘状态")
+        val verify = host?.optJSONObject("verify")
+        Text("密文回读 · 最近成功校验",style=MaterialTheme.typography.titleMedium)
+        Text(stamp(verify?.optLong("success")))
+        if (verify != null && !verify.optBoolean("failed"))
+            Text("校验 ${verify.optInt("files")} 个文件 · ${capacity(verify.optLong("size"))}")
         HorizontalDivider()
         Text("数据库与媒体巡检", style = MaterialTheme.typography.titleMedium)
         Text(stamp(audit?.optLong("checked")))
         if (audit != null && !audit.optBoolean("failed")) {
             Text("共 ${audit.optInt("files")} 个文件 · 缺失 ${audit.optInt("missing")} · 异常 ${audit.optInt("invalid")} · 未引用 ${audit.optInt("orphan")}")
         }
+        if (audit != null && !audit.optBoolean("failed"))
+            Text("本次补回原图 ${audit.optInt("recovered")} 张 · 重建展示图与缩略图 ${audit.optInt("rebuilt")} 张")
         Text("数据盘可用 ${capacity(data.optLong("disk_free"))}")
+        HorizontalDivider()
+        if (owner != null) BackupAlertControl(owner)
+        else Text("切换到管理员的日常账号后可开启后台异常通知。")
     }
 }
 
@@ -216,7 +228,7 @@ internal fun AdminTrash(reader: JournalReader, back: () -> Unit, backups: Boolea
                 }
             }
         } else if (backups) {
-            health?.let { BackupStatus(it) }
+            health?.let { BackupStatus(it,session?.alertOwner(reader.currentOwner)) }
         } else result?.let { data ->
             if (data.total == 0) Text("回收站为空")
             else {
