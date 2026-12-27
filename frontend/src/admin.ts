@@ -169,6 +169,8 @@ export interface AdminTableRow {
 }
 
 export interface AdminChecks {
+  runtime?: { started: number; requests: number; failures: number; slow_requests: number;
+    queries: number; slow_queries: number; db_errors: number } | null
   registration_open: boolean
   registration_locked: boolean
   disk_free: number

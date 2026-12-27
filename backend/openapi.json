@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.29.0"
+    "version": "0.30.0"
   },
   "paths": {
     "/api/auth/login": {
@@ -1686,6 +1686,22 @@
             }
           },
           {
+            "name": "local_month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Local Month"
+            }
+          },
+          {
             "name": "start",
             "in": "query",
             "required": false,
@@ -1901,6 +1917,22 @@
               "minimum": 1,
               "default": 2000,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {
@@ -5009,6 +5041,17 @@
           "total": {
             "type": "integer",
             "title": "Total"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           }
         },
         "type": "object",

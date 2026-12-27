@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.29.0'
+export const APP_VERSION = '0.30.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.30.0',
+    date: '2026-12-27',
+    items: [
+      '网页按需加载，时间轴按记录当地月份展示，最新月先看三条。',
+      '地图支持重叠地点选记录，照片墙双击缩放，发布可调整照片顺序并按序读取定位。',
+      '导出支持进度和取消，管理页增加运行统计。'
+    ]
+  },
   {
     version: '0.29.0',
     date: '2026-12-27',

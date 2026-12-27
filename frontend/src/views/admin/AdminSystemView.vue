@@ -59,6 +59,18 @@ onMounted(load)
   <p v-else-if="loading" class="adm-empty">加载中…</p>
 
   <template v-else-if="data">
+    <section v-if="checks?.runtime" class="adm-panel" style="margin-bottom: 16px">
+      <h2>后端运行情况</h2>
+      <p>自 {{ formatDate(checks.runtime.started) }} 启动以来 · 重启后重新计数</p>
+      <dl class="adm-kv">
+        <dt>请求总量</dt><dd>{{ checks.runtime.requests }} 次</dd>
+        <dt>服务错误</dt><dd>{{ checks.runtime.failures }} 次</dd>
+        <dt>耗时 ≥ 2 秒的请求</dt><dd>{{ checks.runtime.slow_requests }} 次</dd>
+        <dt>数据库执行</dt><dd>{{ checks.runtime.queries }} 次</dd>
+        <dt>耗时 ≥ 200 毫秒的查询</dt><dd>{{ checks.runtime.slow_queries }} 次</dd>
+        <dt>数据库错误</dt><dd>{{ checks.runtime.db_errors }} 次</dd>
+      </dl>
+    </section>
     <section v-if="checks" class="adm-panel" style="margin-bottom: 16px">
       <div class="adm-panel-head">
         <span>主机巡检</span><span>{{ formatDate(checks.host?.checked_at) }}</span>

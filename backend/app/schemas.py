@@ -250,6 +250,7 @@ class MapPin(BaseModel):
 class MapPoints(BaseModel):
     items: list[MapPin]
     total: int
+    next_cursor: str | None = None
 
 
 # ---------- 定位 ----------

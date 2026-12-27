@@ -85,21 +85,47 @@ async function onPick(event: Event) {
     previews.value.push(URL.createObjectURL(file))
   }
   input.value = ''
-  // 第一张照片自带拍摄地点时直接用它（需求里的第一优先级）；
-  // 设置里关掉「照片带出时间地点」后就不自动填，仍可手动「用当前位置 / 地图选点」
-  if (!hasCoord.value && picked.length && prefsSync().compose_use_photo_exif) {
-    await usePhotoLocation(picked[0])
-  }
+  if (picked.length) scanPhotos()
+}
+
+let revision = 0
+let pendingGps = Promise.resolve()
+let ignoreGps = false
+let dragIndex = -1
+
+function scanPhotos() {
+  const current = ++revision
+  if (ignoreGps || !prefsSync().compose_use_photo_exif || (hasCoord.value && locSource.value !== 'photo')) return
+  if (locSource.value === 'photo') clearLocation()
+  pendingGps = (async () => {
+    for (const file of [...files.value]) {
+      const gps = await usePhotoLocation(file).catch(() => null)
+      if (current !== revision || disposed || publication.value) return
+      if (gps) {
+        setLocation(gps.lat, gps.lng, 'photo')
+        break
+      }
+    }
+  })()
+}
+
+function movePhoto(from: number, to: number) {
+  if (from < 0 || from === to || submitting.value || publication.value) return
+  files.value.splice(to, 0, ...files.value.splice(from, 1))
+  previews.value.splice(to, 0, ...previews.value.splice(from, 1))
+  scanPhotos()
 }
 
 function removeAt(index: number) {
   URL.revokeObjectURL(previews.value[index])
   files.value.splice(index, 1)
   previews.value.splice(index, 1)
+  scanPhotos()
 }
 
 function setLocation(nextLat: number, nextLng: number, source: LocSource) {
   if (disposed || publication.value) return
+  if (source !== 'photo') revision++
   lat.value = Number(nextLat.toFixed(7))
   lng.value = Number(nextLng.toFixed(7))
   locSource.value = source
@@ -129,8 +155,7 @@ async function usePhotoLocation(file: File) {
   if (!isHeic) {
     const gps = await readExifGps(file)
     if (gps) {
-      setLocation(gps.lat, gps.lng, 'photo')
-      return
+      return gps
     }
   }
   // HEIC 浏览器解不了 EXIF，交给后端读（这里只是预览，不会存两张图）
@@ -138,7 +163,7 @@ async function usePhotoLocation(file: File) {
     try {
       const result = await api.photoLocation(file)
       if (result.lat !== null && result.lng !== null) {
-        setLocation(result.lat, result.lng, 'photo')
+        return { lat: result.lat, lng: result.lng }
       }
     } catch {
       /* 读不出来就当这张照片没带位置，不打断发布 */
@@ -222,6 +247,8 @@ async function submit() {
   submitting.value = true
   error.value = ''
   try {
+    await pendingGps
+    if (disposed) return
     const payload: Record<string, unknown> = {
       content: content.value.trim(),
       tz_offset_minutes: currentTzOffset(),
@@ -234,7 +261,7 @@ async function submit() {
     // 没选时间就不传 happened_at，后端按收到请求的时刻记账
     if (happenedAt.value) payload.happened_at = toLocalIso(happenedAt.value)
     if (!publication.value) {
-      const state = startPublication(payload, files.value)
+      const state = startPublication(payload, files.value, !ignoreGps && prefsSync().compose_use_photo_exif)
       saved.value = ''
       if (prefsSync().compose_draft) {
         try {
@@ -293,6 +320,8 @@ async function submit() {
 
 /** 清空表单，留在记录页继续写下一条 */
 function resetForm() {
+  revision++
+  ignoreGps = false
   previews.value.forEach((url) => URL.revokeObjectURL(url))
   content.value = ''
   files.value = []
@@ -305,11 +334,13 @@ function resetForm() {
 
 /** 设置里开了「进记录页自动定位」时的静默定位：失败不弹错误，免得每次都被打扰 */
 function autoLocate() {
+  const initial = revision
   if (!navigator.geolocation || insecureContext.value) return
   locating.value = true
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       locating.value = false
+      if (initial !== revision || hasCoord.value || ignoreGps) return
       setLocation(pos.coords.latitude, pos.coords.longitude, 'device')
     },
     () => {
@@ -482,8 +513,14 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-else-if="saved" class="saved">{{ saved }}</p>
+      <p v-if="publication?.photos.length" role="status">
+        已上传 {{ publication.uploaded }} / {{ publication.photos.length }} 张
+        <progress :value="publication.uploaded" :max="publication.photos.length" />
+      </p>
       <div class="gallery" :inert="!!publication || submitting">
-        <div v-for="(url, index) in previews" :key="url" class="thumb">
+        <div v-for="(url, index) in previews" :key="url" class="thumb" draggable="true"
+          @dragstart="dragIndex = index" @dragend="dragIndex = -1" @dragover.prevent @drop.prevent="movePhoto(dragIndex, index)">
+          <button v-if="index" class="bring" aria-label="向前移动照片" @click="movePhoto(index, index - 1)">←</button>
           <img :src="url" alt="" />
           <button class="remove" @click="removeAt(index)">×</button>
         </div>
@@ -564,7 +601,7 @@ onBeforeUnmount(() => {
             {{ locating ? '定位中…' : '用当前位置' }}
           </button>
           <button class="mini" @click="pickerOpen = true">在地图上选点</button>
-          <button v-if="hasCoord" class="mini plain" @click="clearLocation">清除地点</button>
+          <button v-if="hasCoord" class="mini plain" @click="ignoreGps = true; revision++; clearLocation()">清除地点</button>
         </div>
         <p class="loc-hint">
           有照片时会自动用照片的拍摄地点；也可以不定位，只在时间轴上留一条纯文字记录。
@@ -938,4 +975,5 @@ textarea:focus {
   font-size: 13px;
   line-height: 1.6;
 }
+.bring { position: absolute; left: 3px; bottom: 3px; z-index: 1; background: #fff; color: #333; border-radius: 50%; width: 28px; height: 28px; }
 </style>

@@ -15,7 +15,8 @@ const failed = ref<Set<number>>(new Set())
 const PAGE_PHOTOS = 60
 const MIN_MONTHS = 3
 /** 点过「显示更早」之后就不再收窄 */
-const showAll = ref(false)
+const showAll = ref(Boolean(history.state?.allPhotos))
+const zoomed = ref(false)
 
 const items = computed(() => {
   gallery.version // 依赖版本号，数据变化时重算
@@ -71,18 +72,18 @@ function runsOf(group: MonthGroup): PhotoRun[] {
 }
 
 const groups = computed<MonthGroup[]>(() => {
-  const out: MonthGroup[] = []
+  const months = new Map<string, MonthGroup>()
   for (const item of items.value) {
     const at = localParts(item.entry_happened_at, item.entry_tz_offset)
     const key = `${at.year}-${at.month}`
-    const last = out[out.length - 1]
+    const last = months.get(key)
     if (last && last.key === key) {
       last.items.push(item)
     } else {
-      out.push({ key, label: `${at.year} 年 ${at.month} 月`, items: [item] })
+      months.set(key, { key, label: `${at.year} 年 ${at.month} 月`, items: [item] })
     }
   }
-  return out
+  return [...months.values()].sort((a, b) => b.key.localeCompare(a.key, 'en', { numeric: true }))
 })
 
 /**
@@ -105,6 +106,7 @@ const groupsShown = computed<MonthGroup[]>(() => {
 })
 
 /** 展开后看大图也只在已显示的照片里翻 */
+const rendered = computed(() => groupsShown.value.map(group => ({ ...group, runs: runsOf(group) })))
 const shownItems = computed(() => groupsShown.value.flatMap((group) => group.items))
 
 const hiddenPhotos = computed(() => Math.max(items.value.length - shownItems.value.length, 0))
@@ -136,6 +138,7 @@ function open(item: GalleryItem) {
 }
 
 function close() {
+  zoomed.value = false
   activeId.value = null
   document.body.style.overflow = ''
 }
@@ -143,6 +146,7 @@ function close() {
 function step(delta: number) {
   const next = activeIndex.value + delta
   if (next < 0 || next >= shownItems.value.length) return
+  zoomed.value = false
   activeId.value = shownItems.value[next].id
   warm(next)
 }
@@ -150,6 +154,7 @@ function step(delta: number) {
 function goEntry() {
   const item = active.value
   if (!item) return
+  history.replaceState({ ...history.state, photoId: item.id, allPhotos: showAll.value }, '')
   close()
   router.push(`/entry/${item.entry_id}`)
 }
@@ -161,12 +166,19 @@ const remaining = computed(() =>
 
 /** 用户主动要「更早的」：先摊开本地已取到的，本地不够就再问服务器 */
 async function showEarlier() {
+  const hidden = hiddenPhotos.value
   showAll.value = true
-  if (hiddenPhotos.value > 0) return
+  if (hidden > 0) return
   if (gallery.nextCursor) await loadMoreGallery()
 }
 
-function markFailed(id: number) {
+function markFailed(id: number, event: Event) {
+  const img = event.target as HTMLImageElement
+  if (!img.dataset.retried) {
+    img.dataset.retried = '1'
+    window.setTimeout(() => { if (img.isConnected) img.src = img.src }, 600)
+    return
+  }
   failed.value = new Set(failed.value).add(id)
 }
 
@@ -181,7 +193,7 @@ function onKey(event: KeyboardEvent) {
 let swipeStart: { x: number; y: number } | null = null
 
 function onTouchStart(event: TouchEvent) {
-  if (event.touches.length !== 1) {
+  if (zoomed.value || event.touches.length !== 1) {
     swipeStart = null
     return
   }
@@ -204,6 +216,10 @@ function onTouchEnd(event: TouchEvent) {
 onMounted(async () => {
   window.addEventListener('keydown', onKey)
   await ensureGallery()
+  const id = history.state?.photoId
+  if (Number.isInteger(id)) requestAnimationFrame(() => {
+    document.getElementById('photo-' + id)?.scrollIntoView({ block: 'center' })
+  })
 })
 
 onBeforeUnmount(() => {
@@ -228,18 +244,18 @@ onBeforeUnmount(() => {
       <p v-if="gallery.error" class="err">{{ gallery.error }}</p>
 
       <p v-if="!items.length && gallery.status === 'loading'" class="empty">正在整理照片…</p>
-      <p v-else-if="!items.length" class="empty">
+      <p v-else-if="!items.length && !gallery.error" class="empty">
         还没有照片。去「记录」里发一条带图的记录，这里就会自动收进来。
       </p>
 
-      <section v-for="group in groupsShown" :key="group.key" class="group">
+      <section v-for="group in rendered" :key="group.key" class="group">
         <h2 class="group-title">
           {{ group.label }}
           <span>{{ group.items.length }} 张</span>
         </h2>
         <div class="grid">
           <div
-            v-for="run in runsOf(group)"
+            v-for="run in group.runs"
             :key="run.key"
             class="run"
             :style="{ '--run': run.color }"
@@ -249,7 +265,7 @@ onBeforeUnmount(() => {
               v-for="item in run.items"
               :key="item.id"
               type="button"
-              class="cell"
+              class="cell" :id="'photo-' + item.id"
               :title="item.entry_excerpt || item.place_name || '照片'"
               @click="open(item)"
             >
@@ -259,7 +275,7 @@ onBeforeUnmount(() => {
                 :alt="item.entry_excerpt || '照片'"
                 loading="lazy"
                 decoding="async"
-                @error="markFailed(item.id)"
+                @error="markFailed(item.id, $event)"
               />
               <span v-else class="broken">照片读不出来</span>
             </button>
@@ -302,7 +318,7 @@ onBeforeUnmount(() => {
         ‹
       </button>
 
-      <figure class="stage">
+      <figure class="stage" :class="{ zoomed }" @dblclick.stop="zoomed = !zoomed">
         <img class="big" :src="active.display_url" :alt="active.entry_excerpt || '照片'" decoding="async" />
       </figure>
 
@@ -373,6 +389,8 @@ onBeforeUnmount(() => {
   color: #a29486;
 }
 .group {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 420px;
   margin-bottom: 22px;
 }
 .group-title {
@@ -525,7 +543,10 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   background: rgba(255, 247, 238, 0.06);
 }
+.stage.zoomed { overflow: auto; display: block; }
+.stage.zoomed .big { max-width: none; max-height: none; width: 165vw; cursor: zoom-out; }
 .stage .big {
+  cursor: zoom-in;
   max-width: min(1100px, 92vw);
   max-height: 74vh;
   border-radius: 6px;

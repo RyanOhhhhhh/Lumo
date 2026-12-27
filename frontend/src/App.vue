@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, provide, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, token, type User } from './api'
 
 const route = useRoute()
 const user = ref<User | null>(null)
+provide('account', user)
 const accountError = ref(false)
 
 /** 登录页不要导航栏 */
@@ -64,7 +65,10 @@ async function resetAvatar() {
   }
 }
 
-watch([() => route.name, () => route.fullPath], loadMe, { immediate: true })
+watch(() => Boolean(route.name && !bare.value), (inside) => {
+  if (inside) void loadMe()
+  else user.value = null
+}, { immediate: true })
 </script>
 
 <template>

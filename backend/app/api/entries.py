@@ -248,10 +248,19 @@ def entry_changes(
     return {"full": False, "keep": keep, "items": changed, "total": len(keep) + len(changed)}
 
 
+def _local_month():
+    # Drop fractional seconds to avoid SQLite rounding 23:59:59.999999 forward.
+    return func.strftime(
+        "%Y-%m", func.substr(Entry.happened_at, 1, 19),
+        func.printf("%+d minutes", func.coalesce(Entry.happened_tz_offset, 0)),
+    )
+
+
 @router.get("", response_model=EntryPage)
 def list_entries(
     limit: int = Query(20, ge=1, le=100),
     cursor: str | None = None,
+    local_month: str | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
     user: User = Depends(get_current_user),
@@ -267,6 +276,19 @@ def list_entries(
     )
     # 时间区间条件同时用于总数统计
     range_filters = []
+    if local_month is not None:
+        try:
+            month_start = datetime.strptime(local_month, "%Y-%m")
+            if month_start.strftime("%Y-%m") != local_month:
+                raise ValueError()
+            next_month = (month_start + timedelta(days=32)).replace(day=1)
+            bounds = [Entry.happened_at >= month_start - timedelta(days=1),
+                      Entry.happened_at < next_month + timedelta(days=1),
+                      _local_month() == local_month]
+        except (ValueError, OverflowError):
+            raise HTTPException(422, "月份格式应为 YYYY-MM") from None
+        query = query.where(*bounds)
+        range_filters.extend(bounds)
     if start is not None:
         start_at = _split_time(start, None)[0]
         query = query.where(Entry.happened_at >= start_at)
@@ -285,7 +307,7 @@ def list_entries(
     has_more = len(rows) > limit
     items = rows[:limit]
     total = len(items) if not cursor and not has_more else page_total(
-        db, user.id, ("timeline", start, end),
+        db, user.id, ("timeline", start, end, local_month),
         select(func.count(Entry.id)).where(
             Entry.user_id == user.id, *visible_clause(), *range_filters
         )
@@ -307,11 +329,7 @@ def timeline_summary(
     按**记录自己的时区偏移**归月，不按服务器时区，否则月初月末的记录会串月。
     SQLite 负责归月和排名，查询只返回每月一行。
     """
-    # SQLite 日期函数会把 .999999 四舍五入到下一秒，先去掉小数。
-    month = func.strftime(
-        "%Y-%m", func.substr(Entry.happened_at, 1, 19),
-        func.printf("%+d minutes", func.coalesce(Entry.happened_tz_offset, 0)),
-    )
+    month = _local_month()
     ranked = (
         select(
             Entry.id, Entry.happened_at, Entry.happened_tz_offset, month.label("local_month"),
@@ -347,6 +365,7 @@ def timeline_summary(
 @router.get("/map", response_model=MapPoints)
 def map_points(
     limit: int = Query(2000, ge=1, le=5000),
+    cursor: str | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
     user: User = Depends(get_current_user),
@@ -376,7 +395,9 @@ def map_points(
         query = query.where(Entry.happened_at >= _split_time(start, None)[0])
     if end is not None:
         query = query.where(Entry.happened_at < _split_time(end, None)[0])
-    rows = db.execute(query.order_by(Entry.happened_at.desc(), Entry.id.desc()).limit(limit))
+    if cursor:
+        query = query.where(tuple_(Entry.happened_at, Entry.id) < _decode_cursor(cursor))
+    rows = db.execute(query.order_by(Entry.happened_at.desc(), Entry.id.desc()).limit(limit + 1)).all()
     items = [
         MapPin(
             id=entry.id,
@@ -390,9 +411,10 @@ def map_points(
             display_url=signed_url(entry.cover, "display"),
             media_count=entry.photos,
         )
-        for entry in rows
+        for entry in rows[:limit]
     ]
-    return MapPoints(items=items, total=len(items))
+    return MapPoints(items=items, total=len(items),
+                     next_cursor=_encode_cursor(rows[limit-1]) if len(rows) > limit else None)
 
 
 @router.get("/{entry_id}", response_model=EntryOut)

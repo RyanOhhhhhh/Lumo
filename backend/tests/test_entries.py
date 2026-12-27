@@ -9,6 +9,26 @@ def _create(client: TestClient, headers: dict[str, str], **payload) -> dict:
     return resp.json()
 
 
+def test_local_month_and_map_pages(client, user_headers, sample_jpeg):
+    ids = []
+    for local in ("2004-03-01T01:00:00+09:00", "2004-02-29T09:00:00-07:00"):
+        entry = _create(client, user_headers, content="月界", lat=39.9, lng=116.4,
+                        happened_at=local)
+        ids.append(entry["id"])
+        response = client.post(f"/api/entries/{entry['id']}/media", headers=user_headers,
+                               files={"file": ("test.jpg", sample_jpeg, "image/jpeg")})
+        assert response.status_code == 201
+    for month, expected in zip(("03", "02"), ids):
+        page = client.get(f"/api/entries?local_month=2004-{month}", headers=user_headers).json()
+        assert [e["id"] for e in page["items"]] == [expected]
+    params = dict(start="2004-02-29T15:00:00Z", end="2004-02-29T17:00:00Z", limit=1)
+    for expected in reversed(ids):
+        page = client.get("/api/entries/map", headers=user_headers, params=params).json()
+        assert [e["id"] for e in page["items"]] == [expected]
+        params["cursor"] = page["next_cursor"]
+    assert params["cursor"] is None
+
+
 def test_timeline_cursor_ties_with_range(client, user_headers):
     ids = [_create(client, user_headers, content=f"同一时刻 {i}",
                    happened_at="2002-06-08T12:00:00Z")["id"] for i in range(5)]

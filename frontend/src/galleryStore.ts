@@ -120,6 +120,7 @@ export async function ensureGallery(force = false): Promise<void> {
 export async function loadMoreGallery(): Promise<void> {
   if (gallery.status !== 'ready' || gallery.loadingMore || !gallery.nextCursor) return
   const started = generation
+  gallery.error = ''
   gallery.loadingMore = true
   try {
     const page = await api.gallery(gallery.nextCursor)

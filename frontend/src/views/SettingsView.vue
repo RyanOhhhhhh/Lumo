@@ -6,7 +6,7 @@
  * 原则：每个开关都能在别处看到效果，不放「看着有用其实没接线」的项。
  * 偏好存服务端（users.prefs_json），换设备也一样。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, inject, type Ref, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   api,
   token,
@@ -37,7 +37,7 @@ interface PageCache {
 const pageCache: { data: PageCache | null } = { data: null }
 
 const prefs = ref<UserPrefs>({ ...DEFAULT_PREFS })
-const me = ref<User | null>(pageCache.data?.me ?? null)
+const me = inject<Ref<User | null>>('account')!
 const stats = ref<SettingsStats | null>(pageCache.data?.stats ?? null)
 const reportStats = ref<ReportStats | null>(null)
 const health = ref<HealthInfo | null>(null)
@@ -80,9 +80,11 @@ function fail(err: unknown, fallback: string) {
 }
 
 async function refresh() {
-  const [loadedPrefs, user, data] = await Promise.all([loadPrefs(), api.me(), api.settingsStats()])
+  const [loadedPrefs, data] = await Promise.all([loadPrefs(), api.settingsStats()])
   prefs.value = loadedPrefs
-  me.value = user
+  const user = me.value
+  if (!user) return
+  nickname.value = user.nickname
   stats.value = data
   pageCache.data = { me: user, stats: data }
 }
@@ -206,21 +208,44 @@ async function resetAvatar() {
   }
 }
 
+const exporting = ref(false)
+const exportBytes = ref(0)
+let controller: AbortController | undefined
+onBeforeUnmount(() => controller?.abort())
+
 async function exportAll(format: 'json' | 'md') {
+  if (exporting.value) return
+  exporting.value = true
+  exportBytes.value = 0
+  controller = new AbortController()
+  const { signal } = controller
+  let writer: FileSystemWritableFileStream | undefined
   try {
-    const text = await api.exportAll(format)
-    const type = format === 'md' ? 'text/markdown;charset=utf-8' : 'application/json'
-    const blob = new Blob([text], { type })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    const stamp = new Date().toISOString().slice(0, 10)
-    a.href = url
-    a.download = `留光-导出-${stamp}.${format}`
-    a.click()
-    URL.revokeObjectURL(url)
-    flash(format === 'md' ? '已开始下载 Markdown' : '已开始下载 JSON')
+    const suggestedName = `留光-导出-${new Date().toISOString().slice(0, 10)}.${format}`
+    const browser = window as Window & {
+      showSaveFilePicker?: (opts: { suggestedName: string }) => Promise<FileSystemFileHandle>
+    }
+    if (browser.showSaveFilePicker) {
+      const handle = await browser.showSaveFilePicker({ suggestedName })
+      signal.throwIfAborted()
+      writer = await handle.createWritable()
+    }
+    const blob = await api.exportAll(format, signal, size => exportBytes.value = size, writer)
+    signal.throwIfAborted()
+    if (writer) await writer.close()
+    if (blob) {
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = suggestedName
+      a.click()
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+    }
+    flash(writer ? '导出完成' : '已开始下载')
   } catch (err) {
-    fail(err, '导出失败')
+    await writer?.abort().catch(() => {})
+    if (!signal.aborted && (err as Error).name !== 'AbortError') fail(err, '导出失败')
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -264,6 +289,13 @@ function readOpenGroups(): string[] {
     // 存坏了就当没存过
   }
   return ['account']
+}
+
+const sections = { account: '账号', compose: '记录', review: '回顾', reports: '总结', appearance: '外观', data: '数据', system: '系统' }
+async function jumpSection(key: string) {
+  if (!isOpen(key)) toggleGroup(key)
+  await nextTick()
+  document.getElementById('settings-' + key)?.scrollIntoView({ block: 'start' })
 }
 
 function isOpen(key: string): boolean {
@@ -405,7 +437,10 @@ const sumAppearance = computed(() => {
 
       <template v-else>
         <!-- 账号 -->
-        <section class="card" :class="{ open: isOpen('account') }">
+        <nav aria-label="设置快捷入口" class="jump-links">
+          <button class="mini plain" v-for="(label, key) in sections" :key="key" @click="jumpSection(key)">{{ label }}</button>
+        </nav>
+        <section id="settings-account" class="card" :class="{ open: isOpen('account') }">
           <button
             class="card-head"
             type="button"
@@ -418,7 +453,7 @@ const sumAppearance = computed(() => {
               <path d="M6 9l6 6 6-6" />
             </svg>
           </button>
-          <div v-show="isOpen('account')" class="card-body">
+          <div v-if="isOpen('account')" class="card-body">
           <div class="row avatar-row">
             <button class="avatar" type="button" @click="avatarInput?.click()">
               <img v-if="me?.avatar_url" :src="me.avatar_url" alt="头像" />
@@ -510,7 +545,7 @@ const sumAppearance = computed(() => {
         </section>
 
         <!-- 记录 -->
-        <section class="card" :class="{ open: isOpen('compose') }">
+        <section id="settings-compose" class="card" :class="{ open: isOpen('compose') }">
           <button
             class="card-head"
             type="button"
@@ -523,7 +558,7 @@ const sumAppearance = computed(() => {
               <path d="M6 9l6 6 6-6" />
             </svg>
           </button>
-          <div v-show="isOpen('compose')" class="card-body">
+          <div v-if="isOpen('compose')" class="card-body">
           <div class="row">
             <span class="label">发布之后</span>
             <div class="seg">
@@ -588,7 +623,7 @@ const sumAppearance = computed(() => {
         </section>
 
         <!-- 回看 -->
-        <section class="card" :class="{ open: isOpen('review') }">
+        <section id="settings-review" class="card" :class="{ open: isOpen('review') }">
           <button
             class="card-head"
             type="button"
@@ -601,7 +636,7 @@ const sumAppearance = computed(() => {
               <path d="M6 9l6 6 6-6" />
             </svg>
           </button>
-          <div v-show="isOpen('review')" class="card-body">
+          <div v-if="isOpen('review')" class="card-body">
           <div class="row">
             <span class="label">进时间轴时</span>
             <div class="seg">
@@ -706,7 +741,7 @@ const sumAppearance = computed(() => {
         </section>
 
         <!-- 报告 -->
-        <section class="card" :class="{ open: isOpen('reports') }">
+        <section id="settings-reports" class="card" :class="{ open: isOpen('reports') }">
           <button
             class="card-head"
             type="button"
@@ -719,7 +754,7 @@ const sumAppearance = computed(() => {
               <path d="M6 9l6 6 6-6" />
             </svg>
           </button>
-          <div v-show="isOpen('reports')" class="card-body">
+          <div v-if="isOpen('reports')" class="card-body">
             <div class="row">
               <span class="label">语气</span>
               <div class="seg">
@@ -821,7 +856,7 @@ const sumAppearance = computed(() => {
         </section>
 
         <!-- 外观 -->
-        <section class="card" :class="{ open: isOpen('appearance') }">
+        <section id="settings-appearance" class="card" :class="{ open: isOpen('appearance') }">
           <button
             class="card-head"
             type="button"
@@ -834,7 +869,7 @@ const sumAppearance = computed(() => {
               <path d="M6 9l6 6 6-6" />
             </svg>
           </button>
-          <div v-show="isOpen('appearance')" class="card-body">
+          <div v-if="isOpen('appearance')" class="card-body">
             <div class="row">
               <span class="label">主题</span>
               <div class="swatches">
@@ -890,7 +925,7 @@ const sumAppearance = computed(() => {
         </section>
 
         <!-- 数据 -->
-        <section class="card" :class="{ open: isOpen('data') }">
+        <section id="settings-data" class="card" :class="{ open: isOpen('data') }">
           <button
             class="card-head"
             type="button"
@@ -903,7 +938,7 @@ const sumAppearance = computed(() => {
               <path d="M6 9l6 6 6-6" />
             </svg>
           </button>
-          <div v-show="isOpen('data')" class="card-body">
+          <div v-if="isOpen('data')" class="card-body">
           <div class="grid">
             <div class="stat">
               <b>{{ stats?.entry_count ?? '—' }}</b>
@@ -935,8 +970,9 @@ const sumAppearance = computed(() => {
           <div class="row">
             <span class="label">导出</span>
             <div class="field">
-              <button class="mini" @click="exportAll('json')">JSON</button>
-              <button class="mini plain" @click="exportAll('md')">Markdown</button>
+              <button class="mini"  :disabled="exporting" @click="exportAll('json')">JSON</button>
+              <button class="mini plain"  :disabled="exporting" @click="exportAll('md')">Markdown</button>
+              <button v-if="exporting" class="mini" @click="controller?.abort()">取消导出 · {{ fmtBytes(exportBytes) }}</button>
             </div>
           </div>
           <p class="hint">JSON 给程序用；Markdown 直接能读，粘进笔记软件也行。都含文字、时间、坐标、地名与图片签名链接；图片文件本身请用 NAS 备份。</p>
@@ -977,7 +1013,7 @@ const sumAppearance = computed(() => {
         </section>
 
         <!-- 系统 -->
-        <section class="card" :class="{ open: isOpen('system') }">
+        <section id="settings-system" class="card" :class="{ open: isOpen('system') }">
           <button
             class="card-head"
             type="button"
@@ -990,7 +1026,7 @@ const sumAppearance = computed(() => {
               <path d="M6 9l6 6 6-6" />
             </svg>
           </button>
-          <div v-show="isOpen('system')" class="card-body">
+          <div v-if="isOpen('system')" class="card-body">
             <div class="row">
               <span class="label">应用版本</span>
               <div class="field">
@@ -1579,4 +1615,5 @@ input:focus {
   justify-content: center;
   padding-top: 6px;
 }
+.jump-links { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 </style>

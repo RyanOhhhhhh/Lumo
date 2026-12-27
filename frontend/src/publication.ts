@@ -6,9 +6,10 @@ function requestKey(): string {
   return Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('')
 }
 
-export function startPublication(payload: Record<string, unknown>, files: File[]) {
+export function startPublication(payload: Record<string, unknown>, files: File[], photoLocation = true) {
   return {
     payload,
+    photoLocation,
     key: requestKey(),
     entryId: null as number | null,
     photos: files.map(file => ({ file, key: requestKey() })),
@@ -22,7 +23,7 @@ export async function publish(
   state: Publication,
   client: {
     createEntry(payload: Record<string, unknown>, key: string): Promise<{ id: number }>
-    uploadMedia(id: number, file: File, key: string): Promise<unknown>
+    uploadMedia(id: number, file: File, key: string, photoLocation?: boolean): Promise<unknown>
   },
   onCreated: () => void,
   checkpoint: () => Promise<void> = async () => {}
@@ -35,7 +36,7 @@ export async function publish(
   }
   while (state.uploaded < state.photos.length) {
     const photo = state.photos[state.uploaded]
-    await client.uploadMedia(state.entryId, photo.file, photo.key)
+    await client.uploadMedia(state.entryId, photo.file, photo.key, state.photoLocation)
     state.uploaded++
     await checkpoint()
   }

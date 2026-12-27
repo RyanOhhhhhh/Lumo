@@ -250,6 +250,7 @@ watch(kind, load, { flush: 'sync' })
         {{ busy ? '处理中…' : '生成' + kindMeta.label }}
       </button>
     </header>
+    <p v-if="busy" role="status" class="hint">正在处理，请稍候。重新生成期间仍可阅读原来的总结。</p>
     <div class="tabs">
       <button v-for="item in KINDS" :key="item.key" class="tab"
         :aria-pressed="item.key === kind" :disabled="busy" @click="kind = item.key">

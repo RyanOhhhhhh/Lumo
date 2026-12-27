@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { api, type MapPin } from '../api'
+import { api, localTime, type MapPin } from '../api'
 import { TILE_OPTIONS, TILE_URL, toDisplay } from '../mapTiles'
 import { readMapView, writeMapView } from '../mapState'
 import { loadPrefs } from '../settings'
@@ -45,19 +45,42 @@ interface Cluster {
 }
 
 /** 缩小时屏幕上挨在一起的记录合成一个，只留最新的那条当代表 */
+const projected = new WeakMap<PhotoPin, ReturnType<typeof toDisplay>>()
+function displayPoint(pin: PhotoPin) {
+  let coords = projected.get(pin)
+  if (!coords) {
+    coords = toDisplay(pin.lat, pin.lng)
+    projected.set(pin, coords)
+  }
+  return coords
+}
+
 function clusterPins(list: PhotoPin[], size: number): Cluster[] {
   if (!map) return []
   const threshold = size * 1.15
-  const sorted = [...list].sort(
-    (a, b) => Date.parse(b.happened_at) - Date.parse(a.happened_at)
-  )
+  const bounds = map.getSize()
+  const cells = new Map<string, Cluster[]>()
   const clusters: Cluster[] = []
-  for (const pin of sorted) {
-    const [lat, lng] = toDisplay(pin.lat, pin.lng)
+  for (const pin of list) {
+    const [lat, lng] = displayPoint(pin)
     const point = map.latLngToContainerPoint(L.latLng(lat, lng))
-    const near = clusters.find((item) => item.point.distanceTo(point) <= threshold)
+    if (point.x < -threshold || point.y < -threshold ||
+        point.x > bounds.x + threshold || point.y > bounds.y + threshold) continue
+    const x = Math.floor(point.x / threshold)
+    const y = Math.floor(point.y / threshold)
+    let near: Cluster | undefined
+    for (let i = x - 1; i <= x + 1 && !near; i++) {
+      for (let j = y - 1; j <= y + 1 && !near; j++) {
+        near = cells.get(i + ',' + j)?.find(c => c.point.distanceTo(point) <= threshold)
+      }
+    }
     if (near) near.members.push(pin)
-    else clusters.push({ pin, members: [pin], point })
+    else {
+      const cluster = { pin, members: [pin], point }
+      clusters.push(cluster)
+      const key = x + ',' + y
+      cells.set(key, [...(cells.get(key) ?? []), cluster])
+    }
   }
   return clusters
 }
@@ -89,12 +112,19 @@ function photoIcon(pin: PhotoPin, size: number, count: number): L.DivIcon {
   })
 }
 
+const chooser = ref<HTMLDialogElement>()
+const choices = ref<PhotoPin[]>([])
 function openCluster(cluster: Cluster) {
   if (!map) return
   if (cluster.members.length > 1) {
     // 合着的就放大把它们拆开；已经很近了就再推两级
+    if (map.getZoom() >= 18 || cluster.members.every(p => p.lat === cluster.pin.lat && p.lng === cluster.pin.lng)) {
+      choices.value = cluster.members
+      chooser.value?.showModal()
+      return
+    }
     if (map.getZoom() >= 13) {
-      const [lat, lng] = toDisplay(cluster.pin.lat, cluster.pin.lng)
+      const [lat, lng] = displayPoint(cluster.pin)
       map.flyTo([lat, lng], Math.min(map.getZoom() + 2, 18))
     } else {
       const bounds = L.latLngBounds(
@@ -110,20 +140,36 @@ function openCluster(cluster: Cluster) {
   router.push({ name: 'entry', params: { id: cluster.pin.id } })
 }
 
+const visible = new Map<number, { marker: L.Marker; tag: string; cluster: Cluster }>()
 function draw() {
   if (!map) return
-  markers?.remove()
-  markers = L.layerGroup().addTo(map)
+  const stale = new Set(visible.keys())
+  markers ??= L.layerGroup().addTo(map)
   const size = thumbSize()
 
   for (const cluster of clusterPins(pins.value, size)) {
-    const [lat, lng] = toDisplay(cluster.pin.lat, cluster.pin.lng)
+    const [lat, lng] = displayPoint(cluster.pin)
+    const id = cluster.pin.id
+    stale.delete(id)
+    const tag = [lat, lng, size, cluster.members.length, cluster.pin.thumb_url].join('|')
+    const old = visible.get(id)
+    if (old?.tag === tag) {
+      old.cluster = cluster
+      continue
+    }
+    if (old) markers.removeLayer(old.marker)
     const marker = L.marker([lat, lng], {
       icon: photoIcon(cluster.pin, size, cluster.members.length),
       riseOnHover: true
     })
-    marker.on('click', () => openCluster(cluster))
+    const entry = { marker, tag, cluster }
+    visible.set(id, entry)
+    marker.on('click', () => openCluster(entry.cluster))
     markers.addLayer(marker)
+  }
+  for (const id of stale) {
+    markers.removeLayer(visible.get(id)!.marker)
+    visible.delete(id)
   }
 }
 
@@ -163,15 +209,16 @@ function fitView() {
   }
 }
 
-async function load() {
+async function load(force = false) {
   loading.value = true
   error.value = ''
   try {
-    const result = await api.mapPoints()
+    const result = await api.mapPoints(force)
+    if (!map) return
     // 旧接口可能包含纯文字记录，先过滤再计算取景范围和聚合数量。
     pins.value = result.items.filter((pin): pin is PhotoPin => Boolean(pin.thumb_url))
     draw()
-    if (!restoredView) fitView()
+    if (!restoredView && !userMoved) fitView()
   } catch (err) {
     error.value = err instanceof Error ? err.message : '加载失败'
   } finally {
@@ -183,6 +230,7 @@ onMounted(async () => {
   if (!container.value) return
   // 先拿到偏好：地图视野记多久由设置项决定（永久 / 本次会话 / 不记）
   await loadPrefs()
+  if (!container.value) return
   const saved = readMapView()
   if (saved) {
     restoredView = true
@@ -237,6 +285,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="map-page">
+    <dialog ref="chooser" aria-label="附近的记录" class="pin-list">
+      <button class="ghost" @click="chooser?.close()">关闭</button>
+      <button v-for="p in choices" :key="p.id" @click="router.push('/entry/' + p.id)">
+        <img :src="p.thumb_url" width="52" height="52" loading="lazy" alt="" />
+        {{ localTime(p.happened_at, p.happened_tz_offset) }}
+      </button>
+    </dialog>
     <header class="page-head">
       <div>
         <h1>地图</h1>
@@ -244,7 +299,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="head-actions">
         <span v-if="pins.length" class="count">{{ pins.length }} 条记录</span>
-        <button class="ghost" :disabled="loading" @click="load">
+        <button class="ghost" :disabled="loading" @click="load(true)">
           {{ loading ? '刷新中…' : '刷新' }}
         </button>
       </div>
@@ -374,6 +429,9 @@ onBeforeUnmount(() => {
     border-radius: 14px;
   }
 }
+.pin-list { max-height: 65vh; border: none; border-radius: 18px; }
+.pin-list button { display: flex; align-items: center; gap: 12px; padding: 8px; }
+.pin-list img { object-fit: cover; border-radius: 8px; }
 </style>
 
 <style>

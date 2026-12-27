@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, localParts, userKey, type Entry, type MonthSummary } from '../api'
 import { clockText, loadPrefs, prefsSync } from '../settings'
@@ -64,6 +64,7 @@ const today = (() => {
   return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() }
 })()
 
+const initializing = ref(true)
 const total = computed(() => summary.value.reduce((sum, item) => sum + item.count, 0))
 
 interface YearBlock {
@@ -156,7 +157,9 @@ function moodOf(entry: Entry) {
 async function loadSummary() {
   error.value = ''
   try {
-    summary.value = await api.summary()
+    const [months] = await Promise.all([api.summary(), loadPrefs()])
+    summary.value = months
+    if (disposed) return
     restoreOpen()
     // 只加载「年份展开 + 月份展开」的那些，收起来的年份不碰正文
     await Promise.all(
@@ -218,17 +221,14 @@ function restoreOpen() {
 async function loadMonth(key: string, more = false) {
   if (monthLoading.value[key]) return
   if (!more && monthEntries.value[key]) return
-  const [year, month] = key.split('-').map(Number)
-  const start = new Date(year, month - 1, 1)
-  const end = new Date(year, month, 1)
   monthLoading.value = { ...monthLoading.value, [key]: true }
   try {
     const page = await api.timeline(
       more ? monthCursor.value[key] : null,
-      12,
-      start.toISOString(),
-      end.toISOString()
+      !more && summary.value[0] && monthKey(summary.value[0]) === key ? 3 : 12,
+      undefined, undefined, key
     )
+    if (disposed) return
     const prev = more ? monthEntries.value[key] ?? [] : []
     monthEntries.value = { ...monthEntries.value, [key]: [...prev, ...page.items] }
     monthCursor.value = { ...monthCursor.value, [key]: page.next_cursor }
@@ -262,6 +262,7 @@ async function loadMore(item: MonthSummary) {
 }
 
 function open(id: number) {
+  history.replaceState({ ...history.state, loadedMonths: Object.fromEntries(Object.entries(monthEntries.value).map(([key, rows]) => [key, rows.length])), timelineTop: scroller === window ? window.scrollY : (scroller as HTMLElement).scrollTop }, '')
   router.push({ name: 'entry', params: { id } })
 }
 
@@ -329,7 +330,9 @@ function pctOf(topRel: number): number {
   return Math.min(Math.max((topRel / feedHeight.value) * 100, 0), 100)
 }
 
+let disposed = false
 function measure() {
+  if (disposed) return
   scroller = findScroller()
   const feed = feedRef.value
   if (!feed) return
@@ -486,6 +489,13 @@ async function onDateJump() {
     if (item) await toggleMonth(item)
   }
   const dayKey = `${key}-${String(d).padStart(2, '0')}`
+  await nextTick()
+  while (!disposed && !elementOf(dayKey) && cursorOf(key) && !isLoading(key)) {
+    const before = cursorOf(key)
+    await loadMonth(key, true)
+    await nextTick()
+    if (cursorOf(key) === before) break
+  }
   const exact = elementOf(dayKey)
   if (exact) {
     jumpTo(dayKey)
@@ -502,9 +512,23 @@ function scrollTop() {
 let resizeObserver: ResizeObserver | undefined
 onMounted(async () => {
   // 先拿偏好：首屏展开哪几个月由设置决定
-  await loadPrefs()
   await loadSummary()
-  requestAnimationFrame(() => measure())
+  initializing.value = false
+  if (disposed) return
+  const saved = history.state
+  for (const key of Object.keys(monthEntries.value)) {
+    while (!disposed && cursorOf(key) && monthEntries.value[key].length < saved?.loadedMonths?.[key]) {
+      const before = cursorOf(key)
+      await loadMonth(key, true)
+      if (cursorOf(key) === before) break
+    }
+  }
+  if (disposed) return
+  requestAnimationFrame(() => {
+    if (disposed) return
+    measure()
+    if (saved?.timelineTop) scroller.scrollTo(0, saved.timelineTop)
+  })
   window.addEventListener('scroll', updateView, { passive: true, capture: true })
   window.addEventListener('resize', measure)
   if (feedRef.value) {
@@ -515,6 +539,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('scroll', updateView, true)
   window.removeEventListener('resize', measure)
   resizeObserver?.disconnect()
@@ -668,7 +693,8 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <p v-if="!error && !total" class="empty">还没有记录，点右上角「＋ 记一条」开始吧。</p>
+      <p v-if="initializing && !total" class="empty" role="status">正在整理时间轴…</p>
+      <p v-else-if="!error && !total" class="empty">还没有记录，点右上角「＋ 记一条」开始吧。</p>
     </main>
 
     <aside v-if="railReady" class="rail" aria-label="日期导航">

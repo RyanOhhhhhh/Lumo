@@ -1,25 +1,25 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { token } from './api'
 import { adminToken } from './admin'
-import LoginView from './views/LoginView.vue'
-import DownloadView from './views/DownloadView.vue'
-import DiagView from './views/DiagView.vue'
-import TimelineView from './views/TimelineView.vue'
-import ComposeView from './views/ComposeView.vue'
-import MapView from './views/MapView.vue'
-import EntryDetailView from './views/EntryDetailView.vue'
-import ReportsView from './views/ReportsView.vue'
-import SettingsView from './views/SettingsView.vue'
-import GalleryView from './views/GalleryView.vue'
-import AdminLayout from './views/admin/AdminLayout.vue'
-import AdminLoginView from './views/admin/AdminLoginView.vue'
-import AdminOverviewView from './views/admin/AdminOverviewView.vue'
-import AdminUsersView from './views/admin/AdminUsersView.vue'
-import AdminEntriesView from './views/admin/AdminEntriesView.vue'
-import AdminMediaView from './views/admin/AdminMediaView.vue'
-import AdminReportsView from './views/admin/AdminReportsView.vue'
-import AdminSystemView from './views/admin/AdminSystemView.vue'
-import AdminRestoreView from './views/admin/AdminRestoreView.vue'
+const LoginView = () => import('./views/LoginView.vue')
+const DownloadView = () => import('./views/DownloadView.vue')
+const DiagView = () => import('./views/DiagView.vue')
+const TimelineView = () => import('./views/TimelineView.vue')
+const ComposeView = () => import('./views/ComposeView.vue')
+const MapView = () => import('./views/MapView.vue')
+const EntryDetailView = () => import('./views/EntryDetailView.vue')
+const ReportsView = () => import('./views/ReportsView.vue')
+const SettingsView = () => import('./views/SettingsView.vue')
+const GalleryView = () => import('./views/GalleryView.vue')
+const AdminLayout = () => import('./views/admin/AdminLayout.vue')
+const AdminLoginView = () => import('./views/admin/AdminLoginView.vue')
+const AdminOverviewView = () => import('./views/admin/AdminOverviewView.vue')
+const AdminUsersView = () => import('./views/admin/AdminUsersView.vue')
+const AdminEntriesView = () => import('./views/admin/AdminEntriesView.vue')
+const AdminMediaView = () => import('./views/admin/AdminMediaView.vue')
+const AdminReportsView = () => import('./views/admin/AdminReportsView.vue')
+const AdminSystemView = () => import('./views/admin/AdminSystemView.vue')
+const AdminRestoreView = () => import('./views/admin/AdminRestoreView.vue')
 
 export const router = createRouter({
   history: createWebHistory(),

@@ -173,6 +173,25 @@ test('总结默认一篇，往期按需加载、逐篇展开，切换周期和�
   assert.equal(await page.locator('.past').count(), 0)
 })
 
+test('地图翻页合并重叠地点，刷新后替换旧标记', async t => {
+  const pin = { lat: 30, lng: 114, happened_tz_offset: 480, thumb_url: '/mark.svg',
+    happened_at: '2026-12-12T03:00:00', media_count: 1 }
+  let initial = true
+  const page = await openPage(t, '/map', (path, req) => {
+    if (path !== '/api/entries/map') return
+    const cursor = new URL(req.url()).searchParams.get('cursor')
+    const id = cursor ? 1 : 2
+    return { json: { items: [{ ...pin, id }], total: 1, next_cursor: initial && !cursor ? 'more' : null } }
+  })
+  await page.locator('.lg-badge').click()
+  assert.equal(await page.locator('dialog[open] img').count(), 2)
+  await page.locator('dialog').getByText('关闭').click()
+  initial = false
+  await page.getByText('刷新', { exact: true }).click()
+  await page.locator('.lg-badge').waitFor({ state: 'detached' })
+  assert.equal(await page.locator('.lg-photo img').count(), 1)
+})
+
 test('同地点的纯文字不遮挡照片，也不计入地图聚合', async t => {
   const base = { lat: 30, lng: 114, happened_tz_offset: 480, place_name: '湖边' }
   const photo = { ...base, id: 2, happened_at: '2026-12-12T03:00:00', thumb_url: '/mark.svg', media_count: 1 }

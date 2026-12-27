@@ -115,6 +115,7 @@ export interface PhotoLocation {
 }
 
 export interface MapPoints {
+  next_cursor?: string | null
   items: MapPin[]
   total: number
 }
@@ -263,12 +264,12 @@ async function readEntries<T>(pending: Promise<T>): Promise<T> {
   return data
 }
 
-async function cached<T>(key: string, loader: () => Promise<T>): Promise<T> {
+async function cached<T>(key: string, loader: () => Promise<T>, force = false): Promise<T> {
   const current = sessionToken
   assertCurrent(current)
   const hit = cache.get(key)
   const now = Date.now()
-  if (hit && now - hit.at < CACHE_TTL_MS) return hit.data as T
+  if (!force && hit && now - hit.at < CACHE_TTL_MS) return hit.data as T
   const started = revision
   const data = await loader()
   assertCurrent(current)
@@ -391,9 +392,10 @@ export const api = {
   },
   /** 删掉自定义头像，回到默认头像 */
   resetAvatar: () => request<void>('/api/auth/me/avatar', { method: 'DELETE' }),
-  timeline: (cursor?: string | null, limit = 20, start?: string, end?: string) => {
+  timeline: (cursor?: string | null, limit = 20, start?: string, end?: string, month?: string) => {
     const params = new URLSearchParams({ limit: String(limit) })
     if (cursor) params.set('cursor', cursor)
+    if (month) params.set('local_month', month)
     if (start) params.set('start', start)
     if (end) params.set('end', end)
     const key = `timeline:${params.toString()}`
@@ -406,7 +408,19 @@ export const api = {
     if (cursor) params.set('cursor', cursor)
     return request<GalleryPage>(`/api/media?${params.toString()}`)
   },
-  mapPoints: () => cached('map', () => request<MapPoints>('/api/entries/map')),
+  mapPoints: (force = false) => cached('map', async () => {
+    const page = await request<MapPoints>('/api/entries/map')
+    const seen = new Set<string>()
+    while (page.next_cursor) {
+      if (seen.has(page.next_cursor)) throw new Error('地图分页异常，请重新刷新')
+      seen.add(page.next_cursor)
+      const next = await request<MapPoints>('/api/entries/map?cursor=' + encodeURIComponent(page.next_cursor))
+      page.items.push(...next.items)
+      page.total = page.items.length
+      page.next_cursor = next.next_cursor
+    }
+    return page
+  }, force),
   entry: (id: number) => readEntries(request<Entry>(`/api/entries/${id}`)),
   createEntry: (payload: Record<string, unknown>, key?: string) =>
     request<Entry>('/api/entries', {
@@ -448,12 +462,12 @@ export const api = {
     form.append('file', file)
     return request<PhotoLocation>('/api/geo/photo', { method: 'POST', body: form })
   },
-  uploadMedia: (entryId: number, file: File, key?: string) => {
+  uploadMedia: (entryId: number, file: File, key?: string, photoLocation = true) => {
     const form = new FormData()
     form.append('file', file)
     return request<Media>(`/api/entries/${entryId}/media`, {
       method: 'POST', body: form,
-      headers: key ? { 'Idempotency-Key': key } : undefined
+      headers: { 'Use-Photo-Location': String(photoLocation), ...(key ? { 'Idempotency-Key': key } : {}) }
     }).then(
       (media) => {
         invalidateCache()
@@ -505,18 +519,34 @@ export const api = {
   /** 后端健康检查，顺带拿到线上版本号（设置 → 系统 里显示） */
   health: () => request<HealthInfo>('/api/health'),
   /** 导出全部记录（json = 给程序用，md = 给自己看） */
-  exportAll: async (format: 'json' | 'md' = 'json') => {
+  exportAll: async (format: 'json' | 'md', signal: AbortSignal, progress: (size: number) => void, writer?: FileSystemWritableFileStream) => {
     const headers = new Headers()
     const current = token.get()
     assertCurrent(current)
     if (current) headers.set('Authorization', `Bearer ${current}`)
-    const resp = await fetch(`/api/settings/export?format=${format}`, { headers })
+    const resp = await fetch(`/api/settings/export?format=${format}`, { headers, signal })
     assertCurrent(current)
     if (resp.status === 401 && current) token.clear()
     if (!resp.ok) throw new ApiError(resp.status, '导出失败，稍后再试')
-    const data = await resp.text()
-    assertCurrent(current)
-    return data
+    const reader = resp.body?.getReader()
+    if (!reader) throw new Error('浏览器无法读取导出内容')
+    const chunks: BlobPart[] = []
+    let size = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        assertCurrent(current)
+        if (done) break
+        if (writer) await writer.write(value)
+        else chunks.push(value)
+        size += value.byteLength
+        progress(size)
+      }
+      assertCurrent(current)
+      return writer ? null : new Blob(chunks, { type: resp.headers.get('Content-Type') || 'application/octet-stream' })
+    } finally {
+      reader.releaseLock()
+    }
   },
   /** 改昵称（账号名不可改） */
   updateMe: (nickname: string) =>
