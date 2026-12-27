@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, watch, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -11,7 +11,21 @@ import { loadPrefs } from '../settings'
 const router = useRouter()
 const container = ref<HTMLDivElement | null>(null)
 type PhotoPin = MapPin & { thumb_url: string }
-const pins = ref<PhotoPin[]>([])
+const source = ref<PhotoPin[]>([])
+const year = ref('')
+const month = ref('')
+const place = ref('')
+const trip = ref('')
+const routeDays = computed(() => [...new Set(dates.value.map(d => d.slice(0,10)))].sort().reverse())
+let path: L.Polyline | undefined
+const dates = computed(() => source.value.map(pin => localTime(pin.happened_at, pin.happened_tz_offset)))
+const years = computed(() => [...new Set(dates.value.map(d => d.slice(0, 4)))].sort().reverse())
+const pins = computed(() => source.value.filter((pin, i) =>
+  (!trip.value || dates.value[i].startsWith(trip.value)) &&
+  (!year.value || dates.value[i].startsWith(year.value)) &&
+  (!month.value || dates.value[i].slice(5, 7) === month.value) &&
+  (!place.value || (pin.place_name ?? '').includes(place.value.trim()))))
+watch([year, month, place, trip], () => { drawTrip(); draw(); if (pins.value.length) fitView() })
 const loading = ref(false)
 const error = ref('')
 
@@ -141,6 +155,14 @@ function openCluster(cluster: Cluster) {
 }
 
 const visible = new Map<number, { marker: L.Marker; tag: string; cluster: Cluster }>()
+function drawTrip() {
+  path?.remove()
+  path = undefined
+  if (!map || !trip.value || pins.value.length < 2) return
+  path = L.polyline([...pins.value].reverse().map(p => L.latLng(...displayPoint(p))), {
+    color: '#ab5433', weight: 3, dashArray: '6 7', interactive: false
+  }).addTo(map)
+}
 function draw() {
   if (!map) return
   const stale = new Set(visible.keys())
@@ -216,7 +238,8 @@ async function load(force = false) {
     const result = await api.mapPoints(force)
     if (!map) return
     // 旧接口可能包含纯文字记录，先过滤再计算取景范围和聚合数量。
-    pins.value = result.items.filter((pin): pin is PhotoPin => Boolean(pin.thumb_url))
+    source.value = result.items.filter((pin): pin is PhotoPin => Boolean(pin.thumb_url))
+    drawTrip()
     draw()
     if (!restoredView && !userMoved) fitView()
   } catch (err) {
@@ -305,6 +328,17 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <div class="map-filter">
+      <select v-model="year" aria-label="足迹年份"><option value="">全部年份</option><option v-for="y in years" :key="y">{{ y }}</option></select>
+      <select v-model="month" aria-label="足迹月份"><option value="">全部月份</option><option v-for="m in 12" :key="m" :value="String(m).padStart(2,'0')">{{ m }} 月</option></select>
+      <input type="search" placeholder="查找地点" v-model="place" aria-label="查找地点" />
+      <select v-model="trip" aria-label="每日轨迹" @change="year = month = place = ''">
+        <option value="">每日轨迹</option><option v-for="date in routeDays" :key="date">{{ date }}</option>
+      </select>
+      <button v-if="trip && pins.length" @click="choices = [...pins].reverse(); chooser?.showModal()">当天行程</button>
+      <button v-if="year || month || place || trip" @click="year = month = place = trip = ''">重置</button>
+      <small v-if="trip">虚线按时间连接照片地点，仅示意顺序</small>
+    </div>
     <div class="map-wrap">
       <div ref="container" class="map"></div>
 
@@ -432,6 +466,9 @@ onBeforeUnmount(() => {
 .pin-list { max-height: 65vh; border: none; border-radius: 18px; }
 .pin-list button { display: flex; align-items: center; gap: 12px; padding: 8px; }
 .pin-list img { object-fit: cover; border-radius: 8px; }
+.map-filter { display:flex; flex-wrap:wrap; gap:6px; padding:0 14px 10px; }
+.map-filter input { flex:1; min-width:100px; }
+.map-filter select, .map-filter input { padding:6px; border-radius:12px; border:1px solid #ad907855; }
 </style>
 
 <style>

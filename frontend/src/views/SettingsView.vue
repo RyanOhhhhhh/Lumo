@@ -208,6 +208,31 @@ async function resetAvatar() {
   }
 }
 
+const hiddenList = ref<import('../api').Entry[]>([])
+const hiddenCursor = ref<string | null>(null)
+const hiddenBusy = ref(false)
+async function hiddenPage(more = false) {
+  if (hiddenBusy.value) return
+  hiddenBusy.value = true
+  try {
+    const page = await api.hidden(more ? hiddenCursor.value : null)
+    hiddenList.value = [...(more ? hiddenList.value : []), ...page.items]
+    hiddenCursor.value = page.next_cursor
+  } catch (err) { fail(err, '隐藏记录加载失败') }
+  finally { hiddenBusy.value = false }
+}
+async function recover(id: number) {
+  if (hiddenBusy.value || !confirm('恢复后，这条记录会重新显示在时间轴等页面。继续吗？')) return
+  hiddenBusy.value = true
+  try {
+    await api.restoreEntry(id)
+    hiddenList.value = hiddenList.value.filter(e => e.id !== id)
+    await refresh()
+    flash('已恢复显示')
+  } catch (err) { fail(err, '恢复失败') }
+  finally { hiddenBusy.value = false }
+}
+
 const exporting = ref(false)
 const exportBytes = ref(0)
 let controller: AbortController | undefined
@@ -438,6 +463,7 @@ const sumAppearance = computed(() => {
       <template v-else>
         <!-- 账号 -->
         <nav aria-label="设置快捷入口" class="jump-links">
+          <router-link class="mini plain" to="/admin/entries?state=deleted">回收站（管理验证）</router-link>
           <button class="mini plain" v-for="(label, key) in sections" :key="key" @click="jumpSection(key)">{{ label }}</button>
         </nav>
         <section id="settings-account" class="card" :class="{ open: isOpen('account') }">
@@ -963,10 +989,19 @@ const sumAppearance = computed(() => {
             <span class="value">{{ span }}</span>
           </div>
           <div v-if="stats?.hidden_count" class="row">
-            <span class="label">已隐藏</span>
+            <button class="mini" :disabled="hiddenBusy" @click="hiddenPage()">查看已隐藏</button>
             <span class="value">{{ stats.hidden_count }} 条（不显示在时间轴和地图）</span>
           </div>
 
+          <div class="row" v-if="hiddenList.length || hiddenCursor">
+            <div>
+              <p v-for="e in hiddenList" :key="e.id">{{ e.content.slice(0, 60) || '照片记录' }} · {{ e.media.length }} 张
+                <button class="mini" :disabled="hiddenBusy" @click="recover(e.id)">恢复显示</button>
+              </p>
+              <button class="mini" v-if="hiddenCursor" :disabled="hiddenBusy" @click="hiddenPage(true)">更多</button>
+              <button class="mini" @click="hiddenList = []; hiddenCursor = null">收起</button>
+            </div>
+          </div>
           <div class="row">
             <span class="label">导出</span>
             <div class="field">

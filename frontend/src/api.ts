@@ -440,6 +440,7 @@ export const api = {
       invalidateCache()
       return entry
     }),
+  hidden: (cursor?: string | null) => request<EntryPage>('/api/entries/hidden' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : '')),
   updateEntry: (id: number, payload: Record<string, unknown>) =>
     request<Entry>(`/api/entries/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }).then((entry) => {
       invalidateCache()

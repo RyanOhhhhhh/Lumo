@@ -417,6 +417,25 @@ def map_points(
                      next_cursor=_encode_cursor(rows[limit-1]) if len(rows) > limit else None)
 
 
+@router.get("/hidden", response_model=EntryPage)
+def hidden_entries(
+    cursor: str | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntryPage:
+    """Account-only recovery list. Deleted rows stay in the admin recycle bin."""
+    query = select(Entry).options(selectinload(Entry.media)).where(
+        Entry.user_id == user.id, Entry.hidden_at.is_not(None), Entry.deleted_at.is_(None)
+    )
+    if cursor:
+        query = query.where(tuple_(Entry.happened_at, Entry.id) < _decode_cursor(cursor))
+    rows = db.scalars(query.order_by(Entry.happened_at.desc(), Entry.id.desc()).limit(21)).all()
+    return EntryPage(
+        items=[entry_to_out(row) for row in rows[:20]],
+        next_cursor=_encode_cursor(rows[19]) if len(rows) > 20 else None,
+    )
+
+
 @router.get("/{entry_id}", response_model=EntryOut)
 def get_entry(
     entry_id: int,

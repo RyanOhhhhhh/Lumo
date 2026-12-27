@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import Outbox from './components/Outbox.vue'
+import PrivateSession from './components/PrivateSession.vue'
 import { computed, provide, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, token, type User } from './api'
@@ -74,7 +76,8 @@ watch(() => Boolean(route.name && !bare.value), (inside) => {
 <template>
   <router-view v-if="bare" />
 
-  <div v-else class="shell">
+  <PrivateSession v-else-if="user" :user="user" :key="user.id" v-slot="{ enabled, lock, toggle }">
+  <div class="shell">
     <aside class="sidebar">
       <router-link :to="{ name: 'timeline' }" class="brand">
         <img class="brand-mark" src="/mark.svg" alt="" />
@@ -163,14 +166,23 @@ watch(() => Boolean(route.name && !bare.value), (inside) => {
     </aside>
 
     <main class="main">
-      <router-view v-if="user" />
-      <p v-else-if="accountError">暂时无法确认账号，<button @click="loadMe">重试</button></p>
-      <p v-else>正在加载…</p>
+      <div v-if="route.name === 'settings'" class="privacy-options">
+        <button @click="toggle">{{ enabled ? '关闭隐私锁' : '开启隐私锁' }}</button>
+        <button v-if="enabled" @click="lock">立即锁定</button>
+        <small>本机网页重新打开或切到后台满 10 分钟后，需联网验证账号密码。仅遮挡页面。</small>
+      </div>
+      <Outbox />
+      <router-view />
     </main>
   </div>
+  </PrivateSession>
+  <p v-else-if="accountError">暂时无法确认账号，<button @click="loadMe">重试</button></p>
+      <p v-else>正在加载…</p>
 </template>
 
 <style scoped>
+.privacy-options { display:flex; flex-wrap:wrap; gap:8px; padding:12px 20px; align-items:center; }
+.privacy-options button { padding:6px 12px; border-radius:20px; background:var(--soft); }
 .shell {
   display: flex;
   /* 整页只让 .main 滚：先把外壳钉成视口高并裁掉溢出，

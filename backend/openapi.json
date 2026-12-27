@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.31.0"
+    "version": "0.32.0"
   },
   "paths": {
     "/api/auth/login": {
@@ -1977,6 +1977,61 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MapPoints"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/entries/hidden": {
+      "get": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Hidden Entries",
+        "description": "Account-only recovery list. Deleted rows stay in the admin recycle bin.",
+        "operationId": "hidden_entries_api_entries_hidden_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryPage"
                 }
               }
             }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Poster from '../components/Poster.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { ApiError, api, userKey, type Report } from '../api'
 import { renderMarkdown } from '../md'
@@ -298,6 +299,7 @@ watch(kind, load, { flush: 'sync' })
               <summary>生成于 {{ generatedText(report) }}</summary>
               <small>{{ report.model }} · {{ report.tokens_out }} tokens</small>
             </details>
+            <Poster v-if="report.status === 'done'" :title="periodText(report)" :text="report.content_md || ''" />
             <button v-if="report.stale" :disabled="busy || historyBusy" @click="update(report)">更新</button>
             <button v-else-if="report.status !== 'pending'" :disabled="busy || historyBusy" @click="regenerate(report)">
               {{ report.status === 'failed' ? '重试' : '重新生成' }}

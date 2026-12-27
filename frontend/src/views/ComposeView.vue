@@ -242,7 +242,7 @@ async function cancelRetry() {
   }
 }
 
-async function submit() {
+async function submit(queue = false) {
   if (!canSubmit.value || submitting.value || restoring.value) return
   submitting.value = true
   error.value = ''
@@ -263,6 +263,23 @@ async function submit() {
     if (!publication.value) {
       const state = startPublication(payload, files.value, !ignoreGps && prefsSync().compose_use_photo_exif)
       saved.value = ''
+      if (queue || navigator.onLine === false) {
+        if (!prefsSync().compose_draft) {
+          error.value = '请先在设置开启本机草稿，再使用待发队列。'
+          return
+        }
+        if (!payload.happened_at) payload.happened_at = toLocalIso(new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19))
+        const owner = userKey('queue.') + Date.now() + '-' + state.key
+        if (!await savePending(owner, { state, when: happenedAt.value, location: locSource.value })) {
+          error.value = '本机保存失败，内容已留在编辑器'
+          return
+        }
+        window.dispatchEvent(new Event('lumo-enqueue'))
+        clearDraft()
+        resetForm()
+        saved.value = '已加入本机待发队列'
+        return
+      }
       if (prefsSync().compose_draft) {
         try {
           persisted.value = await savePending(pendingKey, {
@@ -495,7 +512,7 @@ onBeforeUnmount(() => {
           <button class="ghost" :disabled="submitting" @click="router.push({ name: 'timeline' })">
             {{ publication?.entryId ? '稍后补图' : '取消' }}
           </button>
-          <button class="primary" :disabled="!canSubmit || submitting || restoring" @click="submit">
+          <button class="primary" :disabled="!canSubmit || submitting || restoring" @click="submit()">
             {{ submitting ? '发布中…' : publication?.entryId ? '继续上传' : publication ? '重试' : '发布' }}
           </button>
         </div>
@@ -513,6 +530,7 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-else-if="saved" class="saved">{{ saved }}</p>
+      <button v-if="!publication && canSubmit && prefsSync().compose_draft" :disabled="submitting" class="ghost" @click="submit(true)">加入本机待发 · 恢复联网自动发送</button>
       <p v-if="publication?.photos.length" role="status">
         已上传 {{ publication.uploaded }} / {{ publication.photos.length }} 张
         <progress :value="publication.uploaded" :max="publication.photos.length" />

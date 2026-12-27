@@ -1,6 +1,6 @@
 import type { Publication } from './publication'
 
-// 一台设备上的每个账号只保存一个未完成的发布。文件只写一次，进度单独更新。
+// 当前重试和独立待发项使用不同的账号键。文件只写一次，进度单独更新。
 export interface Pending {
   state: Publication
   when: string
@@ -53,6 +53,13 @@ export async function savePending(owner: string, data: Pending): Promise<boolean
       progress.add({ key: data.state.key, entryId: null, uploaded: 0 }, owner)
       done(true)
     }
+  })
+}
+
+export function queuedKeys(prefix: string) {
+  return transaction<string[]>('readonly', (_, progress, done) => {
+    const request = progress.getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'))
+    request.onsuccess = () => done(request.result.map(String))
   })
 }
 

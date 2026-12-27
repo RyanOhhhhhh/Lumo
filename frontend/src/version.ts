@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.31.0'
+export const APP_VERSION = '0.32.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.32.0',
+    date: '2026-12-27',
+    items: [
+      '本机网页隐私锁、多条待发队列，搜索与回顾支持本次会话内断网阅读。',
+      '增加按日回顾、地点与心情统计、回忆和总结海报，足迹支持年月和地点筛选。',
+      '设置中可恢复本人隐藏的记录，也可进入管理员回收站。'
+    ]
+  },
   {
     version: '0.31.0',
     date: '2026-12-27',

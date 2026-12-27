@@ -9,6 +9,21 @@ def _create(client: TestClient, headers: dict[str, str], **payload) -> dict:
     return resp.json()
 
 
+def test_hidden_recovery_list(client, user_headers, second_user):
+    other = {"Authorization": f"Bearer {second_user['token']}"}
+    eid = _create(client, user_headers, content="只属于我")["id"]
+    path = f"/api/entries/{eid}"
+    assert client.post(path + "/hide", headers=user_headers).status_code == 200
+
+    def ids(headers):
+        return {e["id"] for e in client.get("/api/entries/hidden", headers=headers).json()["items"]}
+
+    assert eid in ids(user_headers) and eid not in ids(other)
+    assert client.post(path + "/restore", headers=other).status_code == 404
+    assert client.post(path + "/restore", headers=user_headers).status_code == 200
+    assert eid not in ids(user_headers)
+
+
 def test_local_month_and_map_pages(client, user_headers, sample_jpeg):
     ids = []
     for local in ("2004-03-01T01:00:00+09:00", "2004-02-29T09:00:00-07:00"):

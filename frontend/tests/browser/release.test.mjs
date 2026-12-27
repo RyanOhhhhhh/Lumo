@@ -15,7 +15,7 @@ async function openPage(t, path, handle) {
   t.after(async () => { await page.close(); assert.deepEqual(errors, []) })
   page.setDefaultTimeout(7000)
   await page.addInitScript(() => {
-    if (['/new', '/reports', '/map', '/entry/3', '/review', '/gallery'].includes(location.pathname) && !localStorage.getItem('liuguang.token')) {
+    if (['/new', '/reports', '/map', '/entry/3', '/review', '/gallery', '/settings'].includes(location.pathname) && !localStorage.getItem('liuguang.token')) {
       localStorage.setItem('liuguang.token', 'fixture')
     }
     if (location.pathname.startsWith('/admin')) localStorage.setItem('liuguang.admin.token', 'fixture')
@@ -173,6 +173,47 @@ test('总结默认一篇，往期按需加载、逐篇展开，切换周期和�
   assert.equal(await page.locator('.past').count(), 0)
 })
 
+test('隐私锁刷新后仍遮挡，密码错误保留原会话', async t => {
+  const page = await openPage(t, '/new', (path, req) => {
+    if (path === '/api/auth/login') return req.postDataJSON().password === 'ok'
+      ? { json: { user: { id: 1 } } } : { status: 401, json: {} }
+  })
+  await page.evaluate(() => localStorage.setItem('liuguang.user.1.privacy.lock', '1'))
+  await page.reload()
+  const dialog = page.getByRole('dialog', { name: '隐私锁' })
+  await dialog.waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor()
+  assert.equal(await page.locator('textarea').isVisible(), false)
+  await dialog.locator('input').fill('wrong')
+  await dialog.getByText('解锁', { exact: true }).click()
+  await dialog.getByRole('alert').waitFor()
+  await dialog.locator('input').fill('ok')
+  await dialog.getByText('解锁', { exact: true }).click()
+  await page.locator('textarea').waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('liuguang.token')), 'fixture')
+})
+
+test('多条待发刷新保留，恢复联网逐条发送', async t => {
+  const sent = []
+  const page = await openPage(t, '/new', (path, req) => {
+    if (path === '/api/entries') {
+      sent.push(req.postDataJSON().content)
+      return { status: 201, json: { id: sent.length } }
+    }
+  })
+  for (const text of ['早安', '晚安']) {
+    await page.locator('textarea').fill(text)
+    await page.getByRole('button', { name: /加入本机待发/ }).click()
+    await page.waitForFunction(() => document.querySelector('textarea').value === '')
+  }
+  await page.reload()
+  await page.getByText(/本机待发 2 条/).waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await page.locator('.outbox').waitFor({ state: 'detached' })
+  assert.deepEqual(sent, ['早安', '晚安'])
+})
+
 test('按当地年月回顾，检索并同步置顶、收藏、标签', async t => {
   let org = { id: 7, tags: [], pinned: false, starred: false }
   const page = await openPage(t, '/review', (path, req) => {
@@ -181,11 +222,22 @@ test('按当地年月回顾，检索并同步置顶、收藏、标签', async t 
       return { json: { items: [org] } }
     }
     if (path === '/api/entries') return { json: { items: [
-      { id: 7, content: '日出', place_name: '湖边', happened_at: '2025-12-31T17:00:00', happened_tz_offset: 480, media: [] }
+      { id: 7, content: '日出', place_name: '湖边', happened_at: '2025-12-31T17:00:00', happened_tz_offset: 480,
+        media: [{ id: 8, thumb_url: '/mark.svg', display_url: '/mark.svg', original_url: '/mark.svg' }] }
     ], next_cursor: null } }
   })
   await page.getByLabel('年份').selectOption('2026')
   await page.getByText('1 月 · 1').click()
+  await page.locator('.calendar button:enabled').click()
+  await page.getByText('生成海报').first().click()
+  await page.getByRole('dialog').locator('img').waitFor()
+  await page.getByRole('dialog').getByText('关闭').click()
+  await page.getByText('照片故事', { exact: true }).click()
+  const story = page.getByRole('dialog', { name: '照片故事' })
+  await story.locator('figure img').waitFor()
+  await story.getByText('照片目录').click()
+  await story.locator('button img').click()
+  await story.getByText('关闭').click()
   await page.getByLabel('搜索记录').fill('湖边')
   const row = page.locator('article')
   await row.getByText('收藏').click()
@@ -240,6 +292,11 @@ test('地图翻页合并重叠地点，刷新后替换旧标记', async t => {
     const id = cursor ? 1 : 2
     return { json: { items: [{ ...pin, id }], total: 1, next_cursor: initial && !cursor ? 'more' : null } }
   })
+  await page.locator('.lg-badge').waitFor()
+  await page.getByLabel('每日轨迹').selectOption('2026-12-12')
+  await page.getByText('当天行程').click()
+  await page.locator('dialog').getByText('关闭').click()
+  await page.getByText('重置', { exact: true }).click()
   await page.locator('.lg-badge').click()
   assert.equal(await page.locator('dialog[open] img').count(), 2)
   await page.locator('dialog').getByText('关闭').click()

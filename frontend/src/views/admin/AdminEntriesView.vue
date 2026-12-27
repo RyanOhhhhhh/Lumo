@@ -12,7 +12,7 @@ const total = ref(0)
 const page = ref(1)
 const size = 20
 const q = ref('')
-const state = ref<'all' | EntryState>('all')
+const state = ref<'all' | EntryState>(route.query.state === 'deleted' ? 'deleted' : 'all')
 const userId = ref<number | null>(route.query.user_id ? Number(route.query.user_id) : null)
 const filterUser = ref<number | null>(route.query.user_id ? Number(route.query.user_id) : null)
 const start = ref('')

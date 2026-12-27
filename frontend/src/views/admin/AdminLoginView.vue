@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { adminApi, adminToken } from '../../admin'
 
 const router = useRouter()
+const destination = useRoute().query.trash === '1' ? { name: 'admin-entries', query: { state: 'deleted' } } : { name: 'admin-overview' }
 const identifier = ref('ryan')
 const password = ref('')
 const busy = ref(false)
@@ -11,7 +12,7 @@ const error = ref('')
 
 onMounted(() => {
   // 已经登录且确实是管理员的话，直接进去
-  if (adminToken.get()) router.replace({ name: 'admin-overview' })
+  if (adminToken.get()) router.replace(destination)
 })
 
 async function submit() {
@@ -24,7 +25,7 @@ async function submit() {
   busy.value = true
   try {
     await adminApi.login(identifier.value.trim(), password.value)
-    router.replace({ name: 'admin-overview' })
+    router.replace(destination)
   } catch (err) {
     error.value = err instanceof Error ? err.message : '登录失败'
     adminToken.clear()

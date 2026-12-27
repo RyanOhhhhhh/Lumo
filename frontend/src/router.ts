@@ -75,7 +75,7 @@ router.beforeEach((to) => {
     return true
   }
   if (to.meta.admin) {
-    if (!adminToken.get()) return { name: 'admin-login' }
+    if (!adminToken.get()) return { name: 'admin-login', query: to.name === 'admin-entries' && to.query.state === 'deleted' ? { trash: '1' } : {} }
     return true
   }
 
