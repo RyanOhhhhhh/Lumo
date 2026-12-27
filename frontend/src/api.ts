@@ -74,6 +74,10 @@ export interface GalleryItem extends Media {
   entry_excerpt: string
 }
 
+export interface Organization { id: number; pinned: boolean; starred: boolean; tags: string[] }
+export interface AlbumItem { key: string; name: string; cover: boolean }
+export interface AlbumChange { action: 'add' | 'remove' | 'cover' | 'rename' | 'delete'; name: string; key?: string; target?: string }
+
 export interface GalleryPage {
   items: GalleryItem[]
   next_cursor: string | null
@@ -403,6 +407,12 @@ export const api = {
   },
   summary: () => cached('summary', () => request<MonthSummary[]>('/api/entries/summary')),
   /** 图库：按图片 id 倒序分页，一页一页往后翻 */
+  organize: (changes: (Partial<Organization> & { id: number })[] = []) =>
+    request<{ items: Organization[] }>('/api/entries/organize', { method: 'POST', body: JSON.stringify({ changes }) }),
+  albums: (changes: AlbumChange[] = []) =>
+    request<{ items: AlbumItem[] }>('/api/media/albums', { method: 'POST', body: JSON.stringify({ changes }) }),
+  favorites: (changes: { entry: number; photo: number; saved: boolean }[] = []) =>
+    request<{ favorites: string[] }>('/api/media/favorites', { method: 'POST', body: JSON.stringify({ changes }) }),
   gallery: (cursor?: string | null, limit = 90) => {
     const params = new URLSearchParams({ limit: String(limit) })
     if (cursor) params.set('cursor', cursor)

@@ -25,6 +25,7 @@ export const router = createRouter({
   history: createWebHistory(),
   routes: [
     // 三个模块：记录 / 时间轴 / 地图（时间轴是默认页），图库是照片的集合视图
+    { path: '/review', name: 'review', component: () => import('./views/ReviewView.vue') },
     { path: '/', name: 'timeline', component: TimelineView },
     { path: '/new', name: 'compose', component: ComposeView },
     { path: '/gallery', name: 'gallery', component: GalleryView },

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MotionPhoto from '../components/MotionPhoto.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import L from 'leaflet'
@@ -449,7 +450,10 @@ onMounted(() => window.addEventListener('keydown', onKey))
 
     <div v-if="lightbox" class="lightbox" @click.self="closeLightbox">
       <div class="lb-inner">
-        <img :src="lightbox.display_url" alt="" @click="closeLightbox" />
+        <div style="position:relative">
+          <img :src="lightbox.display_url" alt="" @click="closeLightbox" />
+          <MotionPhoto :key="lightbox.id" :original="lightbox.original_url" />
+        </div>
         <div class="lb-bar" @click.stop>
           <span class="lb-idx">
             {{ photoIndex + 1 }} / {{ entry?.media.length }}

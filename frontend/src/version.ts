@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.30.0'
+export const APP_VERSION = '0.31.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.31.0',
+    date: '2026-12-27',
+    items: [
+      '时间轴新增搜索与回顾，支持年度月份统计、往年今日、记录收藏、置顶和标签。',
+      '图库与原生安卓同步照片收藏和相册，可设置封面、改名和管理成员。',
+      '图库和记录详情的大图支持按需检测并原位播放兼容的 JPEG 实况照片。'
+    ]
+  },
   {
     version: '0.30.0',
     date: '2026-12-27',

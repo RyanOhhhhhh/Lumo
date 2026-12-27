@@ -551,7 +551,7 @@ onBeforeUnmount(() => {
     <header class="page-head">
       <div>
         <h1><img src="/mark.svg" alt="" width="26" height="26" />时间轴</h1>
-        <p v-if="total">已留下 {{ total }} 条记录</p>
+        <p><router-link to="/review">搜索与回顾</router-link><span v-if="total"> · {{ total }} 条记录</span></p>
       </div>
       <div class="head-actions">
         <button class="ghost jump" title="跳到某一天" @click="showPicker">跳到某天</button>

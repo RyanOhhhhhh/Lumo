@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { localParts, type GalleryItem } from '../api'
+import MotionPhoto from '../components/MotionPhoto.vue'
+import { api, type AlbumItem, type AlbumChange, localParts, type GalleryItem } from '../api'
 import { ensureGallery, gallery, galleryItems, loadMoreGallery } from '../galleryStore'
 import { dateTimeText } from '../settings'
 
@@ -18,9 +19,77 @@ const MIN_MONTHS = 3
 const showAll = ref(Boolean(history.state?.allPhotos))
 const zoomed = ref(false)
 
+const favorites = ref(new Set<string>())
+const albums = ref<AlbumItem[]>([])
+const filter = ref('')
+const favoriteOnly = ref(false)
+const editingAlbum = ref('')
+const busy = ref(false)
+const ready = ref(false)
+const notice = ref('')
+const names = computed(() => [...new Set(albums.value.map(row => row.name))].sort())
+const members = computed(() => new Set(albums.value.filter(row => row.name === filter.value).map(row => row.key)))
+const photoKey = (item: GalleryItem) => item.entry_id + '-' + item.id
+let disposed = false
+async function sync(photo?: GalleryItem, change?: AlbumChange) {
+  if (busy.value) return
+  busy.value = true
+  notice.value = ''
+  try {
+    const [saved, collection] = await Promise.all([
+      api.favorites(photo ? [{ entry: photo.entry_id, photo: photo.id, saved: !favorites.value.has(photoKey(photo)) }] : []),
+      api.albums(change ? [change] : [])
+    ])
+    favorites.value = new Set(saved.favorites)
+    albums.value = collection.items
+    ready.value = true
+    if (!names.value.includes(editingAlbum.value)) editingAlbum.value = ''
+    if (change?.action === 'rename') filter.value = change.target ?? ''
+    if (!names.value.includes(filter.value)) filter.value = ''
+    if (activeId.value !== null && !active.value) close()
+  } catch {
+    ready.value = false
+    notice.value = '收藏或相册同步失败，请刷新核对'
+  } finally { busy.value = false }
+}
+function addToAlbum(item: GalleryItem) {
+  const name = editingAlbum.value || window.prompt('相册名称（同名会加入已有相册）')?.trim()
+  if (!name) return
+  if ([...name].length > 24) return window.alert('相册名称最多 24 字')
+  editingAlbum.value = name
+  albumAction('add', name, photoKey(item))
+}
+function albumAction(action: AlbumChange['action'], name: string, key?: string) {
+  if (!name.trim()) return
+  let target: string | undefined
+  if (action === 'rename') {
+    target = window.prompt('新相册名（同名会合并，包含暂时隐藏的成员）', name)?.trim()
+    if (!target || target === name) return
+    if ([...target].length > 24) return window.alert('相册名称最多 24 字')
+  }
+  if (action === 'delete' && !window.confirm('删除相册「' + name + '」及其所有成员关系？包括暂时隐藏的成员，原照片会保留。')) return
+  void sync(undefined, { action, name: name.trim(), key, target })
+}
+async function refresh() {
+  await Promise.all([ensureGallery(true), sync()])
+  await fillFilter()
+}
+async function fillFilter() {
+  while (!disposed && (filter.value || favoriteOnly.value) && gallery.nextCursor && !gallery.loadingMore) {
+    const wanted = filter.value ? members.value : favorites.value
+    const loaded = new Set(galleryItems().map(photoKey))
+    if ([...wanted].every(key => loaded.has(key) || (favoriteOnly.value && !favorites.value.has(key)))) return
+    const cursor = gallery.nextCursor
+    await loadMoreGallery()
+    if (gallery.nextCursor === cursor || gallery.error) break
+  }
+}
+
 const items = computed(() => {
   gallery.version // 依赖版本号，数据变化时重算
-  return galleryItems()
+  return galleryItems().filter(item =>
+    (!favoriteOnly.value || favorites.value.has(photoKey(item))) &&
+    (!filter.value || members.value.has(photoKey(item))))
 })
 
 interface MonthGroup {
@@ -92,7 +161,7 @@ const groups = computed<MonthGroup[]>(() => {
  * 这样「最近 6 个月一共 58 张」会老老实实显示 6 个月，而不是机械地截到 60 张。
  */
 const groupsShown = computed<MonthGroup[]>(() => {
-  if (showAll.value) return groups.value
+  if (showAll.value || favoriteOnly.value || filter.value) return groups.value
   const out: MonthGroup[] = []
   let count = 0
   for (let i = 0; i < groups.value.length; i += 1) {
@@ -132,6 +201,7 @@ function warm(index: number) {
 }
 
 function open(item: GalleryItem) {
+  editingAlbum.value = ''
   activeId.value = item.id
   document.body.style.overflow = 'hidden'
   warm(shownItems.value.findIndex((candidate) => candidate.id === item.id))
@@ -145,6 +215,7 @@ function close() {
 
 function step(delta: number) {
   const next = activeIndex.value + delta
+  editingAlbum.value = ''
   if (next < 0 || next >= shownItems.value.length) return
   zoomed.value = false
   activeId.value = shownItems.value[next].id
@@ -161,7 +232,7 @@ function goEntry() {
 
 /** 还没显示出来的张数（本地已取到的 + 服务器上还没取的） */
 const remaining = computed(() =>
-  Math.max(gallery.total - shownItems.value.length, 0)
+  filter.value || favoriteOnly.value ? 0 : Math.max(gallery.total - shownItems.value.length, 0)
 )
 
 /** 用户主动要「更早的」：先摊开本地已取到的，本地不够就再问服务器 */
@@ -215,7 +286,7 @@ function onTouchEnd(event: TouchEvent) {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKey)
-  await ensureGallery()
+  await Promise.all([ensureGallery(), sync()])
   const id = history.state?.photoId
   if (Number.isInteger(id)) requestAnimationFrame(() => {
     document.getElementById('photo-' + id)?.scrollIntoView({ block: 'center' })
@@ -223,6 +294,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('keydown', onKey)
   document.body.style.overflow = ''
 })
@@ -235,15 +307,29 @@ onBeforeUnmount(() => {
         <h1>图库</h1>
         <p>全部照片，按月份排；点开可以看大图，也能跳回那条记录。</p>
       </div>
-      <button class="ghost" :disabled="gallery.status === 'loading'" @click="ensureGallery(true)">
+      <button class="ghost" :disabled="gallery.status === 'loading'" @click="refresh">
         {{ gallery.status === 'loading' ? '整理中…' : '刷新' }}
       </button>
     </header>
 
     <div class="body">
+      <div class="collection">
+        <button :disabled="!ready || busy" :aria-pressed="favoriteOnly" @click="favoriteOnly = !favoriteOnly; fillFilter()">♥ 收藏 {{ favorites.size }}</button>
+        <select v-model="filter" aria-label="相册" :disabled="!ready || busy" @change="fillFilter">
+          <option value="">全部相册</option>
+          <option v-for="name in names" :key="name">{{ name }}</option>
+        </select>
+        <template v-if="filter && ready">
+          <button :disabled="busy" @click="albumAction('rename', filter)">改名</button>
+          <button :disabled="busy" @click="albumAction('delete', filter)">删除相册</button>
+        </template>
+      </div>
+      <p v-if="notice" role="alert">{{ notice }}</p>
       <p v-if="gallery.error" class="err">{{ gallery.error }}</p>
 
       <p v-if="!items.length && gallery.status === 'loading'" class="empty">正在整理照片…</p>
+      <p v-else-if="gallery.loadingMore && (filter || favoriteOnly)" role="status">正在查找照片…</p>
+      <p v-else-if="!items.length && (filter || favoriteOnly) && !gallery.error" class="empty">当前筛选没有照片</p>
       <p v-else-if="!items.length && !gallery.error" class="empty">
         还没有照片。去「记录」里发一条带图的记录，这里就会自动收进来。
       </p>
@@ -278,6 +364,7 @@ onBeforeUnmount(() => {
                 @error="markFailed(item.id, $event)"
               />
               <span v-else class="broken">照片读不出来</span>
+              <span class="heart" v-if="favorites.has(photoKey(item))">♥</span>
             </button>
             <!-- 同一条记录的几张照片靠这条同色底边 + 淡底纹成组；
                  张数写在组的末尾（之前挂在照片角上的角标不够明显） -->
@@ -319,6 +406,7 @@ onBeforeUnmount(() => {
       </button>
 
       <figure class="stage" :class="{ zoomed }" @dblclick.stop="zoomed = !zoomed">
+        <MotionPhoto :key="active.id" :original="active.original_url" />
         <img class="big" :src="active.display_url" :alt="active.entry_excerpt || '照片'" decoding="async" />
       </figure>
 
@@ -339,7 +427,21 @@ onBeforeUnmount(() => {
         </p>
         <p v-if="active.entry_excerpt" class="excerpt">{{ active.entry_excerpt }}</p>
         <p v-else class="excerpt muted">这条记录只有图片。</p>
+        <p v-if="notice" role="alert">{{ notice }}</p>
+        <div class="collection" v-if="ready">
+          <button :disabled="busy" @click="sync(active)">{{ favorites.has(photoKey(active)) ? '取消收藏' : '收藏照片' }}</button>
+          <select v-model="editingAlbum" aria-label="管理相册">
+            <option value="">新建相册</option>
+            <option v-for="name in names" :key="name">{{ name }}</option>
+          </select>
+          <template v-if="editingAlbum && albums.some(a => a.name === editingAlbum && a.key === photoKey(active!))">
+            <button :disabled="busy" @click="albumAction('cover', editingAlbum, photoKey(active))">设为封面</button>
+            <button :disabled="busy" @click="albumAction('remove', editingAlbum, photoKey(active))">移出相册</button>
+          </template>
+          <button v-else :disabled="busy" @click="addToAlbum(active)">加入相册</button>
+        </div>
         <div class="actions">
+          <a class="link" :href="active.original_url" download>下载原图</a>
           <button class="primary" type="button" @click="goEntry">查看这条记录</button>
           <a class="link" :href="active.original_url" target="_blank" rel="noreferrer">看原图</a>
           <button class="link" type="button" @click="close">关闭</button>
@@ -495,7 +597,9 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 14px;
-  padding: 18px;
+  overflow-y: auto;
+  justify-content: safe center;
+  padding: 60px 18px 18px;
   background: rgba(24, 18, 12, 0.92);
   backdrop-filter: blur(2px);
 }
@@ -539,7 +643,7 @@ onBeforeUnmount(() => {
   min-width: 220px;
   min-height: 160px;
   max-width: min(1100px, 92vw);
-  max-height: 74vh;
+  max-height: max(160px, calc(100dvh - 320px));
   border-radius: 6px;
   background: rgba(255, 247, 238, 0.06);
 }
@@ -548,7 +652,7 @@ onBeforeUnmount(() => {
 .stage .big {
   cursor: zoom-in;
   max-width: min(1100px, 92vw);
-  max-height: 74vh;
+  max-height: max(160px, calc(100dvh - 320px));
   border-radius: 6px;
   object-fit: contain;
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
@@ -598,7 +702,15 @@ onBeforeUnmount(() => {
 .excerpt.muted {
   opacity: 0.6;
 }
+.stage { flex-shrink: 0; }
+.panel { flex-shrink: 0; }
+.heart { position: absolute; right: 6px; top: 4px; color: white; text-shadow: 0 1px 4px #532; }
+.collection { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 14px; }
+.collection button, .collection select { font-size: 13px; color: inherit; background: transparent; padding: 6px 10px; border: 1px solid #b69d8377; border-radius: 18px; max-width: 160px; }
+.collection option { color: #34281f; background: white; }
+.collection button[aria-pressed=true] { background: #954f36; color: white; }
 .actions {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -656,7 +768,7 @@ onBeforeUnmount(() => {
   }
   .stage .big,
   .stage {
-    max-height: 62vh;
+    max-height: max(160px, calc(100dvh - 360px));
   }
 }
 </style>

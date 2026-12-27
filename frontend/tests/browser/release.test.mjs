@@ -15,7 +15,7 @@ async function openPage(t, path, handle) {
   t.after(async () => { await page.close(); assert.deepEqual(errors, []) })
   page.setDefaultTimeout(7000)
   await page.addInitScript(() => {
-    if (['/new', '/reports', '/map', '/entry/3'].includes(location.pathname) && !localStorage.getItem('liuguang.token')) {
+    if (['/new', '/reports', '/map', '/entry/3', '/review', '/gallery'].includes(location.pathname) && !localStorage.getItem('liuguang.token')) {
       localStorage.setItem('liuguang.token', 'fixture')
     }
     if (location.pathname.startsWith('/admin')) localStorage.setItem('liuguang.admin.token', 'fixture')
@@ -171,6 +171,63 @@ test('总结默认一篇，往期按需加载、逐篇展开，切换周期和�
   await page.getByText('删除', { exact: true }).click()
   await page.getByText('记录第19天').waitFor()
   assert.equal(await page.locator('.past').count(), 0)
+})
+
+test('按当地年月回顾，检索并同步置顶、收藏、标签', async t => {
+  let org = { id: 7, tags: [], pinned: false, starred: false }
+  const page = await openPage(t, '/review', (path, req) => {
+    if (path === '/api/entries/organize') {
+      Object.assign(org, req.postDataJSON().changes[0])
+      return { json: { items: [org] } }
+    }
+    if (path === '/api/entries') return { json: { items: [
+      { id: 7, content: '日出', place_name: '湖边', happened_at: '2025-12-31T17:00:00', happened_tz_offset: 480, media: [] }
+    ], next_cursor: null } }
+  })
+  await page.getByLabel('年份').selectOption('2026')
+  await page.getByText('1 月 · 1').click()
+  await page.getByLabel('搜索记录').fill('湖边')
+  const row = page.locator('article')
+  await row.getByText('收藏').click()
+  await row.getByText('已收藏').waitFor()
+  await row.getByText('置顶').click()
+  await row.getByText('已置顶').waitFor()
+  page.once('dialog', d => d.accept('风景，日常'))
+  await row.getByText('标签').click()
+  await row.getByText('#风景').waitFor()
+  assert.deepEqual(org, { id: 7, tags: ['风景', '日常'], starred: true, pinned: true })
+})
+
+test('图库收藏与相册按记录和照片组合键同步，普通照片有实况提示', async t => {
+  const items = []
+  const page = await openPage(t, '/gallery', (path, req) => {
+    if (path === '/api/media') return { json: { items: [{
+      id: 8, entry_id: 7, entry_happened_at: '2026-03-01T00:00:00', entry_tz_offset: 480,
+      display_url: '/mark.svg', original_url: '/mark.svg', thumb_url: '/mark.svg'
+    }], total: 1, next_cursor: null } }
+    if (path === '/api/media/favorites') {
+      const [c] = req.postDataJSON().changes
+      if (c) items.push(c)
+      return { json: { favorites: items.length ? ['7-8'] : [] } }
+    }
+    if (path === '/api/media/albums') {
+      const [c] = req.postDataJSON().changes
+      if (c) items.push(c)
+      return { json: { items: items.filter(x => x.action === 'add') } }
+    }
+  })
+  await page.locator('#photo-8').click()
+  await page.getByText('检测实况').click()
+  await page.getByText('未检测到实况片段').waitFor()
+  await page.getByText('收藏照片').click()
+  await page.getByText('取消收藏').waitFor()
+  page.once('dialog', d => d.accept('山河'))
+  await page.getByText('加入相册').click()
+  await page.getByText('移出相册').waitFor()
+  assert.deepEqual(items, [{ entry: 7, photo: 8, saved: true }, { action: 'add', name: '山河', key: '7-8' }])
+  await page.keyboard.press('Escape')
+  await page.getByLabel('相册', { exact: true }).selectOption('山河')
+  await page.locator('#photo-8').waitFor()
 })
 
 test('地图翻页合并重叠地点，刷新后替换旧标记', async t => {
