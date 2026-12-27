@@ -112,6 +112,10 @@ def extract_exif(raw: bytes) -> dict:
             exif = im.getexif()
     except Exception:
         return {}
+    return _exif_info(exif)
+
+
+def _exif_info(exif):
     if not exif:
         return {}
 
@@ -148,9 +152,13 @@ def exif_to_utc(info: dict, fallback_offset_minutes: int = 480) -> datetime | No
 
 
 @serialized
-def render(raw: bytes, thumb_size: int = 480, display_max: int = 2560) -> RenderedImage:
-    with Image.open(io.BytesIO(raw)) as im:
+def render(raw, thumb_size: int = 480, display_max: int = 2560) -> RenderedImage:
+    # Borrow seekable upload/restore streams. Keep the original bytes untouched.
+    source = io.BytesIO(raw) if isinstance(raw, bytes) else raw
+    source.seek(0)
+    with Image.open(source) as im:
         fmt = (im.format or "JPEG").upper()
+        info = _exif_info(im.getexif())
         im.load()
         ImageOps.exif_transpose(im, in_place=True)
         display = im if im.mode == "RGB" else im.convert("RGB")
@@ -166,7 +174,6 @@ def render(raw: bytes, thumb_size: int = 480, display_max: int = 2560) -> Render
         thumb.save(tbuf, format="JPEG", quality=80, optimize=True)
         thumb_bytes = tbuf.getvalue()
 
-    info = extract_exif(raw)
     exif_out = {
         k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in info.items()
     }

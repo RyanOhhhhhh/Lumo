@@ -9,6 +9,7 @@ import base64
 import json
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
+from threading import Lock
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field, StrictBool, field_validator
@@ -18,7 +19,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..config import get_settings
 from ..db import get_db
-from ..services.page_totals import page_total
+from ..services.page_totals import month_rows, page_total
 from ..deps import get_current_user
 from ..security import verify_password
 from ..models import Entry, Media, User, utcnow
@@ -327,7 +328,8 @@ def timeline_summary(
         .where(Media.user_id == user.id, Media.entry_id == ranked.c.id)
         .order_by(Media.sort, Media.id).limit(1).scalar_subquery()
     )
-    rows = db.execute(
+    rows = month_rows(
+        db, user.id,
         select(ranked, cover.label("cover")).where(ranked.c.position == 1)
         .order_by(ranked.c.local_month.desc())
     )
@@ -522,6 +524,9 @@ def list_media(
     return [media_to_out(m) for m in entry.media]
 
 
+_upload_locks = [Lock() for _ in range(128)]
+
+
 @router.post("/{entry_id}/media", response_model=MediaOut, status_code=status.HTTP_201_CREATED)
 def upload_media(
     entry_id: int,
@@ -531,7 +536,16 @@ def upload_media(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MediaOut:
-    entry = _own_entry(db, user, entry_id)
+    with _upload_locks[entry_id % len(_upload_locks)]:
+        return _upload_media(entry_id, file, use_photo_location, idempotency_key, user, db)
+
+
+def _upload_media(entry_id, file, use_photo_location, idempotency_key, user, db):
+    entry = db.scalar(select(Entry).where(
+        Entry.id == entry_id, Entry.user_id == user.id, *visible_clause()
+    ).execution_options(populate_existing=True))
+    if entry is None:
+        raise HTTPException(404, "记录不存在")
     key = str(idempotency_key) if idempotency_key else None
     previous = select(Media).where(
         Media.entry_id == entry.id, Media.user_id == user.id, Media.request_key == key,
@@ -541,18 +555,15 @@ def upload_media(
     settings = get_settings()
     # 排队时保留上传临时文件，避免每个请求都提前持有整张照片。
     with images.decode_lock:
-        data = file.file.read(settings.max_upload_mb * 1024 * 1024 + 1)
-        size = len(data)
+        size = file.file.seek(0, 2)
         if not size:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "空文件")
         if size > settings.max_upload_mb * 1024 * 1024:
             raise HTTPException(413, f"图片超过 {settings.max_upload_mb}MB")
         try:
-            rendered = images.render(data, settings.thumb_size, settings.display_max_size)
+            rendered = images.render(file.file, settings.thumb_size, settings.display_max_size)
         except Exception as exc:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "这张图我读不出来") from exc
-        finally:
-            del data
 
     original_key = storage.new_key(user.id, rendered.original_ext)
     display_key = storage.new_key(user.id, ".jpg")
@@ -571,9 +582,11 @@ def upload_media(
         captured_at=rendered.captured_at,
         captured_tz_offset=rendered.captured_tz_offset,
         exif_json=json.dumps(rendered.exif, ensure_ascii=False) if rendered.exif else None,
-        sort=max((m.sort for m in entry.media), default=-1) + 1,
+        sort=db.scalar(select(func.coalesce(func.max(Media.sort), -1) + 1)
+                       .where(Media.entry_id == entry.id, Media.user_id == user.id)),
     )
     db.add(media)
+    entry.updated_at = utcnow()
 
     # 顺序上传时，第一张有 GPS 的照片补位。
     applied: AppliedLocation | None = None
@@ -617,5 +630,6 @@ def delete_media(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "图片不存在")
     keys = (media.original_key, media.display_key, media.thumb_key)
     db.delete(media)
+    entry.updated_at = utcnow()
     db.commit()
     storage.remove_keys(*keys)

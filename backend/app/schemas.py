@@ -667,7 +667,18 @@ class HostStatus(BaseModel):
     prune_warning: bool = False
 
 
+class RuntimeMetrics(BaseModel):
+    started: int
+    requests: int
+    failures: int
+    slow_requests: int
+    queries: int
+    slow_queries: int
+    db_errors: int
+
+
 class AdminChecks(BaseModel):
+    runtime: RuntimeMetrics | None = None
     registration_open: bool
     registration_locked: bool
     disk_free: int

@@ -14,19 +14,20 @@ from ..db import get_db
 from ..deps import get_current_user
 from ..models import Report, User
 from ..schemas import ReportGenerateIn, ReportOut
-from ..services.reporting import ReportError, generate_report, source_fingerprint
+from ..services.reporting import ReportBusy, ReportError, generate_report, source_fingerprints
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 
-def _to_out(db: Session, user: User, report: Report) -> ReportOut:
+def _to_out(db: Session, user: User, report: Report, fingerprints=None) -> ReportOut:
     """额外算出 stale：生成之后这段时间的记录变过没有（变过就该重生成）。"""
     out = ReportOut.model_validate(report)
     if report.status == "done":
-        fingerprint, _, _ = source_fingerprint(
-            db, user, report.period_start, report.period_end
-        )
-        out.stale = bool(fingerprint) and fingerprint != report.source_fingerprint
+        period = (report.period_start, report.period_end)
+        if fingerprints is None:
+            fingerprints = source_fingerprints(db, user, [period])
+        fingerprint = fingerprints[period][0]
+        out.stale = not fingerprint or fingerprint != report.source_fingerprint
     return out
 
 
@@ -50,7 +51,11 @@ def list_reports(
             | ((Report.period_start == anchor.period_start) & (Report.id < anchor.id))
         )
     stmt = stmt.order_by(Report.period_start.desc(), Report.id.desc()).limit(limit)
-    return [_to_out(db, user, row) for row in db.scalars(stmt).all()]
+    rows = db.scalars(stmt).all()
+    fingerprints = source_fingerprints(
+        db, user, [(row.period_start, row.period_end) for row in rows if row.status == "done"]
+    )
+    return [_to_out(db, user, row, fingerprints) for row in rows]
 
 
 @router.post("/generate", response_model=ReportOut)
@@ -63,6 +68,8 @@ def generate(
         report = generate_report(
             db, user, payload.kind, payload.anchor, payload.force, payload.include_photos
         )
+    except ReportBusy as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except ReportError as exc:
         message = str(exc)
         code = (

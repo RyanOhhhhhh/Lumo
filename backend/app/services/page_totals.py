@@ -6,24 +6,34 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 _totals = OrderedDict()
+_months = OrderedDict()
 _lock = Lock()
 
 
-def page_total(db: Session, uid: int, scope: tuple, statement) -> int:
+def _cached(db, uid, scope, cache, limit, compute):
     # SQLite triggers rotate the account token on every entry/media change.
     revision = db.scalar(text(
         "SELECT json_extract(journal_window, '$[#-1][0]') FROM users WHERE id=:uid"
     ), {"uid": uid})
     if not revision:
-        return int(db.scalar(statement) or 0)
+        return compute()
     key = (uid, revision, scope)
     with _lock:
-        if key in _totals:
-            _totals.move_to_end(key)
-            return _totals[key]
-    total = int(db.scalar(statement) or 0)
+        if key in cache:
+            cache.move_to_end(key)
+            return cache[key]
+    result = compute()
     with _lock:
-        _totals[key] = total
-        if len(_totals) > 256:
-            _totals.popitem(last=False)
-    return total
+        cache[key] = result
+        if len(cache) > limit:
+            cache.popitem(last=False)
+    return result
+
+
+def page_total(db: Session, uid: int, scope: tuple, statement) -> int:
+    return _cached(db, uid, scope, _totals, 256, lambda: int(db.scalar(statement) or 0))
+
+
+def month_rows(db: Session, uid: int, statement):
+    # Only scalar metadata, never signed URLs or ORM objects.
+    return _cached(db, uid, (), _months, 16, lambda: tuple(db.execute(statement)))

@@ -173,8 +173,7 @@ def preview_media(
     admin: User = Depends(require_admin),
 ) -> FileResponse:
     session = _session(session_id, admin.id)
-    snap = restore.load(session.db_path)
-    item = next((m for m in snap.media if int(m["id"]) == media_id), None)
+    item = restore.preview_item(session.db_path, media_id)
     if item is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "快照里没有这张图")
     key = str(item.get("original_key") or "")
@@ -205,12 +204,12 @@ def run_import(
     if session and (session.db_path != path or session.media_dir != media):
         raise HTTPException(409, "导入路径和扫描结果不一致，请重新扫描")
     try:
-        snap = restore.load(path)
-        if session and session.fingerprint != _fingerprint(path):
-            raise HTTPException(409, "快照已变化，请重新扫描")
-        report = restore.import_snapshot(
-            db, snap, media, mode=body.mode, force=body.force
-        )
+        with restore.snapshot(path) as snap:
+            if session and session.fingerprint != _fingerprint(path):
+                raise HTTPException(409, "快照已变化，请重新扫描")
+            report = restore.import_snapshot(
+                db, snap, media, mode=body.mode, force=body.force
+            )
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc

@@ -13,6 +13,7 @@ from .api import admin, auth, avatars, entries, geo, media, reports, restore, se
 from .bootstrap import ensure_admin
 from .config import get_settings
 from .db import init_db
+from .services.metrics import RequestMetrics
 from .services.scheduler import start_scheduler
 
 
@@ -50,6 +51,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    app.add_middleware(RequestMetrics)
     app.include_router(auth.router)
     app.include_router(avatars.router)
     app.include_router(admin.router)

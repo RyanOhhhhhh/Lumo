@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.28.3'
+export const APP_VERSION = '0.29.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.29.0',
+    date: '2026-12-27',
+    items: ['总结防重复生成，失败时保留上次成功内容。优化并发照片上传、月度统计、数据导出和恢复，增加后端运行指标。']
+  },
   {
     version: '0.28.3',
     date: '2026-12-27',

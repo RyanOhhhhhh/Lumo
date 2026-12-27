@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
+from fastapi.responses import StreamingResponse
 from collections import OrderedDict
 from threading import Lock
 from time import monotonic
@@ -195,67 +196,76 @@ def export_all(
     `format=md` 给一份能直接读的 Markdown（拿去存档、粘进笔记软件）；
     默认 JSON 给程序用。真要备份图片，用 deploy/backup.sh 的 rsync。
     """
-    entries = db.execute(
-        select(Entry)
-        .where(Entry.user_id == user.id, Entry.deleted_at.is_(None))
-        .options(selectinload(Entry.media))
-        .order_by(Entry.happened_at.asc(), Entry.id.asc())
-    ).scalars().all()
-
-    payload = {
+    uid = user.id
+    metadata = {
         "app": "留光",
         "exported_at": datetime.now(timezone.utc).isoformat(),
-        "user": {
-            "username": user.username,
-            "nickname": user.nickname,
-            "email": user.email,
-            "created_at": user.created_at.isoformat(),
-        },
-        "count": len(entries),
-        "entries": [
+        "user": {"username": user.username, "nickname": user.nickname, "email": user.email,
+                 "created_at": user.created_at.isoformat()},
+    }
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    return StreamingResponse(
+        _stream_export(db, uid, metadata, format),
+        media_type="text/markdown; charset=utf-8" if format == "md" else "application/json",
+        headers={"Content-Disposition": f'attachment; filename="liuguang-{stamp}.{format}"'},
+    )
+
+
+def _export_row(entry):
+    return {
+        "id": entry.id,
+        "content": entry.content,
+        "happened_at": entry.happened_at.isoformat(),
+        "happened_tz_offset": entry.happened_tz_offset,
+        "lat": entry.lat,
+        "lng": entry.lng,
+        "place_name": entry.place_name,
+        "mood": entry.mood,
+        "hidden": entry.hidden_at is not None,
+        "created_at": entry.created_at.isoformat(),
+        "media": [
             {
-                "id": entry.id,
-                "content": entry.content,
-                "happened_at": entry.happened_at.isoformat(),
-                "happened_tz_offset": entry.happened_tz_offset,
-                "lat": entry.lat,
-                "lng": entry.lng,
-                "place_name": entry.place_name,
-                "mood": entry.mood,
-                "hidden": entry.hidden_at is not None,
-                "created_at": entry.created_at.isoformat(),
-                "media": [
-                    {
-                        "id": m.id,
-                        "mime": m.mime,
-                        "width": m.width,
-                        "height": m.height,
-                        "byte_size": m.byte_size,
-                        "captured_at": m.captured_at.isoformat() if m.captured_at else None,
-                        # 链接有效期 1 小时；要长期保存请用 deploy/backup.sh
-                        "url": storage.signed_url(m.id, "original"),
-                    }
-                    for m in entry.media
-                ],
+                "id": m.id,
+                "mime": m.mime,
+                "width": m.width,
+                "height": m.height,
+                "byte_size": m.byte_size,
+                "captured_at": m.captured_at.isoformat() if m.captured_at else None,
+                # 链接有效期 1 小时；要长期保存请用 deploy/backup.sh
+                "url": storage.signed_url(m.id, "original"),
             }
-            for entry in entries
+            for m in entry.media
         ],
     }
 
-    body = json.dumps(payload, ensure_ascii=False, indent=2)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M")
-    if format == "md":
-        body = _to_markdown(payload)
-        filename = f"liuguang-{stamp}.md"
-        media_type = "text/markdown; charset=utf-8"
-    else:
-        filename = f"liuguang-{stamp}.json"
-        media_type = "application/json; charset=utf-8"
-    return Response(
-        content=body,
-        media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+
+def _stream_export(db, uid, metadata, fmt):
+    # One SQLite read snapshot keeps the count and streamed batches consistent.
+    if not db.connection().connection.driver_connection.in_transaction:
+        db.execute(text("BEGIN"))
+    visible = (Entry.user_id == uid, Entry.deleted_at.is_(None))
+    metadata["count"] = db.scalar(select(func.count(Entry.id)).where(*visible))
+    query = (
+        select(Entry).where(*visible)
+        .options(selectinload(Entry.media).load_only(
+            Media.entry_id, Media.id, Media.mime, Media.width, Media.height, Media.byte_size,
+            Media.captured_at, raiseload=True,
+        ))
+        .order_by(Entry.happened_at, Entry.id)
+        .execution_options(yield_per=64)
     )
+    if fmt == "json":
+        yield json.dumps(metadata, ensure_ascii=False)[:-1] + ', "entries": ['
+    else:
+        yield _markdown_header(metadata)
+    for index, entry in enumerate(db.scalars(query)):
+        item = _export_row(entry)
+        if fmt == "json":
+            yield ("," if index else "") + json.dumps(item, ensure_ascii=False)
+        else:
+            yield "\n" + _markdown_entry(item)
+    if fmt == "json":
+        yield "]}"
 
 
 def _local_time(iso: str, offset_minutes: int) -> str:
@@ -264,7 +274,7 @@ def _local_time(iso: str, offset_minutes: int) -> str:
     return moment.strftime("%Y-%m-%d %H:%M")
 
 
-def _to_markdown(payload: dict) -> str:
+def _markdown_header(payload: dict) -> str:
     """把导出的 JSON 摊成一份能直接读的 Markdown。
 
     每段用 `---` 隔开、图片用 Markdown 图片语法，粘进任何笔记软件都能看。
@@ -280,24 +290,28 @@ def _to_markdown(payload: dict) -> str:
         lines += ["还没有记录。", ""]
         return "\n".join(lines)
 
-    for item in payload["entries"]:
-        offset = item["happened_tz_offset"]
-        title = _local_time(item["happened_at"], offset)
-        if item["place_name"]:
-            title = f"{title} · {item['place_name']}"
-        if item["hidden"]:
-            title = f"{title}（已隐藏）"
-        lines += ["---", "", f"## {title}", ""]
+    return "\n".join(lines)
 
-        text = (item["content"] or "").strip()
-        if text:
-            lines += [text, ""]
 
-        if item["lat"] is not None and item["lng"] is not None:
-            lines += [f"坐标：{item['lat']:.7f}, {item['lng']:.7f}", ""]
+def _markdown_entry(item):
+    lines = []
+    offset = item["happened_tz_offset"]
+    title = _local_time(item["happened_at"], offset)
+    if item["place_name"]:
+        title = f"{title} · {item['place_name']}"
+    if item["hidden"]:
+        title = f"{title}（已隐藏）"
+    lines += ["---", "", f"## {title}", ""]
 
-        for media in item["media"]:
-            alt = media["captured_at"] or "照片"
-            lines += [f"![{alt}]({media['url']})", ""]
+    text = (item["content"] or "").strip()
+    if text:
+        lines += [text, ""]
+
+    if item["lat"] is not None and item["lng"] is not None:
+        lines += [f"坐标：{item['lat']:.7f}, {item['lng']:.7f}", ""]
+
+    for media in item["media"]:
+        alt = media["captured_at"] or "照片"
+        lines += [f"![{alt}]({media['url']})", ""]
 
     return "\n".join(lines)

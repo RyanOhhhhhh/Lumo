@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.28.3"
+    "version": "0.29.0"
   },
   "paths": {
     "/api/auth/login": {
@@ -3211,6 +3211,16 @@
     "schemas": {
       "AdminChecks": {
         "properties": {
+          "runtime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuntimeMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "registration_open": {
             "type": "boolean",
             "title": "Registration Open"
@@ -5640,6 +5650,49 @@
         ],
         "title": "ReverseGeoOut",
         "description": "坐标 -> 地点名。place_name 为 null 表示没解析出来（网络或数据缺失）。"
+      },
+      "RuntimeMetrics": {
+        "properties": {
+          "started": {
+            "type": "integer",
+            "title": "Started"
+          },
+          "requests": {
+            "type": "integer",
+            "title": "Requests"
+          },
+          "failures": {
+            "type": "integer",
+            "title": "Failures"
+          },
+          "slow_requests": {
+            "type": "integer",
+            "title": "Slow Requests"
+          },
+          "queries": {
+            "type": "integer",
+            "title": "Queries"
+          },
+          "slow_queries": {
+            "type": "integer",
+            "title": "Slow Queries"
+          },
+          "db_errors": {
+            "type": "integer",
+            "title": "Db Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "started",
+          "requests",
+          "failures",
+          "slow_requests",
+          "queries",
+          "slow_queries",
+          "db_errors"
+        ],
+        "title": "RuntimeMetrics"
       },
       "ScanIn": {
         "properties": {

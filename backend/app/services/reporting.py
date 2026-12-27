@@ -3,7 +3,7 @@
 设计原则见 docs/决策记录.md 第 11.4 节：
 
 - **默认手动触发**，不后台自动跑；一次调用同步返回，前端按钮转圈即可。
-- **照片默认不发**：`REPORT_INCLUDE_PHOTOS` 打开也只统计张数，不传图片内容。
+- **照片默认不发**：用户开启后仅提供缩略图。
 - **先算事实再写作**：条数、地点、时段由 SQL/Python 算好，和记录正文一起喂给模型，
   模型只负责组织语言，减少编造。
 - **分层摘要**：日报←原始记录；周报←日报；月报←周报；年报←月报。
@@ -18,10 +18,11 @@ import json
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
+from threading import Lock
 
 import httpx
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import Entry, Media, Report, ReportRun, User
@@ -87,108 +88,94 @@ def period_bounds(kind: str, anchor: date | None) -> tuple[datetime, datetime]:
     return start - shift, end - shift
 
 
-def source_fingerprint(
-    db: Session, user: User, start: datetime, end: datetime
-) -> tuple[str, int, datetime | None]:
-    """该周期数据的指纹：记录 id / 修改时间 / 照片数任何变化都会变。
-
-    用来判断「这份报告是不是已经过期」，过期就在原行上重写，不新增记录。
-    """
-    rows = list(
-        db.execute(
-            select(Entry.id, Entry.updated_at, Entry.happened_at)
-            .where(
-                Entry.user_id == user.id,
-                Entry.deleted_at.is_(None),
-                Entry.hidden_at.is_(None),
-                Entry.happened_at >= start,
-                Entry.happened_at < end,
-            )
-            .order_by(Entry.happened_at)
-        ).all()
+def source_fingerprints(db, user, periods):
+    """Read only visible source rows, in one query for a page of periods."""
+    periods = list(dict.fromkeys(periods))
+    if not periods:
+        return {}
+    from sqlalchemy import literal, union_all
+    windows = union_all(*(
+        select(literal(i).label("idx"), literal(start).label("start_at"),
+               literal(end).label("end_at"))
+        for i, (start, end) in enumerate(periods)
+    )).cte("windows")
+    photos = (select(func.count(Media.id))
+              .where(Media.user_id == user.id, Media.entry_id == Entry.id)
+              .correlate(Entry).scalar_subquery())
+    query = (
+        select(windows.c.idx, Entry.id, Entry.updated_at, Entry.happened_at, photos.label("photos"))
+        .select_from(windows)
+        .join(Entry, (Entry.happened_at >= windows.c.start_at) & (Entry.happened_at < windows.c.end_at))
+        .where(Entry.user_id == user.id, Entry.deleted_at.is_(None), Entry.hidden_at.is_(None))
+        .order_by(Entry.happened_at, Entry.id)
+        .execution_options(yield_per=256)
     )
-    if not rows:
-        return "", 0, None
-    media_counts = dict(
-        db.execute(
-            select(Media.entry_id, func.count())
-            .where(Media.user_id == user.id)
-            .group_by(Media.entry_id)
-        ).all()
+    digests = [hashlib.sha1() for _ in periods]
+    counts = [0] * len(periods)
+    latest = [None] * len(periods)
+    for row in db.execute(query):
+        i = row.idx
+        if counts[i]:
+            digests[i].update(b"|")
+        stamp = row.updated_at.isoformat() if row.updated_at else ""
+        digests[i].update(f"{row.id}:{stamp}:{row.photos}".encode())
+        latest[i] = row.happened_at
+        counts[i] += 1
+    return {period: (digests[i].hexdigest() if counts[i] else "", counts[i], latest[i])
+            for i, period in enumerate(periods)}
+
+
+def source_fingerprint(db, user, start, end):
+    return source_fingerprints(db, user, [(start, end)])[start, end]
+
+
+def collect_facts(db, user, start, end, limit_chars):
+    counts = (select(func.count(Media.id))
+              .where(Media.user_id == user.id, Media.entry_id == Entry.id)
+              .correlate(Entry).scalar_subquery())
+    rows = db.execute(
+        select(Entry.happened_at, Entry.happened_tz_offset, Entry.place_name,
+               Entry.content, counts.label("photos"))
+        .where(Entry.user_id == user.id, Entry.deleted_at.is_(None), Entry.hidden_at.is_(None),
+               Entry.happened_at >= start, Entry.happened_at < end)
+        .order_by(Entry.happened_at, Entry.id).execution_options(yield_per=128)
     )
-    payload = "|".join(
-        f"{row.id}:{row.updated_at.isoformat() if row.updated_at else ''}:{media_counts.get(row.id, 0)}"
-        for row in rows
-    )
-    return (
-        hashlib.sha1(payload.encode("utf-8")).hexdigest(),
-        len(rows),
-        max(row.happened_at for row in rows),
-    )
-
-
-def collect_facts(
-    db: Session, user: User, start: datetime, end: datetime
-) -> tuple[dict[str, Any], list[Entry]]:
-    entries = list(
-        db.scalars(
-            select(Entry)
-            .options(selectinload(Entry.media))
-            .where(
-                Entry.user_id == user.id,
-                Entry.deleted_at.is_(None),
-                Entry.hidden_at.is_(None),
-                Entry.happened_at >= start,
-                Entry.happened_at < end,
-            )
-            .order_by(Entry.happened_at)
-        ).all()
-    )
-    if not entries:
-        return {}, []
-
-    local = [local_dt(e.happened_at, e.happened_tz_offset) for e in entries]
-    # 地点只取第一段（区县/景点），避免「天安门广场 东城区 北京市」这种重复统计
-    places = Counter(
-        (e.place_name or "").split(" ")[0] for e in entries if e.place_name
-    )
-    hours = Counter(t.hour for t in local)
-    days = Counter(t.date() for t in local)
-
-    facts: dict[str, Any] = {
-        "entry_count": len(entries),
-        "photo_count": sum(len(e.media) for e in entries),
-        "days_with_entries": len(days),
-        "first_local": local[0].strftime("%Y-%m-%d %H:%M"),
-        "last_local": local[-1].strftime("%Y-%m-%d %H:%M"),
-        "top_places": [{"place": p, "times": n} for p, n in places.most_common(5)],
-        "hours": [{"hour": h, "times": n} for h, n in sorted(hours.items())],
-        "busiest_day": (
-            {"date": days.most_common(1)[0][0].isoformat(), "times": days.most_common(1)[0][1]}
-            if days
-            else None
-        ),
-    }
-    return facts, entries
-
-
-def entry_lines(entries: list[Entry], limit_chars: int) -> str:
-    lines: list[str] = []
-    for entry in entries:
-        when = local_dt(entry.happened_at, entry.happened_tz_offset).strftime("%m-%d %H:%M")
-        parts = [f"- {when}"]
+    places, hours, days = Counter(), Counter(), Counter()
+    n = photo_count = 0
+    material = ""
+    for entry in rows:
+        moment = local_dt(entry.happened_at, entry.happened_tz_offset)
+        if not n:
+            first = moment
+        n += 1
+        photo_count += entry.photos
         if entry.place_name:
-            parts.append(entry.place_name)
-        if entry.media:
-            parts.append(f"{len(entry.media)} 张照片")
-        text = (entry.content or "").strip().replace("\n", " ")
-        if text:
-            parts.append(text)
-        lines.append(" ｜ ".join(parts))
-    blob = "\n".join(lines)
-    if len(blob) > limit_chars:
-        blob = blob[:limit_chars] + "\n- （后面的记录太多，已省略）"
-    return blob
+            places[entry.place_name.split(" ")[0]] += 1
+        hours[moment.hour] += 1
+        days[moment.date()] += 1
+        if len(material) <= limit_chars:
+            parts = [moment.strftime("- %m-%d %H:%M")]
+            if entry.place_name:
+                parts.append(entry.place_name)
+            if entry.photos:
+                parts.append(f"{entry.photos} 张照片")
+            text = (entry.content or "").strip().replace("\n", " ")
+            if text:
+                parts.append(text)
+            material += ("\n" if material else "") + " ｜ ".join(parts)
+            if len(material) > limit_chars:
+                material = material[:limit_chars] + "\n- （后面的记录太多，已省略）"
+    if not n:
+        return {}, ""
+    busiest, times = days.most_common(1)[0]
+    return {
+        "entry_count": n, "photo_count": photo_count, "days_with_entries": len(days),
+        "first_local": first.strftime("%Y-%m-%d %H:%M"),
+        "last_local": moment.strftime("%Y-%m-%d %H:%M"),
+        "top_places": [{"place": p, "times": count} for p, count in places.most_common(5)],
+        "hours": [{"hour": h, "times": count} for h, count in sorted(hours.items())],
+        "busiest_day": {"date": busiest.isoformat(), "times": times},
+    }, material
 
 
 def child_lines(
@@ -213,6 +200,12 @@ def child_lines(
     )
     if not rows:
         return None
+    # Never reuse a stale child that may still describe hidden/deleted entries.
+    current = source_fingerprints(db, user, [(r.period_start, r.period_end) for r in rows])
+    for row in rows:
+        stamp = current[row.period_start, row.period_end][0]
+        if not stamp or stamp != row.source_fingerprint:
+            return None
     body = "\n\n".join(row.content_md for row in rows if row.content_md)
     if not body.strip():
         return None
@@ -284,7 +277,7 @@ def build_messages(
     ]
 
 
-def photo_parts(entries: list[Entry], limit: int = 8) -> list[str]:
+def photo_parts(media_rows, limit: int = 8) -> list[str]:
     """把本期记录的缩略图转成 data URL，供多模态消息使用（最多 limit 张）。
 
     只发缩略图（480px 那版），不发原图：一是不需要那么清晰，二是流量与费用差一个量级。
@@ -292,19 +285,18 @@ def photo_parts(entries: list[Entry], limit: int = 8) -> list[str]:
     from .storage import read_bytes
 
     urls: list[str] = []
-    for entry in entries:
-        for media in entry.media:
-            key = media.thumb_key or media.display_key
-            if not key:
-                continue
-            try:
-                data = read_bytes(key)
-            except (OSError, ValueError):
-                continue
-            mime = "image/jpeg" if media.mime in (None, "", "image/jpeg") else media.mime
-            urls.append(f"data:{mime};base64,{base64.b64encode(data).decode()}")
-            if len(urls) >= limit:
-                return urls
+    for media in media_rows:
+        key = media.thumb_key or media.display_key
+        if not key:
+            continue
+        try:
+            data = read_bytes(key)
+        except (OSError, ValueError):
+            continue
+        mime = "image/jpeg"
+        urls.append(f"data:{mime};base64,{base64.b64encode(data).decode()}")
+        if len(urls) >= limit:
+            return urls
     return urls
 
 
@@ -334,10 +326,10 @@ def call_deepseek(messages: list[dict[str, str]]) -> tuple[str, dict]:
         raise ReportError(f"调用模型失败：{exc}") from exc
     if resp.status_code != 200:
         raise ReportError(f"模型返回 {resp.status_code}：{resp.text[:200]}")
-    data = resp.json()
     try:
+        data = resp.json()
         text = (data["choices"][0]["message"]["content"] or "").strip()
-    except (KeyError, IndexError, TypeError) as exc:
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
         raise ReportError("模型返回里没有正文") from exc
     if not text:
         finish = (data.get("choices") or [{}])[0].get("finish_reason")
@@ -345,17 +337,38 @@ def call_deepseek(messages: list[dict[str, str]]) -> tuple[str, dict]:
             f"模型返回了空正文（finish_reason={finish}）：多半是思考过程把 max_tokens 用完了，稍后重试或缩短材料"
         )
     usage = data.get("usage") or {}
+    if not isinstance(usage, dict) or any(
+        not isinstance(usage.get(field) or 0, int)
+        for field in ("prompt_tokens", "completion_tokens")
+    ):
+        raise ReportError("模型返回的用量格式无效")
     return (text, usage)
 
 
-def generate_report(
-    db: Session,
-    user: User,
-    kind: str,
-    anchor: date | None = None,
-    force: bool = False,
-    include_photos: bool | None = None,
-) -> Report:
+class ReportBusy(ReportError):
+    pass
+
+
+_active = set()
+_guard = Lock()
+
+
+def generate_report(db, user, kind, anchor=None, force=False, include_photos=None):
+    # The scheduled and HTTP paths share the same single-worker application.
+    start, end = period_bounds(kind, anchor)
+    key = (user.id, kind, start)
+    with _guard:
+        if key in _active:
+            raise ReportBusy("这份总结正在生成，请稍后查看")
+        _active.add(key)
+    try:
+        return _generate(db, user, kind, start, end, force, include_photos)
+    finally:
+        with _guard:
+            _active.remove(key)
+
+
+def _generate(db, user, kind, start, end, force, include_photos):
     settings = get_settings()
     if not settings.report_enabled:
         raise ReportError("报告功能已关闭（REPORT_ENABLED=false）")
@@ -364,8 +377,6 @@ def generate_report(
         raise ReportError(
             "还没有配置 DeepSeek API Key：把它写进 backend/.env 的 DEEPSEEK_API_KEY 再重启后端"
         )
-    start, end = period_bounds(kind, anchor)
-
     existing = db.scalar(
         select(Report).where(
             Report.user_id == user.id,
@@ -384,12 +395,11 @@ def generate_report(
     ):
         return existing
 
-    facts, entries = collect_facts(db, user, start, end)
-    if not entries:
+    facts, material = collect_facts(db, user, start, end, settings.report_material_max_chars)
+    if not facts:
         raise ReportError("这段时间还没有记录")
 
     material_label = "本期记录"
-    material = entry_lines(entries, settings.report_material_max_chars)
     child = child_lines(db, user, kind, start, end)
     if child is not None:
         material_label, body = child
@@ -398,24 +408,27 @@ def generate_report(
     report = existing or Report(
         user_id=user.id, kind=kind, period_start=start, period_end=end
     )
-    report.period_end = end
-    report.status = "pending"
-    report.error = None
-    report.model = settings.deepseek_model
-    report.prompt_version = PROMPT_VERSION
-    report.source_fingerprint = fingerprint
-    report.source_entry_count = entry_count
-    report.source_latest_at = latest_at
-    db.add(report)
-    db.commit()
-    db.refresh(report)
-
+    # Keep the previous successful version readable until replacement succeeds.
     try:
         prefs = prefs_of(user)
         # 照片默认不发；设置里的开关或 REPORT_INCLUDE_PHOTOS 打开才带上缩略图
         want_photos = prefs.report_include_photos if include_photos is None else include_photos
-        images = photo_parts(entries) if want_photos else None
-        # 余额只有 0.01 元粒度：单次调用常常体现不出来，但它是唯一「实测」的数
+        images = None
+        if want_photos:
+            media_rows = db.execute(
+                select(Media.thumb_key, Media.display_key, Media.mime)
+                .join(Entry, Entry.id == Media.entry_id)
+                .where(Entry.user_id == user.id, Media.user_id == user.id,
+                       Entry.hidden_at.is_(None), Entry.deleted_at.is_(None),
+                       Entry.happened_at >= start, Entry.happened_at < end)
+                .order_by(Entry.happened_at, Entry.id, Media.sort, Media.id)
+                .execution_options(yield_per=16)
+            )
+            try:
+                images = photo_parts(media_rows)
+            finally:
+                media_rows.close()
+        db.commit()  # Release the read connection before calling the model.
         text, usage = call_deepseek(
             build_messages(
                 kind,
@@ -429,8 +442,13 @@ def generate_report(
             )
         )
     except ReportError as exc:
-        report.status = "failed"
-        report.error = str(exc)
+        if existing is None or existing.status != "done":
+            report.status = "failed"
+            report.error = str(exc)
+            report.model = settings.deepseek_model
+            report.prompt_version = PROMPT_VERSION
+            db.add(report)
+            db.flush()
         db.add(
             ReportRun(
                 user_id=user.id,
@@ -447,11 +465,20 @@ def generate_report(
         db.commit()
         raise
 
+    report.period_end = end
+    report.error = None
+    report.model = settings.deepseek_model
+    report.prompt_version = PROMPT_VERSION
+    report.source_fingerprint = fingerprint
+    report.source_entry_count = entry_count
+    report.source_latest_at = latest_at
     report.content_md = text
     report.usage_json = json.dumps(usage, ensure_ascii=False) if usage else None
     report.tokens_in = int(usage.get("prompt_tokens") or 0)
     report.tokens_out = int(usage.get("completion_tokens") or 0)
     report.status = "done"
+    db.add(report)
+    db.flush()
     db.add(
         ReportRun(
             user_id=user.id,

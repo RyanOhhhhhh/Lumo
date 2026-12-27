@@ -48,6 +48,15 @@ def test_large_library(tmp_path, monkeypatch):
         more = list_gallery(limit=90, cursor=first.next_cursor, user=user, db=db)
         assert sum(month.count for month in months) == timeline.total == first.total == more.total == n
         assert len(timeline.items) == 20
+        from app.services.reporting import collect_facts, source_fingerprints
+        end = start + timedelta(hours=n+1)
+        facts, material = collect_facts(db, user, start, end, 12000)
+        assert facts["entry_count"] == facts["photo_count"] == n
+        assert len(material) < 12100
+        periods = [(start + timedelta(hours=i), end) for i in range(0, n, 500)]
+        results = source_fingerprints(db, user, periods)
+        assert results[periods[0]][1] == n
+        assert results[periods[-1]][1] == 501
         assert [m.id for m in first.items + more.items] == list(range(n, n-180, -1))
         print(f"months {(t1-t0)*1000:.1f}ms, timeline {(t2-t1)*1000:.1f}ms, gallery {(t3-t2)*1000:.1f}ms")
     engine.dispose()

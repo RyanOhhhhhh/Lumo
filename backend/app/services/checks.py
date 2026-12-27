@@ -6,6 +6,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from .metrics import snapshot
 from ..config import get_settings
 from ..models import SitePolicy
 from ..schemas import AdminChecks, HostStatus, CloudCheck, MediaCheck, VerifyCheck, SpaceCheck
@@ -90,6 +91,7 @@ def inspect(db: Session) -> AdminChecks:
     except (OSError, ValueError):
         host = None
     return AdminChecks(
+        runtime=snapshot(),
         registration_open=registration_open(db), registration_locked=not settings.allow_registration,
         disk_free=usage.free, disk_total=usage.total, host=host,
         warnings=warnings(host, int(time.time()), usage.free, usage.total),

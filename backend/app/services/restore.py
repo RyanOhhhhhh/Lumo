@@ -19,6 +19,10 @@
 from __future__ import annotations
 
 import sqlite3
+import hashlib
+from contextlib import closing, contextmanager
+from itertools import groupby
+from heapq import nlargest
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -97,7 +101,7 @@ REQUIRED_TABLES = ("users", "entries", "media")
 
 @dataclass
 class Snapshot:
-    """一份快照的全部内容（个人应用，量级很小，直接读完）。"""
+    """快照视图。导入时在只读连接的生命周期内分批读取。"""
 
     db_path: Path
     users: list[dict[str, Any]] = field(default_factory=list)
@@ -122,7 +126,21 @@ def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
     return {row["name"] for row in conn.execute(f'PRAGMA table_info("{table}")')}
 
 
-def _rows(conn: sqlite3.Connection, table: str, fields: tuple[str, ...]) -> list[dict[str, Any]]:
+class _Rows:
+    def __init__(self, conn, table, sql):
+        self.conn, self.table, self.sql = conn, table, sql
+
+    def __len__(self):
+        return self.conn.execute(f'SELECT count(*) FROM "{self.table}"').fetchone()[0]
+
+    def __iter__(self):
+        cursor = self.conn.execute(self.sql)
+        while batch := cursor.fetchmany(128):
+            for row in batch:
+                yield dict(row)
+
+
+def _rows(conn, table, fields, *, stream=False):
     have = _columns(conn, table)
     if not have:
         return []
@@ -132,10 +150,30 @@ def _rows(conn: sqlite3.Connection, table: str, fields: tuple[str, ...]) -> list
     if not cols:
         return []
     sql = f'SELECT {", ".join(cols)} FROM "{table}" ORDER BY id'
+    if stream:
+        if table == "media":
+            sql = sql.removesuffix("ORDER BY id") + "ORDER BY entry_id, id"
+        return _Rows(conn, table, sql)
     return [dict(row) for row in conn.execute(sql)]
 
 
 def load(db_path: Path) -> Snapshot:
+    with snapshot(db_path, stream=False) as snap:
+        return snap
+
+
+def preview_item(path, media_id):
+    with closing(_connect(path)) as conn:
+        fields = _columns(conn, "media")
+        if not {"id", "original_key"} <= fields:
+            return None
+        cols = "original_key, mime" if "mime" in fields else "original_key"
+        row = conn.execute(f"SELECT {cols} FROM media WHERE id=?", (media_id,)).fetchone()
+        return dict(row) if row else None
+
+
+@contextmanager
+def snapshot(db_path: Path, *, stream=True):
     db_path = db_path.expanduser().resolve()
     if not db_path.is_file():
         raise ValueError(f"找不到这个数据库文件：{db_path}")
@@ -158,10 +196,10 @@ def load(db_path: Path) -> Snapshot:
             raise ValueError(f"这个文件不像留光的库，缺少表：{', '.join(missing)}")
         snap = Snapshot(db_path=db_path)
         snap.users = _rows(conn, "users", USER_FIELDS)
-        snap.entries = _rows(conn, "entries", ENTRY_FIELDS)
-        snap.media = _rows(conn, "media", MEDIA_FIELDS)
-        snap.reports = _rows(conn, "reports", REPORT_FIELDS) if "reports" in tables else []
-        return snap
+        snap.entries = _rows(conn, "entries", ENTRY_FIELDS, stream=stream)
+        snap.media = _rows(conn, "media", MEDIA_FIELDS, stream=stream)
+        snap.reports = _rows(conn, "reports", REPORT_FIELDS, stream=stream) if "reports" in tables else []
+        yield snap
     except sqlite3.DatabaseError as exc:
         raise ValueError(f"读不了这个库（可能损坏或不完整）：{exc}") from exc
     finally:
@@ -187,20 +225,28 @@ def _file_size(path: Path) -> int:
 def scan(db_path: Path, media_dir: Path) -> dict[str, Any]:
     """扫描：统计 + 每个用户一行 + 前 12 条记录预览 + 原图齐不齐。"""
     started = time.time()
-    snap = load(db_path)
+    with snapshot(db_path) as snap:
+        return _scan(snap, media_dir, started)
+
+
+def _scan(snap, media_dir, started):
     media_dir = media_dir.expanduser().resolve()
 
     users = {int(u["id"]): u for u in snap.users}
-    by_entry = _entry_media(snap.media)
+    ordered = nlargest(12, snap.entries, key=lambda e: str(e.get("happened_at") or ""))
+    preview_ids = {int(e["id"]) for e in ordered}
+    by_entry = {}
 
     per_user: dict[int, dict[str, Any]] = {}
-    for entry in snap.entries:
+    for entry, items in _entry_batches(snap):
+        if int(entry["id"]) in preview_ids:
+            by_entry[int(entry["id"])] = items
         uid = int(entry["user_id"])
         row = per_user.setdefault(
             uid, {"user_id": uid, "entries": 0, "media": 0, "first": None, "last": None}
         )
         row["entries"] += 1
-        row["media"] += len(by_entry.get(int(entry["id"]), []))
+        row["media"] += len(items)
         when = entry.get("happened_at")
         if when:
             row["first"] = when if row["first"] is None else min(row["first"], when)
@@ -230,12 +276,7 @@ def scan(db_path: Path, media_dir: Path) -> dict[str, Any]:
             missing += 1
 
     preview = []
-    ordered = sorted(
-        snap.entries,
-        key=lambda e: str(e.get("happened_at") or ""),
-        reverse=True,
-    )
-    for entry in ordered[:12]:
+    for entry in ordered:
         uid = int(entry["user_id"])
         user = users.get(uid, {})
         items = by_entry.get(int(entry["id"]), [])
@@ -314,6 +355,25 @@ def _existing_keys(item: dict[str, Any]) -> tuple[str, str, str] | None:
     if not all(storage.path_for(key).is_file() for key in keys):
         return None
     return keys
+
+
+def _entry_batches(snap):
+    if not isinstance(snap.media, _Rows):
+        grouped = _entry_media(snap.media)
+        for row in snap.entries:
+            yield row, grouped.get(int(row["id"]), [])
+        return
+    groups = groupby(snap.media, key=lambda m: int(m["entry_id"]))
+    current = next(groups, None)
+    for row in snap.entries:
+        eid = int(row["id"])
+        while current and current[0] < eid:
+            current = next(groups, None)
+        if current and current[0] == eid:
+            yield row, sorted(current[1], key=lambda m: (int(m.get("sort") or 0), int(m["id"])))
+            current = next(groups, None)
+        else:
+            yield row, []
 
 
 def import_snapshot(
@@ -398,10 +458,11 @@ def import_snapshot(
                 user.avatar_key = None
 
     # ---- 记录 + 照片 ----
-    by_entry = _entry_media(snap.media)
     existing_keys = {
-        (int(e.user_id), _as_dt(e.happened_at), (e.content or "").strip(), (e.place_name or "").strip())
-        for e in db.scalars(select(Entry)).all()
+        (int(e.user_id), _as_dt(e.happened_at), hashlib.sha256((e.content or "").strip().encode()).digest(),
+         (e.place_name or "").strip())
+        for e in db.execute(select(Entry.user_id, Entry.happened_at, Entry.content, Entry.place_name)
+                            .execution_options(yield_per=128))
     }
 
     imported_entries = 0
@@ -411,7 +472,7 @@ def import_snapshot(
     failed_media: list[str] = []
     settings = get_settings()
 
-    for row in snap.entries:
+    for row, media_items in _entry_batches(snap):
         if row.get("deleted_at"):
             skipped_entries += 1
             continue
@@ -422,7 +483,7 @@ def import_snapshot(
         happened = _as_dt(row.get("happened_at")) or datetime.now()
         content = (row.get("content") or "").strip()
         place = (row.get("place_name") or "").strip()
-        key = (new_uid, happened, content, place)
+        key = (new_uid, happened, hashlib.sha256(content.encode()).digest(), place)
         if key in existing_keys:
             skipped_entries += 1
             continue
@@ -452,7 +513,7 @@ def import_snapshot(
         db.flush()
         imported_entries += 1
 
-        for item in by_entry.get(int(row["id"]), []):
+        for item in media_items:
             if reuse_existing:
                 keys = _existing_keys(item)
                 if keys is None:
@@ -485,15 +546,17 @@ def import_snapshot(
                 missing_media += 1
                 continue
             try:
-                raw = src.read_bytes()
-                rendered = images.render(raw, settings.thumb_size, settings.display_max_size)
+                with src.open("rb") as raw:
+                    size = raw.seek(0, 2)
+                    rendered = images.render(raw, settings.thumb_size, settings.display_max_size)
             except Exception as exc:  # noqa: BLE001
                 failed_media.append(f"#{item['id']} {type(exc).__name__}")
                 continue
             original_key = storage.new_key(new_uid, rendered.original_ext)
             display_key = storage.new_key(new_uid, ".jpg")
             thumb_key = storage.new_key(new_uid, ".jpg")
-            storage.write_bytes(original_key, raw)
+            with src.open("rb") as raw:
+                storage.copy_upload(original_key, raw, size)
             storage.write_bytes(display_key, rendered.display)
             storage.write_bytes(thumb_key, rendered.thumb)
             db.add(
@@ -505,7 +568,7 @@ def import_snapshot(
                     display_key=display_key,
                     thumb_key=thumb_key,
                     mime=rendered.mime,
-                    byte_size=len(raw),
+                    byte_size=size,
                     width=rendered.width,
                     height=rendered.height,
                     captured_at=_as_dt(item.get("captured_at")),
