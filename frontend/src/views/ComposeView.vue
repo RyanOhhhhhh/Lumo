@@ -270,14 +270,14 @@ async function submit(queue = false) {
         }
         if (!payload.happened_at) payload.happened_at = toLocalIso(new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19))
         const owner = userKey('queue.') + Date.now() + '-' + state.key
-        if (!await savePending(owner, { state, when: happenedAt.value, location: locSource.value })) {
+        if (!await savePending(owner, { state, when: happenedAt.value, location: locSource.value }, !navigator.onLine)) {
           error.value = '本机保存失败，内容已留在编辑器'
           return
         }
         window.dispatchEvent(new Event('lumo-enqueue'))
         clearDraft()
         resetForm()
-        saved.value = '已加入本机待发队列'
+        saved.value = '已加入本机待发队列，可在页面顶部查看'
         return
       }
       if (prefsSync().compose_draft) {

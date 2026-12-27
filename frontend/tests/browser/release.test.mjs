@@ -8,8 +8,8 @@ let browser
 before(async () => { browser = await chromium.launch({ channel: 'chrome', headless: true }) })
 after(async () => { await browser?.close() })
 
-async function openPage(t, path, handle) {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+async function openPage(t, path, handle, context) {
+  const page = context ? await context.newPage() : await browser.newPage({ viewport: { width: 390, height: 844 } })
   const errors = []
   page.on('pageerror', err => errors.push(err.message))
   t.after(async () => { await page.close(); assert.deepEqual(errors, []) })
@@ -192,6 +192,119 @@ test('隐私锁刷新后仍遮挡，密码错误保留原会话', async t => {
   await dialog.getByText('解锁', { exact: true }).click()
   await page.locator('textarea').waitFor()
   assert.equal(await page.evaluate(() => localStorage.getItem('liuguang.token')), 'fixture')
+})
+
+test('待发照片中断不阻塞下一条，刷新换号后只续传失败照片', async t => {
+  const sent = [], uploads = []
+  const page = await openPage(t, '/new', (path, request) => {
+    if (path === '/api/entries') {
+      sent.push(request.postDataJSON().content)
+      return { status: 201, json: { id: sent.length } }
+    }
+    if (path === '/api/entries/1/media') {
+      uploads.push(request.headers()['idempotency-key'])
+      return uploads.length === 2 ? { status: 503, json: {} } : { status: 201, json: { id: 3 } }
+    }
+  })
+  const buffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  await page.locator('input[type=file][multiple]').setInputFiles(['a.png','b.png'].map(name => ({ name, mimeType: 'image/png', buffer })))
+  for (const text of ['晨光', '暮色']) {
+    await page.locator('textarea').fill(text)
+    await page.getByRole('button', { name: /加入本机待发/ }).click()
+    await page.waitForFunction(() => document.querySelector('textarea').value === '')
+  }
+  await page.locator('.outbox summary').click()
+  await page.getByText('全部发送').click()
+  await page.getByText(/本机待发 1 条 · 有记录需要重试/).waitFor()
+  assert.deepEqual(sent, ['晨光', '暮色'])
+  await page.evaluate(() => localStorage.setItem('liuguang.token', 'other'))
+  await page.reload()
+  await page.locator('textarea').waitFor()
+  assert.equal(await page.locator('.outbox').count(), 0)
+  await page.evaluate(() => localStorage.setItem('liuguang.token', 'fixture'))
+  await page.reload()
+  await page.locator('.outbox summary').click()
+  await page.getByText(/照片 1\/2/).waitFor()
+  await page.locator('.outbox').getByText('预览').click()
+  await page.locator('.preview').getByText('晨光').waitFor()
+  assert.equal(await page.locator('.preview img').count(), 2)
+  await page.getByText('重试这条').click()
+  await page.locator('.outbox').waitFor({ state: 'detached' })
+  assert.equal(sent.length, 2)
+  assert.equal(uploads.length, 3)
+  assert.ok(uploads[1] && uploads[0] !== uploads[1] && uploads[1] === uploads[2])
+})
+
+test('同账号双标签同时联网时只发送一次', async t => {
+  const context = await browser.newContext()
+  let count = 0
+  const handle = path => {
+    if (path === '/api/entries') return { status: 201, json: { id: ++count } }
+  }
+  const a = await openPage(t, '/new', handle, context)
+  const b = await openPage(t, '/new', handle, context)
+  await b.locator('textarea').waitFor()
+  await a.locator('textarea').fill('桥边')
+  await a.getByRole('button', { name: /加入本机待发/ }).click()
+  await b.locator('.outbox').waitFor()
+  await Promise.all([a,b].map(p => p.evaluate(() => window.dispatchEvent(new Event('online')))))
+  for (const p of [a,b]) await p.locator('.outbox').waitFor({ state: 'detached' })
+  assert.equal(count, 1)
+  await context.close()
+})
+
+test('离线待发在重新打开后继续，主动暂存保持等待', async t => {
+  const sent = []
+  const page = await openPage(t, '/new', (path, request) => {
+    if (path === '/api/entries') {
+      sent.push(request.postDataJSON().content)
+      return { status: 201, json: { id: 5 } }
+    }
+  })
+  await page.locator('textarea').fill('断网记录')
+  await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false }))
+  await page.locator('button.primary').click()
+  await page.locator('.outbox').waitFor()
+  await page.reload()
+  await page.locator('textarea').waitFor()
+  await page.waitForFunction(() => !document.querySelector('.outbox') && !document.querySelector('textarea').value)
+  await page.locator('textarea').fill('主动暂存')
+  await page.getByRole('button', { name: /加入本机待发/ }).click()
+  await page.locator('.outbox').waitFor()
+  await page.reload()
+  await page.getByText(/本机待发 1 条/).waitFor()
+  assert.deepEqual(sent, ['断网记录'])
+})
+
+test('锁屏后收到联网事件需解锁才可发送，手动移除不发布', async t => {
+  const sent = []
+  const page = await openPage(t, '/new', (path, req) => {
+    if (path === '/api/auth/login') return { json: { user: { id: 1 } } }
+    if (path === '/api/entries') {
+      sent.push(req.postDataJSON().content)
+      return { status: 201, json: { id: 9 } }
+    }
+  })
+  for (const text of ['草稿一', '草稿二']) {
+    await page.locator('textarea').fill(text)
+    await page.getByRole('button', { name: /加入本机待发/ }).click()
+    await page.waitForFunction(() => document.querySelector('textarea').value === '')
+  }
+  await page.locator('.outbox summary').click()
+  page.once('dialog', d => d.accept())
+  await page.locator('.outbox article').first().getByText('移除').click()
+  await page.getByText(/本机待发 1 条/).waitFor()
+  await page.evaluate(() => localStorage.setItem('liuguang.user.1.privacy.lock', '1'))
+  await page.reload()
+  const dialog = page.getByRole('dialog', { name: '隐私锁' })
+  await dialog.waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await dialog.locator('input').fill('ok')
+  assert.deepEqual(sent, [])
+  await dialog.getByText('解锁', { exact: true }).click()
+  await page.locator('textarea').waitFor()
+  await page.locator('.outbox').waitFor({ state: 'detached' })
+  assert.deepEqual(sent, ['草稿二'])
 })
 
 test('多条待发刷新保留，恢复联网逐条发送', async t => {

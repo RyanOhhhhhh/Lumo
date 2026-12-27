@@ -6,7 +6,16 @@ export interface Pending {
   when: string
   location: 'photo' | 'device' | 'map' | null
 }
-interface Progress { key: string; entryId: number | null; uploaded: number }
+interface Progress {
+  key: string
+  entryId: number | null
+  uploaded: number
+  total?: number
+  resume?: boolean
+  failure?: string
+}
+
+export interface QueuedItem extends Progress { owner: string }
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -44,22 +53,29 @@ async function transaction<T>(
   }
 }
 
-export async function savePending(owner: string, data: Pending): Promise<boolean> {
+export async function savePending(owner: string, data: Pending, resume = false): Promise<boolean> {
   return transaction<boolean>('readwrite', (pending, progress, done) => {
     const current = progress.get(owner)
     current.onsuccess = () => {
       if (current.result) return done(false)
       pending.add(data, owner)
-      progress.add({ key: data.state.key, entryId: null, uploaded: 0 }, owner)
+      progress.add({ key: data.state.key, entryId: null, uploaded: 0, total: data.state.photos.length, resume }, owner)
       done(true)
     }
   })
 }
 
-export function queuedKeys(prefix: string) {
-  return transaction<string[]>('readonly', (_, progress, done) => {
-    const request = progress.getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'))
-    request.onsuccess = () => done(request.result.map(String))
+// 只读取进度，避免每次更新列表都把整批原图读进内存。
+export function queuedItems(prefix: string) {
+  return transaction<QueuedItem[]>('readonly', (_, progress, done) => {
+    const rows: QueuedItem[] = []
+    const request = progress.openCursor(IDBKeyRange.bound(prefix, prefix + '\uffff'))
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (!cursor) return done(rows)
+      rows.push({ ...cursor.value, owner: String(cursor.key) })
+      cursor.continue()
+    }
   })
 }
 
@@ -78,7 +94,7 @@ export function readPending(owner: string): Promise<Pending | null> {
   })
 }
 
-export function updatePending(owner: string, state: Publication, remove = false): Promise<boolean> {
+export function updatePending(owner: string, state: Publication, remove = false, failure = ''): Promise<boolean> {
   const { key, entryId, uploaded } = state
   return transaction('readwrite', (pending, progress, done) => {
     const cursor = progress.get(owner)
@@ -89,7 +105,7 @@ export function updatePending(owner: string, state: Publication, remove = false)
         pending.delete(owner)
         progress.delete(owner)
       } else if (uploaded >= previous.uploaded) {
-        progress.put({ key, entryId, uploaded }, owner)
+        progress.put({ ...previous, key, entryId, uploaded, total: state.photos.length, failure }, owner)
       }
       done(true)
     }

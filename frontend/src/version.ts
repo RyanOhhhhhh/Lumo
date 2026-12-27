@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.32.0'
+export const APP_VERSION = '0.33.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.33.0',
+    date: '2026-12-28',
+    items: [
+      '本机待发可逐条预览、发送和重试，能看到照片上传进度。',
+      '单条上传失败时继续处理后续记录，多个标签页协调发送。',
+      '离线加入的待发记录重新打开后可继续，隐私锁解锁后再启动发送。'
+    ]
+  },
   {
     version: '0.32.0',
     date: '2026-12-27',

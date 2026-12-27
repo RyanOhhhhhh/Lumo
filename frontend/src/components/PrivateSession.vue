@@ -83,7 +83,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div v-show="!locked" style="display:contents">
-    <slot :toggle="toggle" :enabled="enabled" :lock="lock" />
+    <slot :locked="locked" :toggle="toggle" :enabled="enabled" :lock="lock" />
   </div>
   <dialog ref="panel" @cancel.prevent aria-label="隐私锁">
     <form @submit.prevent="unlock">

@@ -76,7 +76,7 @@ watch(() => Boolean(route.name && !bare.value), (inside) => {
 <template>
   <router-view v-if="bare" />
 
-  <PrivateSession v-else-if="user" :user="user" :key="user.id" v-slot="{ enabled, lock, toggle }">
+  <PrivateSession v-else-if="user" :user="user" :key="user.id" v-slot="{ enabled, lock, toggle, locked }">
   <div class="shell">
     <aside class="sidebar">
       <router-link :to="{ name: 'timeline' }" class="brand">
@@ -171,7 +171,7 @@ watch(() => Boolean(route.name && !bare.value), (inside) => {
         <button v-if="enabled" @click="lock">立即锁定</button>
         <small>本机网页重新打开或切到后台满 10 分钟后，需联网验证账号密码。仅遮挡页面。</small>
       </div>
-      <Outbox />
+      <Outbox :locked="locked" />
       <router-view />
     </main>
   </div>
