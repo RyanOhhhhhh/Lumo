@@ -105,30 +105,24 @@ def stats(
     db: Session = Depends(get_db),
 ) -> SettingsStats:
     visible = (Entry.user_id == user.id, Entry.deleted_at.is_(None))
-    entry_count = db.scalar(select(func.count(Entry.id)).where(*visible)) or 0
-    hidden_count = (
-        db.scalar(
-            select(func.count(Entry.id)).where(
-                *visible, Entry.hidden_at.is_not(None)
-            )
-        )
-        or 0
-    )
+    entry_count, hidden_count = db.execute(
+        select(func.count(Entry.id), func.count(Entry.hidden_at)).where(*visible)
+    ).one()
 
     media_count, storage_bytes = _media_capacity(db, user.id, visible)
 
     first_entry = db.execute(
-        select(Entry)
+        select(Entry.happened_at, Entry.happened_tz_offset)
         .where(*visible)
         .order_by(Entry.happened_at.asc(), Entry.id.asc())
         .limit(1)
-    ).scalar_one_or_none()
+    ).one_or_none()
     latest_entry = db.execute(
-        select(Entry)
+        select(Entry.happened_at, Entry.happened_tz_offset)
         .where(*visible)
         .order_by(Entry.happened_at.desc(), Entry.id.desc())
         .limit(1)
-    ).scalar_one_or_none()
+    ).one_or_none()
 
     report_count = db.scalar(select(func.count(Report.id)).where(Report.user_id == user.id)) or 0
 
@@ -155,41 +149,38 @@ def report_stats(
 
     数据源是 `report_runs`（只追加的流水），所以已经被覆盖的旧报告也计在内。
     """
+    # Each kind contributes one row, regardless of the number of generations.
     rows = db.execute(
-        select(ReportRun)
-        .where(ReportRun.user_id == user.id)
-        .order_by(ReportRun.created_at.asc(), ReportRun.id.asc())
-    ).scalars().all()
-
-    by_kind: dict[str, ReportKindStat] = {}
-    for row in rows:
-        stat = by_kind.setdefault(row.kind, ReportKindStat(kind=row.kind))
-        stat.runs += 1
-        if row.status == "done":
-            stat.done += 1
-        else:
-            stat.failed += 1
-        stat.tokens_in += row.tokens_in or 0
-        stat.tokens_out += row.tokens_out or 0
-        stat.last_at = row.created_at
-
-    # 「被替换」= 同一个 (类型, 周期) 被生成过多次，除最新那条以外的都算被替换
-    latest_by_period: dict[tuple[str, datetime], int] = {}
-    for row in rows:
-        latest_by_period[(row.kind, row.period_start)] = max(
-            latest_by_period.get((row.kind, row.period_start), 0), row.id
+        select(
+            ReportRun.kind,
+            func.count().label("runs"),
+            func.count().filter(ReportRun.status == "done").label("done"),
+            func.count(ReportRun.period_start.distinct()).label("periods"),
+            func.sum(ReportRun.tokens_in).label("tokens_in"),
+            func.sum(ReportRun.tokens_out).label("tokens_out"),
+            func.min(ReportRun.created_at).label("first_at"),
+            func.max(ReportRun.created_at).label("last_at"),
         )
-    replaced = sum(1 for row in rows if row.id != latest_by_period[(row.kind, row.period_start)])
-
+        .where(ReportRun.user_id == user.id)
+        .group_by(ReportRun.kind)
+        .order_by(func.min(ReportRun.created_at), func.min(ReportRun.id))
+    ).all()
+    by_kind = [
+        ReportKindStat(
+            kind=row.kind, runs=row.runs, done=row.done, failed=row.runs - row.done,
+            tokens_in=row.tokens_in or 0, tokens_out=row.tokens_out or 0, last_at=row.last_at,
+        )
+        for row in rows
+    ]
     order = {"daily": 0, "weekly": 1, "monthly": 2, "yearly": 3}
     return ReportStats(
-        total_runs=len(rows),
-        replaced_runs=replaced,
-        tokens_in=sum(r.tokens_in or 0 for r in rows),
-        tokens_out=sum(r.tokens_out or 0 for r in rows),
-        first_at=rows[0].created_at if rows else None,
-        last_at=rows[-1].created_at if rows else None,
-        by_kind=sorted(by_kind.values(), key=lambda s: order.get(s.kind, 9)),
+        total_runs=sum(row.runs for row in rows),
+        replaced_runs=sum(row.runs - row.periods for row in rows),
+        tokens_in=sum(item.tokens_in for item in by_kind),
+        tokens_out=sum(item.tokens_out for item in by_kind),
+        first_at=min((row.first_at for row in rows), default=None),
+        last_at=max((row.last_at for row in rows), default=None),
+        by_kind=sorted(by_kind, key=lambda item: order.get(item.kind, 9)),
     )
 
 

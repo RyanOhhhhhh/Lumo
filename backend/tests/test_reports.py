@@ -410,6 +410,43 @@ def test_report_runs_are_logged_for_stats(client, admin_headers, monkeypatch) ->
     assert stats["first_at"] and stats["last_at"]
 
 
+def test_report_stats_grouping_and_isolation(db_session):
+    from app.api.settings import report_stats
+    from app.models import ReportRun, User
+
+    users = [User(username=f"statfixture{i}", email=f"stats{i}@example.org",
+                  password_hash="unused") for i in range(2)]
+    db_session.add_all(users)
+    db_session.flush()
+    try:
+        empty = report_stats(user=users[0], db=db_session)
+        assert empty.total_runs == 0 and empty.by_kind == []
+        assert empty.first_at is None and empty.last_at is None
+        start = datetime(2026, 1, 1)
+        for uid, kind, day, hour, status in [
+            (0, "monthly", 0, 4, "done"), (0, "daily", 0, 3, "failed"),
+            (0, "daily", 0, 1, "done"), (0, "daily", 1, 2, "done"),
+            (1, "weekly", 0, 5, "done"),
+        ]:
+            db_session.add(ReportRun(
+                user_id=users[uid].id, kind=kind, status=status,
+                period_start=start+timedelta(days=day), period_end=start+timedelta(days=day+1),
+                created_at=start+timedelta(hours=hour), tokens_in=hour, tokens_out=2*hour,
+            ))
+        db_session.flush()
+        result = report_stats(user=users[0], db=db_session)
+        assert (result.total_runs, result.replaced_runs) == (4, 1)
+        assert (result.tokens_in, result.tokens_out) == (10, 20)
+        assert result.first_at == start+timedelta(hours=1)
+        assert result.last_at == start+timedelta(hours=4)
+        daily, monthly = result.by_kind
+        assert (daily.kind, daily.done, daily.failed, daily.tokens_in) == ("daily", 2, 1, 6)
+        assert daily.last_at == start+timedelta(hours=3)
+        assert monthly.kind == "monthly"
+    finally:
+        db_session.rollback()
+
+
 def test_report_cursor_respects_period_kind_and_owner(client, admin_headers, second_user, db_session):
     from app.models import Report
 

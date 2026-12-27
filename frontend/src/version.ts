@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.28.2'
+export const APP_VERSION = '0.28.3'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.28.3',
+    date: '2026-12-27',
+    items: ['优化个人数据与总结用量统计，减少历史记录较多时的内存占用。']
+  },
   {
     version: '0.28.2',
     date: '2026-12-27',
