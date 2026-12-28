@@ -30,6 +30,77 @@ class JournalDeviceTest {
 
     private fun memory() = Room.inMemoryDatabaseBuilder(context, JournalDb::class.java).build()
 
+    // Older mock servers only handle full pages and the changes endpoint.
+    private fun legacyServer() = OkHttpClient.Builder().addInterceptor { chain ->
+        val req = chain.request()
+        if (req.url.encodedPath == "/api/entries/delta") {
+            check(req.method == "POST")
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                .code(404).message("Not Found").body("{}".toResponseBody()).build()
+        } else chain.proceed(req)
+    }
+
+    @Test fun cursorSyncUsesCurrentServerBeforeFullPage() = runBlocking {
+        val cursor = "a".repeat(32)
+        var probes = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val body = when (req.url.encodedPath) {
+                "/api/entries/delta" -> {
+                    check(req.method == "POST")
+                    probes++
+                    """{"full":true,"cursor":"$cursor"}"""
+                }
+                "/api/entries" -> """{"items":[$text],"total":1}"""
+                else -> error("Unexpected request: ${req.url.encodedPath}")
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val reader = JournalReader(context, -687, LumoApi(transport = client), "fixture", memory())
+        try {
+            assertEquals(2L, reader.refresh().single().story.id)
+            assertEquals(1, probes)
+        } finally { reader.close() }
+    }
+
+    @Test fun motionBudgetIsSharedByReaderAndWorkerButIsolatedByAccount() {
+        val library = MotionLibrary(context, -680)
+        val worker = MotionLibrary(context, -680)
+        val other = MotionLibrary(context, -681)
+        val photo = Photo(56, 3, 0, 12, 12)
+        val file = java.io.File.createTempFile("test-movie", ".mp4", context.cacheDir)
+        try {
+            library.changeBudget(32)
+            other.changeBudget(128)
+            assertEquals(32, worker.budgetMb)
+            assertEquals(128, other.budgetMb)
+            file.writeBytes(byteArrayOf(1, 2, 3, 4))
+            worker.store(photo, file)
+            assertTrue(library.cached(photo))
+            assertFalse(library.copyForPlayback(photo, file))
+            assertFalse(worker.cached(photo))
+            val fixture = InstrumentationRegistry.getInstrumentation().context.assets
+                .open("motion-fixture.mp4").use { it.readBytes() }
+            file.writeBytes(fixture)
+            worker.store(photo, file)
+            assertTrue(library.copyForPlayback(photo, file))
+            other.store(photo, file)
+            library.changeBudget(0)
+            assertFalse(worker.cached(photo))
+            worker.store(photo, file)
+            assertFalse(library.cached(photo))
+            assertTrue(other.cached(photo))
+            assertArrayEquals(fixture, file.readBytes())
+        } finally {
+            file.delete()
+            library.clear()
+            other.clear()
+            library.changeBudget(64)
+            other.changeBudget(64)
+        }
+    }
+
     @Test fun syncRequestUsesAuthenticatedPhotoPairs() {
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
@@ -444,7 +515,7 @@ class JournalDeviceTest {
         val calls = CopyOnWriteArrayList<String>()
         var unmetered = true
         var fail = true
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = legacyServer().addInterceptor { chain ->
             val req = chain.request()
             val reply = Response.Builder().request(req).protocol(Protocol.HTTP_1_1).message("OK")
             if (req.url.encodedPath == "/api/entries") {
@@ -496,7 +567,7 @@ class JournalDeviceTest {
         val stamp = "a".repeat(64)
         val original = JSONObject(text).put("sync_stamp",stamp)
         var calls = 0
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = legacyServer().addInterceptor { chain ->
             val req = chain.request()
             val json = if (calls++ == 0) {
                 check(req.method == "GET")
@@ -552,7 +623,7 @@ class JournalDeviceTest {
 
     @Test fun interruptedSyncRetainsEntriesAndPhotosUntilRecovery() = runBlocking {
         var stage = 0
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = legacyServer().addInterceptor { chain ->
             val req = chain.request()
             val body = when {
                 req.url.encodedPath.contains("/media/") -> byteArrayOf(1,2).toResponseBody("image/jpeg".toMediaType())
@@ -725,7 +796,7 @@ class JournalDeviceTest {
             Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888).apply { eraseColor(0xff357a6a.toInt()) }
                 .compress(Bitmap.CompressFormat.PNG, 100, this)
         }.toByteArray()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = legacyServer().addInterceptor { chain ->
             val req = chain.request()
             val body = when (req.url.encodedPath) {
                 "/api/entries" -> """{"items":[$located,$plain],"total":2}""".toResponseBody()
@@ -1059,7 +1130,7 @@ class JournalDeviceTest {
         val queue = Outbox(context, -116, tasks.pending()) { _,_,_ -> }
         val original = parseEntry(JSONObject(item)).entry
         PhotoOrders(context,-116).save(1,listOf(8,9))
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = legacyServer().addInterceptor { chain ->
             val req = chain.request()
             val path = req.url.encodedPath
             val json = when (path) {
@@ -1125,7 +1196,7 @@ class JournalDeviceTest {
 
     @Test fun profileNicknameResetAndPasswordConfirmation() {
         val calls = CopyOnWriteArrayList<String>()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = legacyServer().addInterceptor { chain ->
             val req = chain.request()
             check(req.header("Authorization") == "Bearer fixture")
             val path = req.url.encodedPath
@@ -1191,7 +1262,7 @@ class JournalDeviceTest {
         val deleted = java.util.concurrent.atomic.AtomicBoolean(false)
         val db = memory()
         val calls = CopyOnWriteArrayList<String>()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = legacyServer().addInterceptor { chain ->
             val req = chain.request()
             val path = req.url.encodedPath
             val auth = req.header("Authorization")
@@ -1208,7 +1279,7 @@ class JournalDeviceTest {
                     if (JSONObject(body).getString("password") == "pass") deleted.set(true) else code = 403
                     """{"id":2,"status":"deleted"}"""
                 }
-                "/api/auth/me" -> if (auth == "Bearer admin") """{"role":"admin","is_active":true}"""
+                "/api/auth/me" -> if (auth == "Bearer admin") """{"id":88,"role":"admin","is_active":true}"""
                     else accountJson
                 "/api/auth/login" -> """{"access_token":"admin"}"""
                 "/api/admin/entries" -> if (deleted.get()) {
@@ -1273,7 +1344,7 @@ class JournalDeviceTest {
         val hidden = java.util.concurrent.atomic.AtomicBoolean(false)
         val calls = CopyOnWriteArrayList<String>()
         val db = memory()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = legacyServer().addInterceptor { chain ->
             val request = chain.request()
             val path = request.url.encodedPath
             check(request.header("Authorization") == "Bearer fixture")
@@ -1346,7 +1417,7 @@ class JournalDeviceTest {
 
     @Test fun summaryHistoryAndPreferencesStayOnAccount() {
         val calls = CopyOnWriteArrayList<String>()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = legacyServer().addInterceptor { chain ->
             val req = chain.request()
             check(req.header("Authorization") == "Bearer fixture")
             calls.add(req.method + " " + req.url.encodedPath)
@@ -1644,7 +1715,7 @@ class JournalDeviceTest {
 
     @Test fun pullRefreshKeepsCollapsedMonthAndActiveWall() {
         val requests = java.util.concurrent.atomic.AtomicInteger()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = legacyServer().addInterceptor { chain ->
             val request = chain.request()
             val body = if (request.url.encodedPath == "/api/entries") {
                 requests.incrementAndGet()
@@ -1683,7 +1754,7 @@ class JournalDeviceTest {
             BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher_foreground)
                 .compress(Bitmap.CompressFormat.PNG, 100, this)
         }.toByteArray()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = legacyServer().addInterceptor { chain ->
             val request = chain.request()
             val path = request.url.encodedPath
             val body = when (path) {

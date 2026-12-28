@@ -5,6 +5,25 @@ import org.junit.Test
 import java.io.File
 
 class MotionTest {
+    @Test fun extendedSizeAndTruncatedMovie() {
+        val source = File.createTempFile("extended", ".jpg")
+        val movie = File("src/androidTest/assets/motion-fixture.mp4").readBytes()
+        val jpeg = byteArrayOf(-1, -40, -1, -39)
+        val size = java.nio.ByteBuffer.wrap(movie).int
+        val extended = java.nio.ByteBuffer.allocate(16).putInt(1).putInt(0x66747970)
+            .putLong(size + 8L).array() + movie.copyOfRange(8, movie.size)
+        try {
+            source.writeBytes(movie)
+            assertTrue(playableContainer(source))
+            source.writeBytes(jpeg + extended)
+            assertEquals(4L, motionOffset(source))
+            source.writeBytes(jpeg + extended.copyOf(24))
+            assertNull(motionOffset(source))
+            source.writeBytes(movie.copyOf(32))
+            assertFalse(playableContainer(source))
+        } finally { source.delete() }
+    }
+
     @Test fun vendorTrailerBeforeRealMp4() {
         val photo = File.createTempFile("camera", ".jpg")
         try {

@@ -63,6 +63,9 @@ private fun RandomAccessFile.completeMovie(offset: Long): Boolean {
     return false
 }
 
+internal fun playableContainer(file: File): Boolean =
+    RandomAccessFile(file, "r").use { it.completeMovie(0) }
+
 // Keep JPEG (including gain map) byte-for-byte. The movie starts at its ISO BMFF ftyp box.
 internal fun motionOffset(file: File): Long? = RandomAccessFile(file, "r").use { input ->
     if (input.length() < 20 || input.readUnsignedShort() != 0xffd8) return null
@@ -81,6 +84,11 @@ internal fun motionOffset(file: File): Long? = RandomAccessFile(file, "r").use {
             if (offset < 2) continue
             input.seek(offset)
             val size = input.readInt()
+            if (size == 1) {
+                // ISO BMFF extended-size ftyp. Require a complete movie, even next to EOI.
+                if (jpegEnd && input.completeMovie(offset)) return offset
+                continue
+            }
             if (size !in 16..4096 || offset + size >= input.length()) continue
             if (jpegEnd && input.completeMovie(offset)) return offset
             // Some exporters align the video to a block boundary with zero padding.

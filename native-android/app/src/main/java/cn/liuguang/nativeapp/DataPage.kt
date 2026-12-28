@@ -47,6 +47,8 @@ internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Un
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var confirmClips by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+    var budget by remember(reader) { mutableIntStateOf(reader.motion.budgetMb) }
     val lastSync by produceState<String?>(null, reader) { value = reader.motion.lastSync() }
     var status by remember { mutableStateOf("") }
     fun read(clear: Boolean) {
@@ -84,6 +86,31 @@ internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Un
         text = { Text("重新联网加载前，离线时将看不到这些缩略图。记录、原图、照片顺序、草稿和待同步文件都会保留。") },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
         confirmButton = { TextButton({ confirm = false; read(true) }) { Text("确认清除") } })
+    if (choosing) AlertDialog(onDismissRequest = { choosing = false },
+        title = { Text("实况缓存上限") },
+        text = {
+            Column {
+                Text("调低后立即清理较久未播放的片段。关闭将清空缓存，仅支持联网播放。原图、草稿和待发文件不受影响。")
+                for (mb in MotionLibrary.budgets) {
+                    TextButton(onClick = {
+                        choosing = false
+                        busy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { reader.motion.changeBudget(mb) }
+                                usage = reader.storage()
+                                status = if (mb == 0) "已关闭实况缓存" else "实况缓存上限已调整为 $mb MB"
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { status = "缓存调整未完成，请重新统计后重试" }
+                            finally { budget = reader.motion.budgetMb; busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text((if (mb == 0) "关闭并清空" else "$mb MB") + if (mb == budget) " · 当前" else "")
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ choosing = false }) { Text("取消") } })
     if (confirmClips) AlertDialog(onDismissRequest = { confirmClips = false },
         title = { Text("清除实况缓存？") },
         text = { Text("只清除当前账号已播放的本机片段。联网后可重新播放，服务器原图和草稿不受影响。") },
@@ -107,7 +134,7 @@ internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Un
             lastSync?.let { Text("上次完整同步  $it",style = MaterialTheme.typography.bodySmall) }
             usage?.let { data ->
                 for ((label, size) in listOf("缩略图 · ${data.count} 张" to data.thumbnails,
-                    "实况缓存 · 上限 64 MB" to data.clips,
+                    (if (budget == 0) "实况缓存 · 已关闭" else "实况缓存 · 上限 $budget MB") to data.clips,
                     "草稿文件" to data.drafts, "待同步文件" to data.queued)) {
                     Row {
                         Text(label, Modifier.weight(1f))
@@ -119,6 +146,7 @@ internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Un
                 OutlinedButton({ confirm = true }, enabled = !busy && (usage?.count ?: 0) > 0) { Text("清除缩略图") }
                 TextButton({ read(false) }, enabled = !busy) { Text("重新统计") }
             }
+            OutlinedButton({ choosing = true }, enabled = !busy) { Text("调整实况缓存上限") }
             if ((usage?.clips ?: 0L) > 0L) OutlinedButton({ confirmClips = true }, enabled = !busy) { Text("清除实况缓存") }
             Text("仅统计以上内容，不含数据库空闲空间和已存入相册的照片。", style = MaterialTheme.typography.bodySmall)
         }

@@ -185,7 +185,7 @@ internal fun DetailPage(
                     if (bytes != null) AsyncImage(bytes, null, reader.images,
                         Modifier.matchParentSize(), contentScale = ContentScale.Fit)
                     else if (offline) Text("此照片尚未缓存", color = colors.onSurfaceVariant)
-                    if (signed != null) LargePhoto(reader, photo, signed, false, "查看照片 ${i+1}")
+                    if (signed != null) LargePhoto(reader, photo, signed, false, "查看照片 ${i+1}", showPreview = false)
                     MotionBadge(reader,photo,crop=false,offline=offline,signed=signed)
                 }
             }
@@ -197,12 +197,12 @@ internal fun DetailPage(
 }
 
 @Composable
-internal fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, original: Boolean, label: String) {
+internal fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, original: Boolean, label: String, showPreview: Boolean = true) {
     val context = LocalContext.current
-    var retry by remember { mutableIntStateOf(0) }
-    var failed by remember(urls, original, retry) { mutableStateOf(false) }
-    var loading by remember(urls, original, retry) { mutableStateOf(true) }
-    val request = remember(urls, original, retry) {
+    var retry by remember(photo.id) { mutableIntStateOf(0) }
+    var failed by remember(photo.id, urls, original, retry) { mutableStateOf(false) }
+    var loading by remember(photo.id, urls, original, retry) { mutableStateOf(true) }
+    val request = remember(photo.id, urls, original, retry) {
         val url = runCatching { reader.imageUrl(photo, urls, original) }.getOrNull()
         ImageRequest.Builder(context).data(url).apply {
             if (original) {
@@ -212,12 +212,20 @@ internal fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, origin
         }.build()
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (!failed) key(retry) {
+        if (showPreview && loading) key(photo.id) {
+            val preview by produceState<ByteArray?>(null, reader, photo.id) {
+                value = reader.cachedThumbnail(photo.id)
+            }
+            preview?.let {
+                AsyncImage(it, null, reader.images, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
+        }
+        if (!failed) key(photo.id, retry) {
             AsyncImage(request, label, reader.images, Modifier.fillMaxSize(),
                 onSuccess = { loading = false }, onError = { failed = true }, contentScale = ContentScale.Fit)
         }
         if (failed) FilledTonalButton({ retry++ }) { Text("加载失败，点此重试") }
-        else if (loading) CircularProgressIndicator(Modifier.size(26.dp))
+        else if (loading) CircularProgressIndicator(Modifier.align(Alignment.BottomCenter).padding(12.dp).size(24.dp))
     }
 }
 

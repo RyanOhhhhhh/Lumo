@@ -81,13 +81,13 @@ internal fun InlineClip(file: File, play: InlinePlayback, crop: Boolean, loop: B
                     mp.setDataSource(file.path)
                     mp.setOnErrorListener { p,_,_ -> if (p == active) fail(); true }
                     mp.setOnPreparedListener { p ->
-                        if (active == p) {
+                        if (active == p) try {
                             resize(p)
                             p.isLooping = loop
                             p.setVolume(0f,0f)
                             player = p
                             p.start()
-                        }
+                        } catch (_: IllegalStateException) { fail() }
                     }
                     mp.setOnInfoListener { p,what,_ ->
                         if (active == p && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {

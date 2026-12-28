@@ -51,7 +51,7 @@ internal fun MotionLayer(play: InlinePlayback,photoId: Photo?,library: MotionLib
                 if (library == null || photoId == null) return@withContext false
                 val tmp = File.createTempFile("motion-", ".mp4", context.cacheDir)
                 target = tmp
-                if (library.copyCached(photoId,tmp)) true else {
+                if (library.copyForPlayback(photoId,tmp)) true else {
                     tmp.delete()
                     target = null
                     false
@@ -69,7 +69,10 @@ internal fun MotionLayer(play: InlinePlayback,photoId: Photo?,library: MotionLib
                     clip.outputStream().use { output -> stream.copyTo(output) }
                 }
                 ensureActive()
-                if (photoId != null && library != null) runCatching { library.store(photoId,clip) }
+                if (photoId != null && library != null) runCatching {
+                    if (playableContainer(clip)) library.store(photoId,clip)
+                    else library.mark(photoId.storyId, photoId.id)
+                }
             }
             if (target == null) {
                 if (photoId != null && library != null) library.recordCheck(photoId,false)

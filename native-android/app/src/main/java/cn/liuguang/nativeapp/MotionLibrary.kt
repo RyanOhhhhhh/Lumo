@@ -19,11 +19,37 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.*
 
-internal class MotionLibrary(context: Context, user: Long, private val limit: Long = 64L * 1024 * 1024) {
+internal class MotionLibrary(context: Context, user: Long, private val fixedLimit: Long? = null) {
     private val prefs = context.getSharedPreferences("$HOST-$user-motion", 0)
     private val dir = context.cacheDir.resolve("$HOST-$user-motion")
     private fun key(photo: Photo) = "${photo.storyId}-${photo.id}"
     private fun clip(photo: Photo) = dir.resolve(key(photo) + ".mp4")
+
+    // Readers and upload workers can own separate library instances for the same account.
+    companion object {
+        private val filesLock = Any()
+        val budgets = listOf(0, 32, 64, 128, 256)
+    }
+    val budgetMb get() = prefs.getInt("budgetMb", 64).takeIf { it in budgets } ?: 64
+    private val limit get() = fixedLimit ?: budgetMb.toLong() * 1024 * 1024
+
+    fun changeBudget(mb: Int) = synchronized(filesLock) {
+        require(mb in budgets)
+        check(prefs.edit().putInt("budgetMb", mb).commit())
+        trim()
+        check(clips().sumOf { it.length() } <= limit)
+    }
+
+    private fun trim() {
+        val items = clips()
+        var total = items.sumOf { it.length() }
+        val cap = limit
+        for (file in items.sortedBy { it.lastModified() }) {
+            if (total <= cap && cap > 0) break
+            val bytes = file.length()
+            if (file.delete()) total -= bytes
+        }
+    }
 
     var auto: Boolean
         get() = prefs.getBoolean("auto",false)
@@ -78,22 +104,29 @@ internal class MotionLibrary(context: Context, user: Long, private val limit: Lo
         }
     }
 
-    fun cached(photo: Photo) = clip(photo).isFile
+    fun cached(photo: Photo) = clip(photo).length() > 0
     fun clips() = dir.listFiles()?.filter { it.extension == "mp4" }.orEmpty()
-    @Synchronized fun clear() {
+    fun clear(): Unit = synchronized(filesLock) {
         for (file in clips()) check(file.delete() || !file.exists())
     }
-    @Synchronized fun prune(ids: Set<String>) {
+    fun prune(ids: Set<String>): Unit = synchronized(filesLock) {
         for (file in clips()) if (file.nameWithoutExtension !in ids) file.delete()
     }
-    @Synchronized fun copyCached(photo: Photo, target: File): Boolean {
+    fun copyCached(photo: Photo, target: File): Boolean = synchronized(filesLock) {
         val source = clip(photo)
-        if (!source.isFile) return false
+        if (!source.isFile || source.length() !in 1..limit) return false
         source.copyTo(target, overwrite = true)
         source.setLastModified(System.currentTimeMillis())
         return true
     }
-    @Synchronized fun store(photo: Photo, source: File) {
+    fun copyForPlayback(photo: Photo, target: File): Boolean = synchronized(filesLock) {
+        if (!copyCached(photo, target)) return false
+        if (playableContainer(target)) return true
+        clip(photo).delete()
+        false
+    }
+
+    fun store(photo: Photo, source: File): Unit = synchronized(filesLock) {
         mark(photo.storyId, photo.id)
         if (source.length() !in 1..limit) return
         dir.mkdirs()
@@ -101,13 +134,7 @@ internal class MotionLibrary(context: Context, user: Long, private val limit: Lo
         try {
             source.copyTo(temp, overwrite = true)
             check(temp.renameTo(clip(photo)))
-            val items = clips()
-            var total = items.sumOf { it.length() }
-            for (file in items.sortedBy { it.lastModified() }) {
-                if (total <= limit) break
-                val bytes = file.length()
-                if (file.delete()) total -= bytes
-            }
+            trim()
         } finally { temp.delete() }
     }
 }
