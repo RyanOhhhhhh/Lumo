@@ -900,9 +900,11 @@ class JournalDeviceTest {
             compose.onNodeWithText("下一记录日").performScrollTo().performClick()
             compose.onNodeWithText("历年这天").performScrollTo().performClick()
             compose.onNodeWithText("2 个年份 · 2 条记录 · 4 张照片").assertExists()
-            compose.onNodeWithText("随机回看").performClick()
-            compose.onNodeWithText("再看一条").performClick()
-            compose.onNodeWithText("足迹回顾").performClick()
+            compose.onNodeWithText("拆开盲盒").performScrollTo().performClick()
+            val first = compose.runOnIdle { requireNotNull(state.surprise) }
+            compose.onNodeWithText("再抽一条").performScrollTo().performClick()
+            compose.runOnIdle { assertNotEquals(first,requireNotNull(state.surprise)) }
+            compose.onNodeWithText("足迹回顾").performScrollTo().performClick()
             compose.onNodeWithText("旧桥").assertExists()
             compose.onNodeWithText("在地图看").performClick()
             compose.onNodeWithText("按日回看").performClick()
@@ -1592,6 +1594,34 @@ class JournalDeviceTest {
         compose.onNodeWithText("+ 旅行").performClick()
         compose.runOnIdle { assertEquals(listOf("旅行"),store.rows[2L]?.tags) }
         prefs.edit().clear().apply()
+    }
+
+    @Test fun milestonePickerAndRemovalPreserveOtherMarks() {
+        val uid = -40561L
+        val prefs = context.getSharedPreferences("$HOST-$uid-organize",0)
+        prefs.edit().clear().apply()
+        val reader = JournalReader(context,uid,LumoApi(),"fixture",memory())
+        val row = parseEntry(JSONObject(text)).entry
+        val id = row.story.id
+        val state = MemoryState().apply { show(4) }
+        try {
+            reader.organizer.change(setOf(id),"starred",true)
+            reader.organizer.change(setOf(id),"tags",true,"毕业")
+            compose.setContent { LumoTheme { MemoryPage(state,listOf(row),reader,0,true) {} } }
+            fun tap(label: String) = compose.onNodeWithText(label).performClick()
+            tap("添加时刻")
+            tap("风小了，走路回家。")
+            tap("加入 1 条")
+            compose.onNodeWithText("#毕业").assertExists()
+            compose.runOnIdle { assertTrue(Organizer(context,uid).rows.getValue(id).isMilestone) }
+            tap("移出")
+            tap("确认移出")
+            compose.runOnIdle {
+                assertEquals(Marks(starred=true,tags=listOf("毕业")),Organizer(context,uid).rows[id])
+            }
+            tap("添加时刻")
+            compose.onNodeWithText("风小了，走路回家。").assertExists()
+        } finally { reader.close(); prefs.edit().clear().apply() }
     }
 
     @Test fun organizeBatchAndRestore() {

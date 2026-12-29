@@ -104,6 +104,7 @@ internal class MemoryState {
     var footprintPeriod by mutableStateOf(FootprintPeriod())
     var mapVisible by mutableStateOf(false)
     val trips = LazyListState()
+    val milestones = MilestoneState()
     fun visit(day: LocalDate) {
         date = day
         show(0)
@@ -122,9 +123,9 @@ internal class MemoryState {
 
 @Composable
 internal fun MemoryLinks(state: MemoryState) {
-    Row(Modifier.fillMaxWidth().widthIn(max = 660.dp).padding(horizontal = 12.dp),
+    Row(Modifier.widthIn(max = 660.dp).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly) {
-        listOf("日历","那年今日","年度统计","足迹回顾").forEachIndexed { index, label ->
+        listOf(0 to "日历",1 to "那年今日",4 to "大事记",2 to "年度统计",3 to "足迹回顾").forEach { (index,label) ->
             TextButton({ if (index == 1) state.onThisDay(null) else state.show(index) },
                 contentPadding=PaddingValues(horizontal=5.dp), colors = ButtonDefaults.textButtonColors(
                 containerColor = if (state.section == index) MaterialTheme.colorScheme.primary.copy(.1f)
@@ -173,6 +174,10 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
             if (offline) Text("仅本机缓存", Modifier.padding(end = 14.dp), fontSize = 12.sp)
         }
         MemoryLinks(state)
+        if (state.section == 4) {
+            MilestonePage(state.milestones,entries,reader,revision,open)
+            return@Column
+        }
         if (state.section == 3) {
             FootprintReview(state,entries,reader,revision,offline,open)
             return@Column

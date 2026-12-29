@@ -52,14 +52,18 @@ internal fun OrganizeDialog(store: Organizer, ids: Set<Long>, visible: List<Entr
                 TextButton({ applyChange("pinned",!pinned) }) { Text(if (pinned) "取消置顶" else "置顶记录") }
                 TextButton({ applyChange("starred",!starred) }) { Text(if (starred) "取消收藏" else "收藏记录") }
             }
+            val marked = marks.all { it.isMilestone }
+            FilledTonalButton({ applyChange("tags",!marked,MILESTONE) }) {
+                Text(if (marked) "移出人生大事记" else "加入人生大事记")
+            }
             OutlinedTextField(input,{ input = it; error = false },singleLine = true,isError = error,
                 label = { Text("新标签") }, supportingText = {
                     Text(if (error) "请检查字符和标签数量" else "每条最多 20 个标签，每个最多 24 字")
                 })
-            val tags = marks.flatMap { it.tags }.distinct()
+            val tags = marks.flatMap { it.tags }.distinct() - MILESTONE
             val suggestions = remember(visible,store.rows,ids) {
                 visible.flatMap { store.rows[it.story.id]?.tags.orEmpty() }.distinct()
-                    .filter { tag -> marks.any { tag !in it.tags } }
+                    .filter { tag -> tag != MILESTONE && marks.any { tag !in it.tags } }
             }
             if (suggestions.isNotEmpty()) {
                 Text("点选已有标签添加到所选记录",style = MaterialTheme.typography.labelMedium)
