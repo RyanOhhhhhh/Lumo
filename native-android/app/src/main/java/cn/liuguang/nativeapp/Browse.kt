@@ -12,8 +12,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -295,13 +293,7 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
         fun fit() = camera.fit(pins, max(w-90, 1.0), max(h-130, 1.0))
         LaunchedEffect(camera) { if (camera.zoom == 0.0) fit() }
         val density = LocalDensity.current.density
-        var frame by remember(camera) { mutableStateOf(camera.frame()) }
-        LaunchedEffect(camera) {
-            snapshotFlow { camera.frame() }.collectLatest {
-                if (frame.zoom > 0) delay(85)
-                frame = it
-            }
-        }
+        val frame by mapViewport(camera)
         var failed by remember(frame, offline) { mutableStateOf(false) }
         Box(Modifier.fillMaxSize().pointerInput(camera, w, h) {
             detectTransformGestures { center, pan, scale, _ ->

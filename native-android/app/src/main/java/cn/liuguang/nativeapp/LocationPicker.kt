@@ -15,8 +15,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.log2
 
 @Composable
@@ -30,10 +28,7 @@ internal fun LocationPicker(reader: JournalReader, initial: Point?, close: () ->
         }
     }
     var touched by remember { mutableStateOf(initial != null) }
-    var frame by remember { mutableStateOf(camera.frame()) }
-    LaunchedEffect(camera) {
-        snapshotFlow { camera.frame() }.collectLatest { delay(90); frame = it }
-    }
+    val frame by mapViewport(camera)
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
