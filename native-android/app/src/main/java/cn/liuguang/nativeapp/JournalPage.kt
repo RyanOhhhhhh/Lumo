@@ -191,7 +191,11 @@ internal fun JournalPage(
             profile = false
             selection = null
             tab = 0
-            memories.surprise = widgetEntry(entries, LocalDate.now())?.story?.id
+            memories.book = null
+            memories.anniversaryDate = null
+            memories.theme = MemoryTheme.ANY
+            memories.surprise = if (context.daily().getLong("widget",0L) == home.member.id)
+                widgetEntry(entries, LocalDate.now())?.story?.id else null
             memories.show(1)
             consumed()
         }

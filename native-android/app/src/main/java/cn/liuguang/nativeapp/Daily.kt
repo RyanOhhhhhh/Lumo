@@ -92,6 +92,7 @@ class MemoryWidget : AppWidgetProvider() {
                 views.setImageViewResource(R.id.memory_photo,R.mipmap.ic_launcher_foreground)
                 views.setTextViewText(R.id.memory_caption, context.getString(R.string.widget_name))
             }
+            views.setOnClickPendingIntent(R.id.widget_write, context.action(QUICK_NOTE))
             views.setOnClickPendingIntent(R.id.memory_surface, context.action(MEMORIES))
             AppWidgetManager.getInstance(context).updateAppWidget(ComponentName(context, MemoryWidget::class.java),views)
         }

@@ -47,13 +47,34 @@ internal class YearReview(entries: List<Entry>, val year: Int) {
     }
 }
 
+internal enum class MemoryTheme(val title: String) {
+    ANY("随心抽"), JOY("好心情"), PLACE("去过的地方"), PHOTO("有照片"), NOTE("纯文字");
+
+    fun accepts(entry: Entry) = when (this) {
+        ANY -> true
+        JOY -> entry.story.mood in joyful
+        PLACE -> !entry.story.place.isNullOrBlank() || (entry.story.lat != null && entry.story.lng != null)
+        PHOTO -> entry.photos.isNotEmpty()
+        NOTE -> entry.photos.isEmpty()
+    }
+    companion object {
+        private val joyful = setOf("happy","content","excited","surprised")
+    }
+}
+
 internal class MemoryState {
     var book by mutableStateOf<Book?>(null)
     var section by mutableIntStateOf(-1)
     var date by mutableStateOf(LocalDate.now())
     var year by mutableIntStateOf(date.year)
     var surprise by mutableStateOf<Long?>(null)
-    val deck = MemoryDeck()
+    var theme by mutableStateOf(MemoryTheme.ANY)
+    private val decks = MemoryTheme.entries.associateWith { MemoryDeck() }
+    fun draw(pool: List<Entry>) {
+        if (pool.isEmpty()) return
+        anniversaryDate = null
+        surprise = decks.getValue(theme).next(pool.map { it.story.id }, surprise)
+    }
     var anniversaryDate by mutableStateOf<LocalDate?>(null)
     var footprintPeriod by mutableStateOf(FootprintPeriod())
     var mapVisible by mutableStateOf(false)
@@ -110,6 +131,7 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
         (1..month.lengthOfMonth()).flatMap { byDay[month.atDay(it)].orEmpty() }
     } }
     val earlier by remember(entries, today) { lazy { entries.filter { it.localTime.toLocalDate() < today } } }
+    val pool by remember(entries,today,state.theme) { lazy { earlier.filter(state.theme::accepts) } }
     val surprise = remember(entries, today, state.surprise) { state.surprise?.let { id -> earlier.firstOrNull { it.story.id == id } } }
     val matches = when (state.section) {
         0 -> byDay[date].orEmpty()
@@ -208,12 +230,32 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                         if (matches.isEmpty()) Text(if (anchor == null) "往年的今天还没有记录。" else "历年的这一天还没有记录。")
                         else if (surprise == null) Text("${matches.map { it.localTime.year }.distinct().size} 个年份 · ${matches.size} 条记录 · ${matches.sumOf { it.photos.size }} 张照片")
                         else Text("距今 ${java.time.temporal.ChronoUnit.DAYS.between(surprise.localTime.toLocalDate(),today)} 天")
-                        Row(verticalAlignment=Alignment.CenterVertically) {
-                            if (earlier.isNotEmpty()) FilledTonalButton({
-                                state.surprise = state.deck.next(earlier.map { it.story.id },state.surprise)
-                            }) { Text(if (surprise == null) "随机回看" else "再看一条") }
-                            if (surprise != null || anchor != null) TextButton({ state.onThisDay(null) }) { Text("回到那年今日") }
+                        if (earlier.isNotEmpty()) {
+                            HorizontalDivider()
+                            Text("回忆盲盒",style=MaterialTheme.typography.titleMedium)
+                            Row(Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                MemoryTheme.entries.forEach { theme ->
+                                    FilterChip(selected = state.theme == theme, onClick = {
+                                        if (state.theme != theme) {
+                                            state.theme = theme
+                                            state.surprise = null
+                                        }
+                                    }, label = { Text(theme.title) })
+                                }
+                            }
+                            Text(when (pool.size) {
+                                0 -> "这个主题还没有往日记录，换一个试试。"
+                                1 -> "这个主题只有一条往日记录。"
+                                else -> "${pool.size} 条往日记录 · 一轮内不重复"
+                            }, style=MaterialTheme.typography.bodySmall)
+                            FilledTonalButton({ state.draw(pool) },
+                                enabled = pool.size > 1 || (pool.size == 1 && pool.first() != surprise)) {
+                                Text(if (surprise == null) "拆开盲盒" else if (pool.size == 1) "已看完" else "再抽一条")
+                            }
                         }
+                        if (surprise != null || anchor != null)
+                            TextButton({ state.onThisDay(null) }) { Text("回到那年今日") }
                     }
                 }
                 2 -> item {
@@ -255,7 +297,10 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                         TextButton({ state.visit(day) }) { Text("看当天") }
                     }
                 }
-                StoryCard(entry, reader, revision, Modifier.fillMaxWidth()) { open(entry) }
+                StoryCard(entry, reader, revision, Modifier.fillMaxWidth().then(
+                    if (state.section == 1 && surprise != null && LocalDisplay.current.motion)
+                        Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(320))
+                    else Modifier)) { open(entry) }
             }
         }
     }

@@ -20,6 +20,9 @@ import java.time.MonthDay
 // Select in one pass, without allocating a second full list of old entries.
 internal fun dailyHighlight(entries: List<Entry>, today: LocalDate): Entry? {
     var birthday: Entry? = null
+    var milestone: Entry? = null
+    val hundred = today.minusDays(100)
+    val thousand = today.minusDays(1000)
     var photo: Entry? = null
     var note: Entry? = null
     val seed = today.toEpochDay()
@@ -32,11 +35,13 @@ internal fun dailyHighlight(entries: List<Entry>, today: LocalDate): Entry? {
             if (entry.photos.isNotEmpty()) return entry
             if (birthday == null) birthday = entry
         }
+        if ((date == hundred || date == thousand) &&
+            (milestone == null || milestone.photos.isEmpty() && entry.photos.isNotEmpty())) milestone = entry
         val score = java.lang.Long.rotateLeft((entry.story.id xor seed) * -7046029254386353131L, 23)
         if (entry.photos.isNotEmpty() && score < bestPhoto) { photo = entry; bestPhoto = score }
         if (score < bestNote) { note = entry; bestNote = score }
     }
-    return birthday ?: photo ?: note
+    return birthday ?: milestone ?: photo ?: note
 }
 
 @Composable
@@ -95,7 +100,7 @@ internal fun YearHeatmap(review: YearReview) {
 internal fun HomeMemory(entry: Entry, reader: JournalReader, revision: Int, open: () -> Unit) {
     val date = entry.localTime.toLocalDate()
     val today = LocalDate.now()
-    val anniversary = MonthDay.from(date) == MonthDay.from(today)
+    val elapsed = today.toEpochDay() - date.toEpochDay()
     val colors = MaterialTheme.colorScheme
     val photo = entry.photos.firstOrNull()
     Surface(onClick = open, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -107,7 +112,11 @@ internal fun HomeMemory(entry: Entry, reader: JournalReader, revision: Int, open
                     Cover(photo,reader,revision,"回忆封面")
                 }
                 Column(Modifier.padding(start=12.dp,end=6.dp).weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    Text(if (anniversary) "${today.year - date.year} 年前的今天" else "往日拾光",
+                    Text(when {
+                        MonthDay.from(date) == MonthDay.from(today) -> "${today.year - date.year} 年前的今天"
+                        elapsed == 100L || elapsed == 1000L -> "$elapsed 天前的今天"
+                        else -> "往日拾光"
+                    },
                         color=colors.onSecondaryContainer,fontWeight=FontWeight.Bold,fontSize=18.sp)
                     Text("${date.year} 年 ${date.monthValue} 月 ${date.dayOfMonth} 日",fontSize=13.sp,
                         color=colors.onSecondaryContainer)

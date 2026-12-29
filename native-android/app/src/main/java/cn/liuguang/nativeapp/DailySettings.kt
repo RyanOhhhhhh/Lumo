@@ -56,7 +56,7 @@ internal fun DailySettings(owner: Long, back: () -> Unit) {
         }
         ToolCard {
             Text("桌面回忆", style = MaterialTheme.typography.titleMedium)
-            Text("优先展示往年今天的照片，否则每天从以前的记录选一张。仅使用已缓存的缩略图。")
+            Text("优先展示往年今天的照片，否则每天从以前的记录选一张。仅使用已缓存的缩略图。点右上角「记一笔」可直接进入编辑，关闭照片展示后仍可使用。")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("允许展示本账号照片", Modifier.weight(1f))
                 Switch(widget && !privacy, { on ->

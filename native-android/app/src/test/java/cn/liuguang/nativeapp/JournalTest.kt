@@ -76,6 +76,32 @@ class JournalTest {
     private fun reply(json: String) = server.enqueue(MockResponse().setBody(json))
     @After fun stop() = server.shutdown()
 
+    @Test fun milestonesPreferAnniversariesAndSkipToday() {
+        val today = java.time.LocalDate.of(2026,12,29)
+        val story = parseEntry(JSONObject(row)).entry.story
+        fun entry(days: Long) = Entry(story.copy(id=days,happenedAt=today.minusDays(days).toString()+"T04:00:00",
+            mood="happy",place=null,lat=null,lng=null),emptyList())
+        val note = entry(100)
+        val photo = entry(2).copy(photos=listOf(Photo(2,2,0,50,50)))
+        assertNull(dailyHighlight(listOf(entry(0),entry(-1)),today))
+        assertEquals(note,dailyHighlight(listOf(photo,note),today))
+        assertEquals(entry(1000),dailyHighlight(listOf(photo,entry(1000)),today))
+        assertEquals(entry(365),dailyHighlight(listOf(note,entry(365)),today))
+        assertTrue(MemoryTheme.NOTE.accepts(note))
+        assertTrue(MemoryTheme.JOY.accepts(note))
+        assertFalse(MemoryTheme.PLACE.accepts(note))
+        assertTrue(MemoryTheme.PHOTO.accepts(photo))
+        assertFalse(MemoryTheme.NOTE.accepts(photo))
+        val state = MemoryState()
+        state.draw(listOf(note,photo))
+        val first = state.surprise
+        state.theme = MemoryTheme.PHOTO
+        state.draw(listOf(photo))
+        state.theme = MemoryTheme.ANY
+        state.draw(listOf(note,photo))
+        assertNotEquals(first,state.surprise)
+    }
+
     @Test fun memoriesCountDistinctDatesAndOnlyEarlierAnniversaries() {
         val story = parseEntry(JSONObject(row)).entry.story
         fun day(id: Long, date: String) = Entry(story.copy(id = id, happenedAt = date + "T04:00:00"),
