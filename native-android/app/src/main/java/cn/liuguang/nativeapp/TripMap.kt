@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -15,7 +16,8 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-internal data class TripFilter(val day: LocalDate? = null, val place: String? = null)
+internal data class TripFilter(val day: LocalDate? = null, val place: String? = null,
+    val province: String? = null, val city: String? = null)
 
 internal fun Pin.placeName() = entry.story.place?.trim()?.takeIf { it.isNotEmpty() }
     ?: java.lang.String.format(java.util.Locale.US,"%.4f, %.4f",entry.story.lat,entry.story.lng)
@@ -27,6 +29,8 @@ internal fun tripPins(pins: List<Pin>, filter: TripFilter): List<Pin> = when {
     filter.day != null -> pins.filter { it.entry.localTime.toLocalDate() == filter.day }
         .sortedWith(compareBy<Pin> { it.entry.localTime.minusMinutes(it.entry.story.offset.toLong()) }
             .thenBy { it.entry.story.id })
+    filter.province != null -> pins.filter { region(it.entry.story.place).first == filter.province }
+    filter.city != null -> pins.filter { region(it.entry.story.place).second == filter.city }
     filter.place != null -> pins.filter { it.placeName() == filter.place }
     else -> pins
 }
@@ -43,7 +47,10 @@ internal fun TripMap(all: List<Pin>, pins: List<Pin>, period: FootprintPeriod, c
     val active = filter != TripFilter()
     androidx.activity.compose.BackHandler(active && !itinerary && !choosing) { reset() }
     if (active && (shown.isEmpty() || filter.day != null && shown.size < 2)) LaunchedEffect(filter) { reset() }
-    FootprintTools(all,pins,period,{ choosing = true },{ camera.filter = TripFilter(place = it) },update)
+    var fog by rememberSaveable { mutableStateOf(false) }
+    FootprintTools(all,pins,period,{ choosing = true },{ camera.filter = TripFilter(place = it) },
+        fog,{ fog = !fog },update)
+    if (fog && !active && pins.isNotEmpty()) Exploration(all,pins,period) { camera.filter = it }
     if (choosing) AlertDialog(onDismissRequest = { choosing = false },title = { Text("每日轨迹") },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
@@ -61,7 +68,7 @@ internal fun TripMap(all: List<Pin>, pins: List<Pin>, period: FootprintPeriod, c
     if (active) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),verticalAlignment = Alignment.CenterVertically) {
             TextButton({ itinerary = true },Modifier.weight(1f)) {
-                Text("${filter.place ?: filter.day} · ${shown.size} 条 ›",maxLines = 2)
+                Text("${filter.province ?: filter.city ?: filter.place ?: filter.day} · ${shown.size} 条 ›",maxLines = 2)
             }
             TextButton({ reset() }) { Text("退出筛选") }
         }
@@ -83,7 +90,7 @@ internal fun TripMap(all: List<Pin>, pins: List<Pin>, period: FootprintPeriod, c
             },confirmButton = { TextButton({ itinerary = false }) { Text("关闭") } })
     }
     val view = if (active) remember(camera,filter,shown) { MapCamera() } else camera
-    Footprints(shown,view,reader,revision,offline,open,route = filter.day != null)
+    Footprints(shown,view,reader,revision,offline,open,route = filter.day != null, fog = fog)
 }
 
 @Composable

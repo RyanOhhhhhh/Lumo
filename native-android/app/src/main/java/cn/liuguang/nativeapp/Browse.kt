@@ -256,7 +256,7 @@ internal class MapCamera {
 
 @Composable
 internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReader, revision: Int,
-                        offline: Boolean, open: (Entry) -> Unit, route: Boolean = false) {
+                        offline: Boolean, open: (Entry) -> Unit, route: Boolean = false, fog: Boolean = false) {
     if (pins.isEmpty()) {
         Text("还没有带地点坐标的照片记录", Modifier.padding(28.dp))
         return
@@ -307,8 +307,9 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
             if (!offline && frame.zoom > 0) {
                 MapTiles(camera, frame, w, h, density, reader) { failed = true }
             }
-            if (route) TripLine(pins,camera)
             val clusters = remember(pins, frame, w, h) { groups(pins, frame, w, h) }
+            if (fog && frame.zoom > 0) FogLayer(clusters,frame,camera,density)
+            if (route) TripLine(pins,camera)
             clusters.forEach { nearby ->
                 val pin = nearby.first()
                 key(pin.entry.story.id) {

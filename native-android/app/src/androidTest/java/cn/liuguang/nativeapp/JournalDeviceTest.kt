@@ -328,6 +328,28 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun exploreFogAndFocusProvince() {
+        val reader = JournalReader(context,-41048L,LumoApi(),"fixture",memory())
+        val original = parseEntry(JSONObject(item)).entry
+        val pin = requireNotNull(original.copy(story=original.story.copy(place="浙江省杭州市西湖区",lat=30.0,lng=120.0)).pin())
+        val camera = MapCamera()
+        try {
+            compose.setContent { LumoTheme {
+                androidx.compose.foundation.layout.Column {
+                    TripMap(listOf(pin),listOf(pin),FootprintPeriod(),camera,reader,0,true,{}) {}
+                }
+            } }
+            fun tap(label: String) = compose.onNodeWithText(label).performClick()
+            tap("迷雾")
+            tap("探索足迹 ›")
+            compose.onNodeWithText("浙江").performScrollTo().performClick()
+            compose.onNodeWithText("浙江省 · 1 条 ›").assertExists()
+            tap("退出筛选")
+            tap("关闭迷雾")
+            compose.onNodeWithText("探索足迹 ›").assertDoesNotExist()
+        } finally { reader.close() }
+    }
+
     @Test fun dailyTripAndPlaceDrillDown() {
         val reader = JournalReader(context,-41047L,LumoApi(),"fixture",memory())
         val original = parseEntry(JSONObject(item)).entry

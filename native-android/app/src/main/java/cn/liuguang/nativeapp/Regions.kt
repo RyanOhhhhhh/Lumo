@@ -18,13 +18,21 @@ internal data class FootprintPeriod(val year: Int? = null, val month: Int? = nul
     val title get() = if (year == null) "全部年月" else "$year 年" + (month?.let { " $it 月" } ?: "")
 }
 
-private val provinces = ("北京市 天津市 上海市 重庆市 河北省 山西省 辽宁省 吉林省 黑龙江省 江苏省 浙江省 安徽省 " +
+internal val provinces = ("北京市 天津市 上海市 重庆市 河北省 山西省 辽宁省 吉林省 黑龙江省 江苏省 浙江省 安徽省 " +
     "福建省 江西省 山东省 河南省 湖北省 湖南省 广东省 海南省 四川省 贵州省 云南省 陕西省 甘肃省 青海省 台湾省 " +
     "内蒙古自治区 广西壮族自治区 西藏自治区 宁夏回族自治区 新疆维吾尔自治区 香港特别行政区 澳门特别行政区").split(" ").toSet()
 
+private val compactCity = Regex("^([一-龥]{1,12}?(?:市|自治州|地区|盟))")
 internal fun region(place: String?): Pair<String?, String?> {
+    val address = place.orEmpty().trim()
+    val prefix = provinces.firstOrNull { address.startsWith(it) }
+    if (prefix != null && !prefix.endsWith("市") && !prefix.endsWith("特别行政区")) {
+        val suffix = address.removePrefix(prefix).trimStart()
+        val city = compactCity.find(suffix)?.value
+        if (city != null && !city.endsWith("超市") && !city.endsWith("夜市")) return prefix to city
+    }
     val words = place.orEmpty().split(Regex("[\\s,，·/]+")).filter { it.isNotEmpty() }
-    val province = words.lastOrNull { it in provinces }
+    val province = prefix ?: words.lastOrNull { it in provinces }
     val city = if (province?.endsWith("市") == true || province?.endsWith("特别行政区") == true) province
     else words.lastOrNull { it.length in 2..16 && (it.endsWith("市") || it.endsWith("自治州") || it.endsWith("地区") || it.endsWith("盟")) &&
         !it.endsWith("超市") && !it.endsWith("夜市") }
@@ -33,7 +41,8 @@ internal fun region(place: String?): Pair<String?, String?> {
 
 @Composable
 internal fun FootprintTools(all: List<Pin>, visible: List<Pin>, period: FootprintPeriod,
-    trips: (() -> Unit)? = null, locate: ((String) -> Unit)? = null, update: (FootprintPeriod) -> Unit) {
+    trips: (() -> Unit)? = null, locate: ((String) -> Unit)? = null,
+    fog: Boolean = false, toggleFog: (() -> Unit)? = null, update: (FootprintPeriod) -> Unit) {
     val months = remember(all) { all.map { YearMonth.from(it.entry.localTime) }.distinct().sortedDescending() }
     val areas = remember(visible) { visible.map { region(it.entry.story.place) } }
     val cities = remember(areas) { areas.mapNotNull { it.second }.groupingBy { it }.eachCount() }
@@ -44,6 +53,7 @@ internal fun FootprintTools(all: List<Pin>, visible: List<Pin>, period: Footprin
     Row(Modifier.widthIn(max = 660.dp).fillMaxWidth().padding(horizontal = 8.dp).horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton({ filter = true },contentPadding = PaddingValues(horizontal = 10.dp)) { Text(period.title + " ▾") }
+        if (toggleFog != null) FilterChip(fog,toggleFog,{ Text(if (fog) "关闭迷雾" else "迷雾") })
         if (trips != null) TextButton(trips) { Text("轨迹") }
         TextButton({ stats = true }) { Text("${states.size} 省级地区 · ${cities.size} 城市 ›") }
     }
