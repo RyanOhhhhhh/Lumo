@@ -67,6 +67,8 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
     var preview by remember(editor) { mutableStateOf<Int?>(null) }
     var removal by remember(editor) { mutableStateOf<Attachment?>(null) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    var grouping by remember(editor,draft.key,draft.photos) { mutableStateOf(false) }
+    if (grouping && enabled) GroupPreview(editor) { grouping = false }
     if (drafts) DraftShelf(editor) { drafts = false }
     removal?.let { photo ->
         AlertDialog(onDismissRequest = { removal = null },
@@ -177,6 +179,11 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                             }
                         )
                         if (draft.photos.isNotEmpty()) {
+                            if (enabled && draft.photos.size > 1) {
+                                if (editor.prefs.drafts) TextButton({ focus.clearFocus(); grouping = true }) {
+                                    Text("智能整理 · 分成多份草稿")
+                                } else Text("开启草稿保存后可按拍摄日期整理照片。",style=MaterialTheme.typography.bodySmall)
+                            }
                             key(draft.key) { PhotoStrip(editor, { focus.clearFocus(); preview = it }, { removal = it }) }
                             if (enabled) {
                                 Text("共 ${draft.photos.size} 张 · 点开预览" + if (draft.photos.size > 1) " · 长按拖动排序" else "", fontSize = 12.sp,

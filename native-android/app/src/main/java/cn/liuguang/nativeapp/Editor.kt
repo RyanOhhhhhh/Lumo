@@ -152,6 +152,36 @@ internal class Editor(
         }
     }
 
+    fun divide(groups: PhotoGroups) {
+        if (!editable || !prefs.drafts || groups.size < 2) return
+        if (groups.flatten().toSet() != draft.photos.toSet()) {
+            notice = "照片已变化，请重新整理"
+            return
+        }
+        val parts = draft.divided(groups,prefs.photoInfo)
+        val stored = parts.drop(1) + shelf
+        saving?.cancel()
+        stopLocation()
+        switching = true
+        scope.launch {
+            try {
+                storeLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        if (draft.photos.any { !it.file(directory).isFile }) throw DraftIssue()
+                        files.save(parts.first(),stored)
+                    }
+                }
+                draft = parts.first()
+                shelf = stored
+                notice = "已分为 ${parts.size} 份草稿，其余 ${parts.size-1} 份在草稿箱"
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                notice = "未能分组，原草稿已保留，请检查照片和存储空间"
+                autosave()
+            } finally { switching = false }
+        }
+    }
+
     fun edit(next: Draft) {
         if (!editable) return
         val photosChanged = draft.photos != next.photos

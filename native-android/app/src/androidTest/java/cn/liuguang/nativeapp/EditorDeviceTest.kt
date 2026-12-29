@@ -296,6 +296,29 @@ class EditorDeviceTest {
         }
     }
 
+    @Test fun groupPreviewKeepsShelfAndFiles() {
+        val editor = Editor(context,-91,LumoApi(transport=transport),"test",scope,queue) { error("auth") }
+        val photos = List(2) { i -> files.importStream(sample().inputStream()).copy(
+            taken=java.time.LocalDateTime.of(2026,12,i+1,12,0)) }
+        val original = Draft(text="旅行",photos=photos)
+        val parked = Draft(text="已有的草稿")
+        try {
+            files.save(original,listOf(parked))
+            compose.runOnIdle { editor.open() }
+            compose.setContent { LumoTheme { EditorPage(editor,MediaActions({}, {}, {})) } }
+            compose.waitUntil(8000) { editor.loaded }
+            compose.onNodeWithText("智能整理 · 分成多份草稿").performScrollTo().performClick()
+            compose.onNodeWithText("分为 2 份草稿").performClick()
+            compose.waitUntil(8000) { editor.shelf.size == 2 && !editor.switching }
+            val reopened = DraftFiles(context,-91,true).loadBook()
+            assertEquals(original.key,reopened.first.key)
+            assertEquals("旅行",reopened.first.text)
+            assertEquals(parked,reopened.second.last())
+            assertEquals(photos,reopened.first.photos + reopened.second.first().photos)
+            assertTrue(photos.all { it.file(files.dir).exists() })
+        } finally { compose.runOnIdle { editor.close() }; files.clear(original) }
+    }
+
     @Test fun clearingActiveDraftPreservesOtherDraftOnDisk() {
         val active = Draft(text="当前")
         val parked = Draft(text="稍后继续",photos=listOf(files.importStream(sample().inputStream())))
