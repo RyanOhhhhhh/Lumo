@@ -2,14 +2,18 @@
 import { onCacheInvalidated } from '../api'
 let snapshot: Entry[] = []
 let savedMeta = new Map<number, Organization>()
+// Only keep navigation state in this tab; never write search terms to URLs or disk.
+let lastSearch: {
+  position: number; values: string[]; count: number; top: number; open: boolean
+} | undefined
 let epoch = 0
-onCacheInvalidated(() => { snapshot = []; savedMeta = new Map(); epoch++ })
+onCacheInvalidated(() => { snapshot = []; savedMeta = new Map(); lastSearch = undefined; epoch++ })
 </script>
 <script setup lang="ts">
 import MotionPhoto from '../components/MotionPhoto.vue'
 import Poster from '../components/Poster.vue'
 import { moodView } from '../mood'
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { api, localTime, type Entry, type Organization } from '../api'
 
 const rows = ref<Entry[]>([])
@@ -19,6 +23,17 @@ const saving = ref(false)
 const error = ref('')
 const query = ref('')
 const day = ref('')
+const since = ref('')
+const until = ref('')
+const tagFilter = ref('')
+const placeFilter = ref('')
+const moodFilter = ref('')
+const tags = computed(() => [...new Set([...meta.value.values()].flatMap(r => r.tags))].sort())
+const invalidRange = computed(() => !!since.value && !!until.value && since.value > until.value)
+function resetFilters() {
+  query.value = mode.value = year.value = month.value = day.value = ''
+  since.value = until.value = tagFilter.value = placeFilter.value = moodFilter.value = ''
+}
 const offline = ref(!navigator.onLine)
 function connection() {
   offline.value = !navigator.onLine
@@ -36,10 +51,28 @@ const mode = ref('')
 const year = ref('')
 const month = ref('')
 const take = ref(30)
+const criteria = [query, mode, year, month, day, since, until, tagFilter, moodFilter, placeFilter]
+const panel = ref<HTMLDetailsElement>()
+const positionKey = history.state?.position
+const restored = lastSearch && lastSearch.position === positionKey ? lastSearch : undefined
+lastSearch = undefined
+if (restored) {
+  criteria.forEach((field, i) => field.value = restored.values[i])
+  take.value = restored.count
+}
 const today = new Date()
 const anniversary = [today.getMonth() + 1, today.getDate()].map(n => String(n).padStart(2, '0')).join('-')
 let stopped = false
-onBeforeUnmount(() => { stopped = true })
+onBeforeUnmount(() => {
+  stopped = true
+  if (epoch !== initialEpoch || positionKey == null) return
+  lastSearch = {
+    position: positionKey, values: criteria.map(field => field.value),
+    count: take.value, top: panel.value?.closest('main.main')?.scrollTop ?? 0,
+    open: !!panel.value?.open
+  }
+})
+const initialEpoch = epoch
 
 async function load() {
   if (loading.value) return
@@ -57,6 +90,7 @@ async function load() {
     meta.value = new Map(data.items.map(item => [item.id, item]))
     let cursor: string | null = null
     const seen = new Set<number>()
+    const cursors = new Set<string>()
     do {
       const page = await api.timeline(cursor, 100)
       if (stopped) return
@@ -64,10 +98,12 @@ async function load() {
         if (!seen.has(item.id)) rows.value.push(item)
         seen.add(item.id)
       }
-      if (page.next_cursor && page.next_cursor === cursor) throw Error('分页异常')
+      if (page.next_cursor && (cursors.has(page.next_cursor) || !page.items.length)) throw Error('分页异常')
       cursor = page.next_cursor
+      if (cursor) cursors.add(cursor)
     } while (cursor)
     if (!stopped && epoch === revision) {
+      if (tagFilter.value && !tags.value.includes(tagFilter.value)) tagFilter.value = ''
       snapshot = rows.value
       savedMeta = meta.value
     }
@@ -77,7 +113,12 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(load)
+onMounted(async () => {
+  if (restored?.open && panel.value) panel.value.open = true
+  await load()
+  await nextTick()
+  if (!stopped && restored) panel.value?.closest('main.main')?.scrollTo(0, restored.top)
+})
 async function change(id: number, fields: Partial<Organization>) {
   if (saving.value) return
   saving.value = true
@@ -132,6 +173,14 @@ const matches = computed(() => {
   return annual.value.filter(({ e, time }) => {
     const org = meta.value.get(e.id)
     if (month.value && time.slice(5, 7) !== month.value) return false
+    if (since.value && time.slice(0,10) < since.value) return false
+    if (until.value && time.slice(0,10) > until.value) return false
+    if (tagFilter.value && !org?.tags.includes(tagFilter.value)) return false
+    if (moodFilter.value && moodView(e.mood)?.label !== moodFilter.value) return false
+    if (placeFilter.value && e.place_name !== placeFilter.value) return false
+    if (mode.value === 'location' && (e.lat == null || e.lng == null)) return false
+    if (mode.value === 'plain' && e.media.length) return false
+    if (mode.value === 'untagged' && org?.tags.length) return false
     if (day.value && time.slice(8, 10) !== day.value) return false
     if (mode.value === 'star' && !org?.starred) return false
     if (mode.value === 'pin' && !org?.pinned) return false
@@ -181,7 +230,7 @@ const locations = computed(() => {
 })
 watch(year, () => { month.value = '' })
 watch(month, () => { day.value = '' })
-watch([year, month, mode, query, day], () => { take.value = 30 })
+watch([year, month, mode, query, day, since, until, tagFilter, moodFilter, placeFilter], () => { take.value = 30 })
 </script>
 <template>
   <main class="review">
@@ -195,13 +244,31 @@ watch([year, month, mode, query, day], () => { take.value = 30 })
       </select>
       <select v-model="mode" aria-label="记录筛选">
         <option value="">全部记录</option><option value="star">收藏</option><option value="pin">置顶</option>
-        <option value="photo">有照片</option><option value="today">往年今日</option>
+        <option value="photo">有照片</option><option value="location">有定位</option><option value="plain">纯文字</option><option value="untagged">未加标签</option><option value="today">往年今日</option>
       </select>
       <span>{{ annual.length }} 条 · {{ photos }} 张照片</span>
     </div>
+    <details class="filters" ref="panel">
+      <summary>日期范围与标签</summary>
+      <div class="tools">
+        <label>开始日期<input type="date" v-model="since" /></label>
+        <label>结束日期<input type="date" v-model="until" /></label>
+        <select v-model="tagFilter" aria-label="标签筛选">
+          <option value="">全部标签</option>
+          <option v-for="tag in tags" :key="tag" :value="tag">{{ tag }}</option>
+        </select>
+      </div>
+      <p v-if="invalidRange" role="alert">开始日期不能晚于结束日期。</p>
+    </details>
+    <div class="tools" v-if="query || mode || year || since || until || tagFilter || placeFilter || moodFilter">
+      <button v-if="tagFilter" @click="tagFilter = ''">#{{ tagFilter }} ×</button>
+      <button v-if="placeFilter" @click="placeFilter = ''">{{ placeFilter }} ×</button>
+      <button v-if="moodFilter" @click="moodFilter = ''">{{ moodFilter }} ×</button>
+      <button @click="resetFilters">清除筛选</button>
+    </div>
     <p>{{ stats.days }} 个记录日 · {{ stats.places }} 个地点</p>
     <div class="tools">
-      <button v-for="[m, n] in stats.moods" :key="m" @click="query = query === m ? '' : m">{{ m }} · {{ n }}</button>
+      <button v-for="[m, n] in stats.moods" :key="m" @click="moodFilter = moodFilter === m ? '' : m" :aria-pressed="moodFilter === m">{{ m }} · {{ n }}</button>
       <Poster :title="year ? year + ' 年回顾' : '时光回顾'" :text="annual.length + ' 条记录 · ' + photos + ' 张照片\n' + stats.days + ' 个记录日 · ' + stats.places + ' 个地点'" />
     </div>
     <div v-if="year" class="tools">
@@ -215,7 +282,7 @@ watch([year, month, mode, query, day], () => { take.value = 30 })
     <details v-if="locations.length">
       <summary>足迹回顾 · {{ locations.length }} 个地点</summary>
       <div class="tools">
-        <button v-for="[name,n] in locations" :key="name" @click="query = query === name ? '' : name">{{ name }} · {{ n }}</button>
+        <button v-for="[name,n] in locations" :key="name" @click="placeFilter = placeFilter === name ? '' : name" :aria-pressed="placeFilter === name">{{ name }} · {{ n }}</button>
       </div>
     </details>
     <button v-if="!offline && matches.some(r => r.e.media.length)" @click="viewStory">照片故事</button>
@@ -248,6 +315,7 @@ watch([year, month, mode, query, day], () => { take.value = 30 })
     </dialog>
     <p role="status">{{ loading ? '正在读取记录…' : '找到 ' + matches.length + ' 条记录' }}</p>
     <p v-if="error">{{ error }} <button @click="load">重新加载</button></p>
+    <p v-if="!loading && !error && !invalidRange && !matches.length">没有符合条件的记录，试试放宽筛选范围。</p>
     <article v-for="{e, time} in matches.slice(0, take)" :key="e.id">
       <details v-if="offline"><summary>{{ time }} · {{ e.place_name }}</summary><p style="display:block;white-space:pre-wrap">{{ e.content }}</p></details>
       <router-link v-else :to="'/entry/' + e.id">
@@ -260,7 +328,7 @@ watch([year, month, mode, query, day], () => { take.value = 30 })
         <button :disabled="saving || offline" :aria-pressed="!!meta.get(e.id)?.starred" @click="change(e.id, {starred: !meta.get(e.id)?.starred})">{{ meta.get(e.id)?.starred ? '已收藏' : '收藏' }}</button>
         <button :disabled="saving || offline" :aria-pressed="!!meta.get(e.id)?.pinned" @click="change(e.id, {pinned: !meta.get(e.id)?.pinned})">{{ meta.get(e.id)?.pinned ? '已置顶' : '置顶' }}</button>
         <button :disabled="saving || offline" @click="editTags(e.id)">标签</button>
-        <button v-for="tag in meta.get(e.id)?.tags" :key="tag" @click="query = tag">#{{ tag }}</button>
+        <button v-for="tag in meta.get(e.id)?.tags" :key="tag" @click="tagFilter = tag">#{{ tag }}</button>
       </div>
     </article>
     <button v-if="matches.length > take" @click="take += 30">显示更多</button>
@@ -286,4 +354,8 @@ dialog::backdrop { background:#211e1bdd; }
 dialog .tools { justify-content:center; }
 figure { margin:12px 0; position:relative; }
 figure img { float:none; margin:0; width:100%; height:48vh; object-fit:contain; }
+.filters { padding:8px 0; }
+.filters label { flex:1; min-width:135px; }
+.filters input { margin-top:5px; padding:8px; min-width:0; }
+summary { cursor:pointer; }
 </style>

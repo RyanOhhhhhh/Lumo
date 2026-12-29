@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import Outbox from './components/Outbox.vue'
 import PrivateSession from './components/PrivateSession.vue'
-import { computed, provide, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, provide, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, token, type User } from './api'
 
@@ -22,6 +22,47 @@ async function loadMe() {
     accountError.value = true
   }
 }
+
+// A cursor-only probe downloads no journal content. Never remount a form on focus.
+let head = ''
+let checking = false
+const pendingRefresh = ref(false)
+const generation = ref(0)
+const canRefresh = computed(() => ['timeline', 'gallery', 'map', 'review'].includes(String(route.name)))
+async function checkJournal() {
+  const account = user.value?.id
+  if (!account || checking || document.hidden || !navigator.onLine) return
+  checking = true
+  try {
+    const latest = await api.journalHead()
+    if (user.value?.id !== account || !latest) return
+    if (head && latest !== head) pendingRefresh.value = true
+    head = latest
+  } catch { /* Offline reading must remain available. */ }
+  finally { checking = false }
+}
+function refreshJournal() {
+  if (!canRefresh.value) return
+  api.refreshJournal()
+  generation.value++
+  pendingRefresh.value = false
+}
+watch(() => user.value?.id, () => {
+  head = ''
+  pendingRefresh.value = false
+  void checkJournal()
+})
+watch(() => route.name, () => {
+  if (pendingRefresh.value && canRefresh.value) refreshJournal()
+}, { flush: 'pre' })
+document.addEventListener('visibilitychange', checkJournal)
+window.addEventListener('online', checkJournal)
+window.addEventListener('pageshow', checkJournal)
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', checkJournal)
+  window.removeEventListener('online', checkJournal)
+  window.removeEventListener('pageshow', checkJournal)
+})
 
 function logout() {
   token.clear()
@@ -172,7 +213,11 @@ watch(() => Boolean(route.name && !bare.value), (inside) => {
         <small>本机网页重新打开或切到后台满 10 分钟后，需联网验证账号密码。仅遮挡页面。</small>
       </div>
       <Outbox :locked="locked" />
-      <router-view />
+      <div v-if="pendingRefresh && canRefresh" class="sync-hint" role="status">
+        记录有变化
+        <button @click="refreshJournal">加载最新记录</button>
+      </div>
+      <router-view :key="generation" />
     </main>
   </div>
   </PrivateSession>
@@ -181,6 +226,8 @@ watch(() => Boolean(route.name && !bare.value), (inside) => {
 </template>
 
 <style scoped>
+.sync-hint { display:flex; gap:16px; align-items:center; justify-content:center; background:var(--soft); padding:9px; font-size:14px; }
+.sync-hint button { color:inherit; text-decoration:underline; text-underline-offset:3px; }
 .privacy-options { display:flex; flex-wrap:wrap; gap:8px; padding:12px 20px; align-items:center; }
 .privacy-options button { padding:6px 12px; border-radius:20px; background:var(--soft); }
 .shell {

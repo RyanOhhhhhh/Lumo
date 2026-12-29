@@ -239,6 +239,7 @@ export interface Report {
   updated_at: string | null
   /** 生成之后这段时间的记录变过没有；true 表示该重新生成 */
   stale: boolean
+  visible_entry_count?: number | null
 }
 
 /**
@@ -396,6 +397,13 @@ export const api = {
   },
   /** 删掉自定义头像，回到默认头像 */
   resetAvatar: () => request<void>('/api/auth/me/avatar', { method: 'DELETE' }),
+  journalHead: async () => {
+    const result = await request<{ cursor: string }>('/api/entries/delta', {
+      method: 'POST', body: '{}'
+    })
+    return result.cursor
+  },
+  refreshJournal: invalidateCache,
   timeline: (cursor?: string | null, limit = 20, start?: string, end?: string, month?: string) => {
     const params = new URLSearchParams({ limit: String(limit) })
     if (cursor) params.set('cursor', cursor)
@@ -494,8 +502,8 @@ export const api = {
       }
     ),
   /** 报告列表，按周期倒序。 */
-  reports: (kind: Report['kind'], beforeId?: number) => {
-    const query = new URLSearchParams({ kind, limit: beforeId == null ? '1' : '9' })
+  reports: (kind: Report['kind'], beforeId?: number, scope: 'current' | 'archive' = 'current') => {
+    const query = new URLSearchParams({ kind, limit: beforeId == null ? '1' : '9', scope })
     if (beforeId != null) query.set('before_id', String(beforeId))
     return request<Report[]>('/api/reports?' + query)
   },

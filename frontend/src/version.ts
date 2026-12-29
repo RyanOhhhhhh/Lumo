@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.33.0'
+export const APP_VERSION = '0.34.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,15 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.34.0',
+    date: '2026-12-29',
+    items: [
+      '网页将已无可见来源的总结分开显示，原文仍可查看。',
+      '重新打开标签页或恢复联网时检查记录变化，可手动加载新内容。',
+      '回顾增加日期区间、精确标签与地点、纯文字、有定位和未加标签筛选。'
+    ]
+  },
   {
     version: '0.33.0',
     date: '2026-12-28',

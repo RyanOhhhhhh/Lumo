@@ -133,6 +133,76 @@ test('选择本机快照会自动填入当前媒体目录，并显示来源提�
   assert.equal(await page.locator('.rst-form input').nth(1).inputValue(), '/data/media')
 })
 
+test('跨设备更新按需刷新，回顾按当地日期和完整标签筛选', async t => {
+  let cursor = 'a'.repeat(32)
+  let reads = 0
+  const page = await openPage(t, '/review', path => {
+    if (path === '/api/entries/delta') return { json: { full: true, cursor } }
+    if (path === '/api/entries/organize') return { json: { items: [
+      { id: 1, tags: ['旅行'] }, { id: 2, tags: ['旅行日记'] }
+    ] } }
+    if (path === '/api/entries') {
+      reads++
+      const base = { happened_at: '2026-12-01T16:30:00', media: [] }
+      return { json: { items: [
+        { ...base, id: 1, content: reads === 1 ? '夜行' : '晨间', happened_tz_offset: 480 },
+        { ...base, id: 2, content: '山城', happened_tz_offset: 0 }
+      ], next_cursor: null } }
+    }
+  })
+  await page.getByText('夜行').waitFor()
+  await page.getByText('日期范围与标签').click()
+  await page.getByLabel('标签筛选').selectOption('旅行')
+  assert.equal(await page.locator('article').count(), 1)
+  await page.getByLabel('结束日期').fill('2026-12-01')
+  await page.getByText('找到 0 条记录').waitFor()
+  await page.getByText('清除筛选').click()
+  cursor = 'b'.repeat(32)
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await page.getByText('加载最新记录').waitFor()
+  assert.equal(reads, 1)
+  await page.getByText('加载最新记录').click()
+  await page.getByText('晨间').waitFor()
+  assert.equal(reads, 2)
+})
+
+test('回顾进入详情再返回时保留搜索和日期，不写入地址栏', async t => {
+  const item = { id: 7, content: '回家的路', happened_at: '2026-12-20T10:00:00', happened_tz_offset: 480, media: [] }
+  const page = await openPage(t, '/review', path => {
+    if (path === '/api/entries/organize') return { json: { items: [] } }
+    if (path === '/api/entries') return { json: { items: [item], next_cursor: null } }
+    if (path === '/api/entries/7') return { json: item }
+  })
+  await page.getByLabel('搜索记录').fill('回家')
+  await page.getByText('日期范围与标签').click()
+  await page.getByLabel('开始日期').fill('2026-12-01')
+  await page.getByText('回家的路').click()
+  await page.waitForURL('**/entry/7')
+  await page.goBack()
+  await page.getByText('回家的路').waitFor()
+  assert.equal(await page.getByLabel('搜索记录').inputValue(), '回家')
+  assert.equal(await page.getByLabel('开始日期').inputValue(), '2026-12-01')
+  assert.equal(page.url(), 'http://localhost/review')
+})
+
+test('旧总结独立查看，未恢复来源前不可更新或分享', async t => {
+  const page = await openPage(t, '/reports', (path, req) => {
+    if (path !== '/api/reports') return
+    const archived = new URL(req.url()).searchParams.get('scope') === 'archive'
+    return { json: archived ? [{ id: 42, kind: 'daily', status: 'done', stale: true,
+      period_start: '2026-11-01T16:00:00Z', period_end: '2026-11-02T16:00:00Z',
+      created_at: '2026-11-03T00:00:00Z', content_md: '以前的记忆', source_entry_count: 2, visible_entry_count: 0 }] : [] }
+  })
+  await page.getByText('还没有日报').waitFor()
+  await page.getByText('查看已无可见记录的总结').click()
+  await page.getByText('以前的记忆').waitFor()
+  assert.equal(await page.getByText('生成海报').count(), 0)
+  assert.equal(await page.getByText('更新', { exact: true }).count(), 0)
+  await page.getByText('返回生活总结', { exact: false }).click()
+  await page.getByText('还没有日报').waitFor()
+  assert.equal(await page.getByText('以前的记忆').count(), 0)
+})
+
 test('总结默认一篇，往期按需加载、逐篇展开，切换周期和删除后重置', async t => {
   const requests = []
   const days = Array.from({ length: 11 }, (_, i) => ({
@@ -153,7 +223,7 @@ test('总结默认一篇，往期按需加载、逐篇展开，切换周期和�
     return { json: list.filter(r => !q.has('before_id') || r.id < Number(q.get('before_id'))).slice(0, Number(q.get('limit'))) }
   })
   await page.getByText('记录第20天').waitFor()
-  assert.deepEqual(requests, ['kind=daily&limit=1'])
+  assert.deepEqual(requests, ['kind=daily&limit=1&scope=current'])
   await page.getByText('往期日报').click()
   await page.locator('.past').first().waitFor()
   assert.equal(await page.locator('.past').count(), 8)

@@ -290,6 +290,7 @@ class ReportOut(ORMModel):
     updated_at: datetime | None = None
     # 生成之后这段时间的记录变过没有；true 表示该重新生成
     stale: bool = False
+    visible_entry_count: int | None = None
 
 
 class ReportGenerateIn(BaseModel):

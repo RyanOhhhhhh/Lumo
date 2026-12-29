@@ -50,6 +50,18 @@ def test_report_overlap_failure_and_empty_source(client, user_headers, monkeypat
     assert client.get(url, headers=user_headers).json() == saved
     assert client.post(f"/api/entries/{entry['id']}/hide", headers=user_headers).is_success
     assert client.get(url, headers=user_headers).json()["stale"] is True
+    def scope_ids(scope):
+        result = client.get("/api/reports", params={"scope": scope, "limit": 100}, headers=user_headers)
+        assert result.status_code == 200
+        return {r["id"]: r for r in result.json()}
+
+    assert saved["id"] not in scope_ids("current")
+    archived = scope_ids("archive")[saved["id"]]
+    assert archived["visible_entry_count"] == 0
+    assert archived["content_md"] == saved["content_md"]
+    assert client.post(f"/api/entries/{entry['id']}/restore", headers=user_headers).is_success
+    assert scope_ids("current")[saved["id"]]["visible_entry_count"] == 1
+    assert saved["id"] not in scope_ids("archive")
     assert client.delete(url, headers=user_headers).is_success
 
 

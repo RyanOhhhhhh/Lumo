@@ -6,13 +6,15 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import get_current_user
-from ..models import Report, User
+from ..models import Entry, Report, User
 from ..schemas import ReportGenerateIn, ReportOut
 from ..services.reporting import ReportBusy, ReportError, generate_report, source_fingerprints
 
@@ -26,7 +28,7 @@ def _to_out(db: Session, user: User, report: Report, fingerprints=None) -> Repor
         period = (report.period_start, report.period_end)
         if fingerprints is None:
             fingerprints = source_fingerprints(db, user, [period])
-        fingerprint = fingerprints[period][0]
+        fingerprint, out.visible_entry_count, _ = fingerprints[period]
         out.stale = not fingerprint or fingerprint != report.source_fingerprint
     return out
 
@@ -36,10 +38,20 @@ def list_reports(
     kind: str | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
     before_id: int | None = Query(default=None, ge=1),
+    scope: Literal["all", "current", "archive"] = "all",
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[ReportOut]:
     stmt = select(Report).where(Report.user_id == user.id)
+    if scope != "all":
+        # Filter before limiting, so empty periods cannot crowd out earlier visible ones.
+        visible = select(Entry.id).where(
+            Entry.user_id == Report.user_id,
+            Entry.hidden_at.is_(None), Entry.deleted_at.is_(None),
+            Entry.happened_at >= Report.period_start, Entry.happened_at < Report.period_end,
+        ).exists()
+        archived = (Report.status == "done") & ~visible
+        stmt = stmt.where(archived if scope == "archive" else ~archived)
     if kind:
         stmt = stmt.where(Report.kind == kind)
     if before_id is not None:

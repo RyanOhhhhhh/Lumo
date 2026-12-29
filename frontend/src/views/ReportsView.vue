@@ -34,7 +34,9 @@ watch(includePhotos, (value) => {
 const kindMeta = computed(() => KINDS.find((k) => k.key === kind.value)!)
 
 
+const archived = ref(false)
 const archiveOpen = ref(false)
+const scope = computed(() => archived.value ? 'archive' as const : 'current' as const)
 const expanded = ref<number | null>(null)
 const historyBusy = ref(false)
 const historyError = ref('')
@@ -57,7 +59,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const rows = await api.reports(kind.value)
+    const rows = await api.reports(kind.value, undefined, scope.value)
     if (id === requestId) reports.value = rows.slice(0, 1)
   } catch (err) {
     if (id === requestId) error.value = err instanceof ApiError ? err.message : '读取失败，请重试'
@@ -74,7 +76,7 @@ async function loadEarlier() {
   historyBusy.value = true
   historyError.value = ''
   try {
-    const rows = await api.reports(kind.value, last.id)
+    const rows = await api.reports(kind.value, last.id, scope.value)
     if (id !== requestId) return
     hasMore.value = rows.length > 8
     reports.value.push(...rows.slice(0, 8))
@@ -239,14 +241,14 @@ onMounted(async () => {
     includePhotos.value = prefsSync().report_include_photos
   }
 })
-watch(kind, load, { flush: 'sync' })
+watch([kind, archived], load, { flush: 'sync' })
 </script>
 
 <template>
   <section class="page">
     <header class="page-head">
       <h1>生活总结</h1>
-      <button class="primary" :disabled="busy || loading || historyBusy" @click="generate">
+      <button v-if="!archived" class="primary" :disabled="busy || loading || historyBusy" @click="generate">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4Q11 12 18 13Q11 14 10 22Q9 14 2 13Q9 12 10 4ZM19 2v6m-3-3h6"/></svg>
         {{ busy ? '处理中…' : '生成' + kindMeta.label }}
       </button>
@@ -257,13 +259,19 @@ watch(kind, load, { flush: 'sync' })
         :aria-pressed="item.key === kind" :disabled="busy" @click="kind = item.key">
         {{ item.label }}
       </button>
-      <button class="options" :aria-expanded="advOpen" @click="advOpen = !advOpen">
+      <button v-if="!archived" class="options" :aria-expanded="advOpen" @click="advOpen = !advOpen">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
         {{ includePhotos ? '含照片' : '选项' }}
       </button>
     </div>
 
-    <section v-if="advOpen" class="options-body reveal">
+    <div class="scope">
+      <button :disabled="busy" :aria-pressed="archived" @click="archived = !archived">
+        {{ archived ? '← 返回生活总结' : '查看已无可见记录的总结' }}
+      </button>
+      <p v-if="archived">这些周期的记录已隐藏或删除，旧总结可能保留当时的内容。恢复记录后，对应总结会自动回到常规列表。</p>
+    </div>
+    <section v-if="advOpen && !archived" class="options-body reveal">
       <label><input v-model="includePhotos" type="checkbox" :disabled="busy" />生成时把照片一起发给 AI</label>
       <p>默认只发送文字。打开后每次最多发送 8 张缩略图，费用会略高。</p>
       <p>同一周期只保留一篇。纯文字日报约 0.002 元，周报、月报和年报约 0.02 元。</p>
@@ -274,8 +282,9 @@ watch(kind, load, { flush: 'sync' })
     <p v-if="loading" class="hint" role="status">正在翻开这一页…</p>
     <div v-else-if="!reports.length && !error" class="empty reveal">
       <img src="/evening.svg" alt="" />
-      <h2>还没有{{ kindMeta.label }}</h2>
-      <p>{{ kindMeta.single }}有了记录，就可以生成第一篇{{ kindMeta.label }}。</p>
+      <h2 v-if="archived">没有需要归档的{{ kindMeta.label }}</h2>
+      <h2 v-else>还没有{{ kindMeta.label }}</h2>
+      <p v-if="!archived">{{ kindMeta.single }}有了记录，就可以生成第一篇{{ kindMeta.label }}。</p>
     </div>
 
     <template v-for="(report, i) in reports" :key="report.id">
@@ -287,11 +296,13 @@ watch(kind, load, { flush: 'sync' })
         <button v-else class="row" :aria-expanded="expanded === report.id"
           @click="expanded = expanded === report.id ? null : report.id">
           <span>{{ periodText(report) }}</span>
-          <small>{{ report.status === 'done' ? (report.stale ? '有新记录' : report.source_entry_count + ' 条记录') : statusText(report.status) }}</small>
+          <small>{{ report.status === 'done' ? (archived ? '已归档' : report.stale ? '记录有变化' : report.source_entry_count + ' 条记录') : statusText(report.status) }}</small>
           <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </button>
         <div v-if="!i || expanded === report.id" class="body reveal">
-          <p v-if="report.stale" class="stale">这段时间的记录有变化，可以更新总结。</p>
+          <p v-if="report.stale && !archived" class="stale">
+            这段时间的记录有变化<span v-if="report.visible_entry_count != null">，当前可见 {{ report.visible_entry_count }} 条</span>。更新前的总结可能包含旧内容。
+          </p>
           <div v-if="report.status === 'done'" class="md" v-html="renderMarkdown(report.content_md)"></div>
           <p v-else class="hint">{{ report.error || '正在生成，稍后刷新看看。' }}</p>
           <footer>
@@ -299,9 +310,9 @@ watch(kind, load, { flush: 'sync' })
               <summary>生成于 {{ generatedText(report) }}</summary>
               <small>{{ report.model }} · {{ report.tokens_out }} tokens</small>
             </details>
-            <Poster v-if="report.status === 'done'" :title="periodText(report)" :text="report.content_md || ''" />
-            <button v-if="report.stale" :disabled="busy || historyBusy" @click="update(report)">更新</button>
-            <button v-else-if="report.status !== 'pending'" :disabled="busy || historyBusy" @click="regenerate(report)">
+            <Poster v-if="report.status === 'done' && !report.stale && !archived" :title="periodText(report)" :text="report.content_md || ''" />
+            <button v-if="report.stale && !archived" :disabled="busy || historyBusy" @click="update(report)">更新</button>
+            <button v-else-if="!archived && report.status !== 'pending'" :disabled="busy || historyBusy" @click="regenerate(report)">
               {{ report.status === 'failed' ? '重试' : '重新生成' }}
             </button>
             <button :disabled="busy || historyBusy" @click="remove(report)">删除</button>
@@ -324,6 +335,9 @@ watch(kind, load, { flush: 'sync' })
 </template>
 
 <style scoped>
+.scope { margin:8px 0 16px; font-size:13px; color:var(--ink); }
+.scope button { color:inherit; padding:6px 0; text-decoration:underline; text-underline-offset:4px; }
+.scope p { line-height:1.7; }
 .page { max-width: 712px; margin: auto; padding: clamp(20px, 5vw, 46px) clamp(14px, 4vw, 32px) 64px; }
 .page-head, .tabs, footer, .row, .options, .primary, label { display: flex; align-items: center; }
 .page-head { justify-content: space-between; gap: 8px; }
