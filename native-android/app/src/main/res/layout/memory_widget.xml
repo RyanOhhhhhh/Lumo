@@ -8,9 +8,16 @@
         android:layout_height="wrap_content" android:layout_gravity="bottom" android:padding="10dp"
         android:textColor="#FFFFFF" android:textSize="14sp" android:background="#AA392D29"
         android:text="@string/widget_name" />
-    <TextView android:id="@+id/widget_write" android:layout_width="wrap_content"
-        android:layout_height="48dp" android:layout_gravity="end|top"
-        android:gravity="center" android:paddingStart="14dp" android:paddingEnd="14dp"
-        android:text="@string/quick_note" android:textColor="#FFFFFF"
-        android:textSize="15sp" android:background="#CC392D29" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp"
+        android:orientation="horizontal" android:background="#B3392D29">
+        <TextView android:id="@+id/widget_write" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="match_parent" android:gravity="center" android:text="@string/quick_note"
+            android:textColor="#FFFFFF" android:textSize="14sp" />
+        <TextView android:id="@+id/widget_camera" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="match_parent" android:gravity="center" android:text="@string/quick_camera"
+            android:textColor="#FFFFFF" android:textSize="14sp" />
+        <TextView android:id="@+id/widget_shuffle" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="match_parent" android:gravity="center" android:text="@string/widget_shuffle"
+            android:textColor="#FFFFFF" android:textSize="14sp" android:visibility="gone" />
+    </LinearLayout>
 </FrameLayout>

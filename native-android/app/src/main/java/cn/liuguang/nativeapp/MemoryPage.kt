@@ -62,6 +62,31 @@ internal enum class MemoryTheme(val title: String) {
     }
 }
 
+@Composable
+private fun Envelope(opened: Int) {
+    val motion = LocalDisplay.current.motion
+    val progress = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(opened,motion) {
+        progress.snapTo(0f)
+        if (motion && opened > 0) {
+            progress.animateTo(1f,androidx.compose.animation.core.tween(280))
+            kotlinx.coroutines.delay(300)
+            progress.animateTo(0f,androidx.compose.animation.core.tween(220))
+        }
+    }
+    val color = LocalContentColor.current
+    Canvas(Modifier.size(26.dp)) {
+        val w = size.width
+        val t = progress.value
+        val stroke = 1.5.dp.toPx()
+        drawRect(color,androidx.compose.ui.geometry.Offset(0f,w*.36f),
+            androidx.compose.ui.geometry.Size(w,w*.58f),style=androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+        val tip = androidx.compose.ui.geometry.Offset(w*.5f,w*(.69f-.64f*t))
+        for (x in listOf(0f,w)) drawLine(color,androidx.compose.ui.geometry.Offset(x,w*.36f),tip,stroke)
+        drawCircle(color,w*.08f,androidx.compose.ui.geometry.Offset(w*.5f,w*(.69f-.3f*t)))
+    }
+}
+
 internal class MemoryState {
     var book by mutableStateOf<Book?>(null)
     var section by mutableIntStateOf(-1)
@@ -249,8 +274,11 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                                 1 -> "这个主题只有一条往日记录。"
                                 else -> "${pool.size} 条往日记录 · 一轮内不重复"
                             }, style=MaterialTheme.typography.bodySmall)
-                            FilledTonalButton({ state.draw(pool) },
+                            var opened by remember(state.theme) { mutableIntStateOf(0) }
+                            FilledTonalButton({ state.draw(pool); opened++ },
                                 enabled = pool.size > 1 || (pool.size == 1 && pool.first() != surprise)) {
+                                Envelope(opened)
+                                Spacer(Modifier.width(8.dp))
                                 Text(if (surprise == null) "拆开盲盒" else if (pool.size == 1) "已看完" else "再抽一条")
                             }
                         }

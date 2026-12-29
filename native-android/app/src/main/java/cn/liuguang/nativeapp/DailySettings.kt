@@ -21,6 +21,7 @@ internal fun DailySettings(owner: Long, back: () -> Unit) {
     var enabled by remember { mutableStateOf(prefs.getBoolean("remind",false)) }
     var minutes by remember { mutableIntStateOf(prefs.getInt("minutes",1260)) }
     var widget by remember { mutableStateOf(prefs.getLong("widget",0L) == owner) }
+    var marked by remember(owner) { mutableStateOf(prefs.getLong("calendar",0L) == owner) }
     var confirm by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val privacy = LocalPrivacy.current?.first == true
@@ -56,7 +57,7 @@ internal fun DailySettings(owner: Long, back: () -> Unit) {
         }
         ToolCard {
             Text("桌面回忆", style = MaterialTheme.typography.titleMedium)
-            Text("优先展示往年今天的照片，否则每天从以前的记录选一张。仅使用已缓存的缩略图。点右上角「记一笔」可直接进入编辑，关闭照片展示后仍可使用。")
+            Text("优先展示往年今天的照片，否则每天从以前的记录选一张。仅使用已缓存的缩略图。点「拍照」或「记一笔」进入草稿，开启照片展示后可点「换一张」随机切换往日照片。")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("允许展示本账号照片", Modifier.weight(1f))
                 Switch(widget && !privacy, { on ->
@@ -68,6 +69,25 @@ internal fun DailySettings(owner: Long, back: () -> Unit) {
                 if (!widgets.requestPinAppWidget(ComponentName(context,MemoryWidget::class.java),null,null))
                     error = "请长按桌面手动添加留光小组件。"
             }) { Text("添加到桌面") }
+        }
+        ToolCard {
+            Text("时光日历",style=MaterialTheme.typography.titleMedium)
+            Text("点击桌面日历回到今天。开启标记后，能看到桌面的人都能看到本月哪些天有记录。其他设备的改动需同步后生效。")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("允许标记本账号的记录日",Modifier.weight(1f))
+                Switch(marked && !privacy,{ on ->
+                    marked = on
+                    if (on) {
+                        prefs.edit { putLong("calendar",owner) }
+                        CalendarWidget.refresh(context)
+                    } else CalendarWidget.hide(context)
+                },enabled = !privacy)
+            }
+            if (privacy) Text("隐私锁已开启，仅显示普通日历。")
+            if (widgets.isRequestPinAppWidgetSupported) Button({
+                if (!widgets.requestPinAppWidget(ComponentName(context,CalendarWidget::class.java),null,null))
+                    error = "请长按桌面手动添加留光小组件。"
+            }) { Text("添加日历到桌面") }
             Text("也可长按桌面空白处，在小组件列表中添加留光。")
         }
     }

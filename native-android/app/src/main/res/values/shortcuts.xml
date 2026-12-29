@@ -1,4 +1,7 @@
 <resources>
     <string name="widget_name">留光 · 往日回忆</string>
     <string name="quick_note">记一笔</string>
+    <string name="quick_camera">拍照</string>
+    <string name="widget_shuffle">换一张</string>
+    <string name="calendar_widget_name">留光 · 时光日历</string>
 </resources>

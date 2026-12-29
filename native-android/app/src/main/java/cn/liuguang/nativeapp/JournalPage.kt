@@ -41,7 +41,7 @@ internal fun JournalPage(
     write: (() -> Unit)? = null, outbox: Outbox? = null,
     reconnect: () -> Unit = {}, synced: () -> Unit = {}, editor: Editor? = null,
     renamed: (Member) -> Unit = {}, passwordChanged: () -> Unit = {},
-    memoryRequested: Boolean = false, consumed: () -> Unit = {},
+    memoryRequested: String? = null, consumed: () -> Unit = {},
     account: @Composable () -> Unit
 ) {
     var entries by remember(reader) { mutableStateOf<List<Entry>>(emptyList()) }
@@ -186,7 +186,7 @@ internal fun JournalPage(
     val selected = selection
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(memoryRequested, syncing) {
-        if (memoryRequested && !syncing) {
+        if (memoryRequested != null && !syncing) {
             daily = false
             profile = false
             selection = null
@@ -195,12 +195,14 @@ internal fun JournalPage(
             memories.anniversaryDate = null
             memories.theme = MemoryTheme.ANY
             memories.surprise = if (context.daily().getLong("widget",0L) == home.member.id)
-                widgetEntry(entries, LocalDate.now())?.story?.id else null
-            memories.show(1)
+                widgetEntry(entries, today, context.chosenPhoto(today))?.story?.id else null
+            organizing = false
+            if (memoryRequested == CALENDAR) memories.visit(today) else memories.show(1)
             consumed()
         }
     }
     LaunchedEffect(entries, syncing, revisionLoaded, storage) {
+        if (!syncing && context.daily().getLong("calendar",0L) == home.member.id) CalendarWidget.refresh(context)
         if (!syncing && context.daily().getLong("widget",0L) == home.member.id) MemoryWidget.refresh(context)
     }
     val colors = MaterialTheme.colorScheme

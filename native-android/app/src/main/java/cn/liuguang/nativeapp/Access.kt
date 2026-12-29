@@ -1,5 +1,7 @@
 package cn.liuguang.nativeapp
 
+import kotlinx.coroutines.flow.first
+
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
@@ -65,12 +67,14 @@ internal fun PrivacyGate(unlock: () -> Unit) {
     }
 }
 
+internal const val QUICK_CAMERA = "cn.liuguang.nativeapp.QUICK_CAMERA"
 internal const val QUICK_NOTE = "cn.liuguang.nativeapp.WRITE_NOTE"
-internal data class Incoming(val photos: List<Uri>, val owner: Long?)
+internal data class Incoming(val photos: List<Uri>, val owner: Long?, val camera: Boolean = false)
 
 @Suppress("DEPRECATION")
 internal fun incoming(intent: Intent, owner: Long?): Incoming? {
     if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+    if (intent.action == QUICK_CAMERA) return Incoming(emptyList(),owner,camera=true)
     if (intent.action == QUICK_NOTE) return Incoming(emptyList(), owner)
     if (intent.action !in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) return null
     require(intent.type?.startsWith("image/") == true)
@@ -90,7 +94,21 @@ internal fun incoming(intent: Intent, owner: Long?): Incoming? {
 }
 
 @Composable
-internal fun IncomingPrompt(request: Incoming, name: String, editor: Editor, done: () -> Unit) {
+internal fun IncomingPrompt(request: Incoming, name: String, editor: Editor, take: () -> Unit = {}, done: () -> Unit) {
+    if (request.camera) {
+        LaunchedEffect(request,editor) {
+            if (request.owner != null && request.owner != editor.user) {
+                done()
+                return@LaunchedEffect
+            }
+            editor.open()
+            snapshotFlow { editor.loading }.first { !it }
+            done()
+            if (editor.visible && editor.editable) take()
+            else editor.notice = "当前草稿暂时无法拍照"
+        }
+        return
+    }
     LaunchedEffect(request, editor) {
         if (request.owner != null && request.owner != editor.user) done()
         else if (request.photos.isEmpty()) {

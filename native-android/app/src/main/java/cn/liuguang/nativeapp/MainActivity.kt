@@ -55,8 +55,8 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun receive(source: android.content.Intent) {
-        if (source.action == MEMORIES && source.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
-            model.memoryRequested = true
+        if ((source.action == MEMORIES || source.action == CALENDAR) && source.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            model.memoryRequested = source.action
             return
         }
         try {
@@ -92,7 +92,10 @@ class MainActivity : FragmentActivity() {
                         Verification.ENTER -> model.resume()
                         Verification.ENABLE, Verification.DISABLE -> {
                             secure()
-                            if (model.privacy.enabled) MemoryWidget.hide(applicationContext)
+                            if (model.privacy.enabled) {
+                                MemoryWidget.hide(applicationContext)
+                                CalendarWidget.hide(applicationContext)
+                            }
                         }
                         null -> Unit
                     }
@@ -164,7 +167,7 @@ class MainActivity : FragmentActivity() {
                 model.pending = null
             }
             model.incomingRequest?.let { request ->
-                IncomingPrompt(request, home.member.name, editor) {
+                IncomingPrompt(request, home.member.name, editor, actions.take) {
                     if (model.incomingRequest === request) model.incomingRequest = null
                 }
             }
@@ -172,7 +175,7 @@ class MainActivity : FragmentActivity() {
             else JournalPage(home, reader, model::expired, editor::open, editor.outbox,
                 reconnect = model::refresh, synced = { model.refreshTotals(editor.user) }, editor = editor,
                 renamed = model::renamed, passwordChanged = model::passwordChanged,
-                memoryRequested = model.memoryRequested, consumed = { model.memoryRequested = false }) {
+                memoryRequested = model.memoryRequested, consumed = { model.memoryRequested = null }) {
                 ProfileActions(model::refresh, model::logout)
             }
         } else {
@@ -195,7 +198,7 @@ class MainActivity : FragmentActivity() {
 }
 
 internal class LumoModel(app: Application) : AndroidViewModel(app) {
-    var memoryRequested by mutableStateOf(false)
+    var memoryRequested by mutableStateOf<String?>(null)
     val privacy = Privacy(app.getSharedPreferences("privacy", 0))
     var incomingRequest by mutableStateOf<Incoming?>(null)
     private val api = LumoApi()
@@ -328,11 +331,15 @@ internal class LumoModel(app: Application) : AndroidViewModel(app) {
                 action()
             }
             if (result is Screen.SignIn || (result is Screen.Home && editor?.user != result.member.id)) {
-                if (result is Screen.SignIn || editor != null) MemoryWidget.hide(getApplication<Application>())
+                if (result is Screen.SignIn || editor != null) {
+                    MemoryWidget.hide(getApplication<Application>())
+                    CalendarWidget.hide(getApplication<Application>())
+                }
                 editor?.close()
                 editor = null
                 if (result is Screen.SignIn) {
-                    memoryRequested = false
+                    memoryRequested = null
+                    incomingRequest = null
                     pending?.camera?.delete()
                     pending = null
                 }
