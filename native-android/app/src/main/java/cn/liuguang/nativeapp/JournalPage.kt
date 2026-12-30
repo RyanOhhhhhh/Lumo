@@ -159,6 +159,15 @@ internal fun JournalPage(
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { if (e.needsLogin()) expired() }
     }
+    LaunchedEffect(reader,revisionLoaded,reader.stories.revision,home.offline,syncing) {
+        if (reader.stories.enabled && !home.offline && revisionLoaded>0 && !syncing) {
+            try {
+                kotlinx.coroutines.delay(350)
+                reader.syncStories(entries)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (e.needsLogin()) expired() }
+        }
+    }
     LaunchedEffect(reader, revisionLoaded, reader.favorites.revision, home.offline) {
         if (!home.offline && revisionLoaded > 0) {
             try {
@@ -236,7 +245,7 @@ internal fun JournalPage(
                 renamed(Member(home.member.id, info.name))
             }
             daily -> DailySettings(home.member.id) { daily = false }
-            storage -> DataPage(reader, home.offline, expired) { storage = false }
+            storage -> DataPage(reader,home.offline,expired,{ storage=false },entries)
             about -> AboutPage { about = false }
             display -> DisplayPage { display = false }
             preferences -> PreferencePage(reader, editor, expired) { preferences = false }

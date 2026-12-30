@@ -19,6 +19,8 @@ internal class JournalReader(
     val motion = MotionLibrary(app, userId)
     val organizer = Organizer(app,userId)
     val stories = PhotoStories(app,userId)
+    suspend fun syncStories(entries: List<Entry>) = stories.sync(entries,
+        { api.storyIndex(token) }, { api.getStory(token,it) }, { id,body -> api.putStory(token,id,body) })
     suspend fun syncOrganizer(entries: List<Entry>) {
         organizer.sync(entries.mapTo(mutableSetOf()) { it.story.id }) { api.organize(token,it) }
     }

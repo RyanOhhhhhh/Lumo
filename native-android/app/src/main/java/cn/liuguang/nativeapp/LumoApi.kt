@@ -71,6 +71,19 @@ internal class LumoApi(
     private val uploads = client.newBuilder().callTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(90, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build()
 
+    fun storyIndex(token: String): Map<String,String> {
+        val items = call("/api/media/stories",token).getJSONArray("items")
+        return buildMap {
+            repeat(items.length()) {
+                val obj = items.getJSONObject(it)
+                put("${obj.getLong("entry")}-${obj.getLong("photo")}",obj.getString("revision"))
+            }
+        }
+    }
+    fun getStory(token: String, id: Long) = call("/api/media/$id/story",token)
+    fun putStory(token: String, id: Long, body: JSONObject) =
+        call("/api/media/$id/story",token,body).getString("revision")
+
     fun reports(token: String, kind: String, before: Long?): List<Summary> {
         require(kind in periods)
         val cursor = before?.let { "&before_id=$it" }.orEmpty()

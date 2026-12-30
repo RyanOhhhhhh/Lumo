@@ -5,6 +5,16 @@ import org.junit.Test
 import java.time.LocalDate
 
 class PhotoStoriesTest {
+    @Test fun conflictingEditsKeepBothWithUniqueIds() {
+        val line=StoryLine("本机")
+        val shared=StoryLine("共同")
+        val merged=combineStories(PhotoStory(line,listOf(shared)),
+            PhotoStory(line.copy(text="远端"),listOf(shared)))
+        assertEquals(line,merged.caption)
+        assertEquals(setOf("共同","远端"),merged.notes.map { it.text }.toSet())
+        assertEquals(3,(listOf(line)+merged.notes).map { it.id }.distinct().size)
+    }
+
     @Test fun editsKeepOriginalDatesAndRemoveOnlyOneLine() {
         val first = StoryLine("西湖",LocalDate.of(2020,1,2))
         val old = StoryLine("旧日",LocalDate.of(2021,3,4))

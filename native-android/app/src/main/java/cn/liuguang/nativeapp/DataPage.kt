@@ -40,7 +40,7 @@ internal fun ToolCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Unit, back: () -> Unit) {
+internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Unit, back: () -> Unit, entries: List<Entry> = emptyList()) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var usage by remember(reader) { mutableStateOf<StorageUsage?>(null) }
@@ -129,6 +129,7 @@ internal fun DataPage(reader: JournalReader, offline: Boolean, expired: () -> Un
             }
         }) { Text("清除片段") } })
     ToolPage("存储与导出", back, busy) {
+        ToolCard { StorySyncSettings(reader,offline,entries) }
         ToolCard {
             Text("本机 · 当前账号", style = MaterialTheme.typography.titleMedium)
             lastSync?.let { Text("上次完整同步  $it",style = MaterialTheme.typography.bodySmall) }

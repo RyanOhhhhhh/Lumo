@@ -501,6 +501,63 @@ class JournalDeviceTest {
         }
     }
 
+    @Test fun migrateStoryRetryConflictAndClear() = runBlocking {
+        val uid=-5806L
+        val entry=parseEntry(JSONObject(item)).entry
+        val photo=entry.photos.first()
+        val key=storyKey(photo,java.util.UUID.randomUUID().toString().toByteArray())
+        val file=java.io.File(context.noBackupFilesDir,"$HOST-$uid-photo-stories/$key.json")
+        file.parentFile!!.mkdirs()
+        val legacy=PhotoStory(StoryLine("旧版本"))
+        file.writeText(legacy.encode())
+        val store=PhotoStories(context,uid)
+        store.enable(false)
+        var version=""
+        var server=PhotoStory()
+        var writes=0
+        suspend fun runSync(visible: List<Entry> = listOf(entry)) {
+            store.sync(visible,{ if (version.isEmpty()) emptyMap() else mapOf(photo.albumKey to version) },
+                { JSONObject().put("key",key).put("revision",version).put("story",JSONObject(server.encode())) },
+                { _, body ->
+                    assertEquals(version,body.getString("revision"))
+                    server=PhotoStory.read(body.getJSONObject("story").toString())
+                    writes++
+                    version="v$writes"
+                    version
+                })
+        }
+        try {
+            runSync()
+            assertEquals(0,writes)
+            store.enable(true)
+            runSync(emptyList())
+            assertEquals(0,writes)
+            runSync()
+            assertEquals(legacy,server)
+            val changed=legacy.replace(null,"离线",false)
+            store.save(key,legacy,changed)
+            server=legacy.replace(null,"另一台手机",false)
+            version="remote"
+            runSync()
+            assertEquals(1,writes)
+            val conflict=store.conflicts.getValue(key)
+            val merged=combineStories(changed,conflict.story)
+            store.resolve(key,changed,conflict,merged)
+            runSync()
+            assertEquals(merged,server)
+            assertEquals(2,server.notes.size)
+            file.delete()
+            runSync()
+            assertEquals(merged,store.load(key))
+            store.save(key,merged,PhotoStory())
+            runSync()
+            assertTrue(server.empty)
+            runSync()
+            assertEquals(3,writes)
+        } finally { store.enable(false); file.delete() }
+        Unit
+    }
+
     @Test fun writePhotoStoryOfflineAndReopen() {
         val db=memory()
         val uid=-5707L
