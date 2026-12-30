@@ -167,6 +167,9 @@ internal fun MemoryBook(state: MemoryState, book: Book, entries: List<Entry>, re
                         MotionBadge(reader,p,crop=false,offline=offline,signed=links)
                     }
                 }
+                if (p != null && book.photosOnly) {
+                    PhotoStoryButton(reader,p,inline=true) { playing=false; reader.motion.inline?.stop() }
+                }
                 if (e.story.content.isNotBlank()) Text(e.story.content,style = MaterialTheme.typography.titleMedium)
                 e.story.place?.takeIf { it.isNotBlank() }?.let { Text(it,color = MaterialTheme.colorScheme.primary) }
                 MarkLabel(marks[e.story.id])

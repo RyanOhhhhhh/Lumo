@@ -110,6 +110,7 @@ internal fun DetailPage(
             MotionButton(entry.photos[page], library = reader.motion, offline = true) { error("offline") }
         }, footer = { page,visible ->
             if (visible) Row {
+                PhotoStoryButton(reader,entry.photos[page])
                 FavoriteButton(reader.favorites,entry.photos[page])
                 key(page) { PhotoInfo(entry.photos[page],entry,null,reader) }
             }
@@ -279,6 +280,7 @@ internal fun PhotoViewer(photos: List<Photo>, reader: JournalReader, start: Int,
             key(photo) { PhotoInfo(photo,entry,urls,reader) }
         }
         if (urls != null) PhotoExport(photo, urls, reader, visible)
+        else if (visible) PhotoStoryButton(reader,photo)
     }) { page ->
         val photo = photos[page]
         val urls = links(photo.id)

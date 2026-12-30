@@ -83,6 +83,7 @@ internal fun PhotoExport(photo: Photo, urls: Links, reader: JournalReader, visib
     if (visible) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         if (busy) Text("正在获取原图…", Modifier.padding(12.dp), color = Color.White)
         else {
+            PhotoStoryButton(reader,photo)
             TextButton({ share = false }) { Text("保存原图", color = Color.White) }
             TextButton({ share = true }) { Text("分享照片", color = Color.White) }
         }

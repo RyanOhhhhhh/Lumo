@@ -501,6 +501,45 @@ class JournalDeviceTest {
         }
     }
 
+    @Test fun writePhotoStoryOfflineAndReopen() {
+        val db=memory()
+        val uid=-5707L
+        val photo=Photo(175,18,0,100,100)
+        val bytes=java.util.UUID.randomUUID().toString().toByteArray()
+        val key=storyKey(photo,bytes)
+        db.journal().put(Thumbnail(photo.id,bytes))
+        val reader=JournalReader(context,uid,LumoApi(),"fixture",db)
+        try {
+            compose.setContent { LumoTheme { PhotoStoryButton(reader,photo) } }
+            fun tap(label: String) = compose.onNodeWithText(label).performClick()
+            fun waitText(label: String) {
+                compose.waitUntil(8000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+            }
+            tap("故事")
+            waitText("写描述")
+            tap("写描述")
+            compose.onNode(hasSetTextAction()).performTextInput("海风")
+            tap("保存文字")
+            waitText("海风")
+            tap("添补记")
+            compose.onNode(hasSetTextAction()).performTextInput("又来这里")
+            tap("保存文字")
+            waitText("又来这里")
+            tap("完成")
+            tap("故事")
+            waitText("海风")
+            compose.onNodeWithText("又来这里").assertExists()
+            runBlocking {
+                val story=PhotoStories(context,uid).load(key)
+                assertEquals("海风",story.caption?.text)
+                assertEquals("又来这里",story.notes.single().text)
+                assertTrue(PhotoStories(context,uid-1).load(key).empty)
+                reader.stories.save(key,story,PhotoStory())
+                assertTrue(reader.stories.load(key).empty)
+            }
+        } finally { reader.close() }
+    }
+
     @Test fun wallStartsOnTappedPhotoAndCrossesRecordsOffline() {
         val reader = JournalReader(context,-9823,LumoApi(),"fixture",memory())
         val first = parseEntry(JSONObject(item)).entry
