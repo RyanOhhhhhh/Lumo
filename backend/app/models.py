@@ -113,6 +113,8 @@ class AlbumMember(Base):
 
 class Media(Base):
     __tablename__ = "media"
+    story_json: Mapped[str | None] = mapped_column(Text, nullable=True, deferred=True)
+    story_revision: Mapped[str | None] = mapped_column(String(32), nullable=True, deferred=True)
     favorite: Mapped[bool] = mapped_column(default=False, server_default="0")
     request_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
 

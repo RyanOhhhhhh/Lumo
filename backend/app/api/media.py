@@ -10,6 +10,11 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
+from uuid import uuid4
+
+from sqlalchemy import update
 import stat
 from typing import Literal
 
@@ -26,6 +31,7 @@ from ..schemas import GalleryPage
 from ..serializers import gallery_item_to_out
 from ..services.page_totals import page_total
 from ..services import storage
+from ..services.story_schema import PhotoStory
 
 router = APIRouter(prefix="/api/media", tags=["media"])
 
@@ -146,6 +152,72 @@ def sync_favorites(
         *visible, Media.favorite.is_(True)
     )
     return {"favorites": [f"{entry}-{photo}" for entry, photo in db.execute(favorites)]}
+
+
+class StoryChange(BaseModel):
+    key: str = Field(pattern=r"^[0-9]{1,19}-[0-9]{1,19}-[a-f0-9]{64}$")
+    revision: str = Field(pattern=r"^([0-9a-f]{32})?$")
+    story: PhotoStory
+
+
+def _accessible(owner: int):
+    return (Media.user_id == owner, Media.entry_id.in_(
+        select(Entry.id).where(Entry.user_id == owner, *_VISIBLE)
+    ))
+
+
+@router.get("/stories")
+def story_index(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    rows = db.execute(select(Media.id, Media.entry_id, Media.story_revision).where(
+        *_accessible(user.id), Media.story_revision.is_not(None)
+    ))
+    return {"items": [{"photo": p, "entry": e, "revision": rev} for p, e, rev in rows]}
+
+
+def _story_row(db: Session, owner: int, media_id: int):
+    row = db.execute(select(Media.entry_id, Media.thumb_key, Media.story_revision, Media.story_json)
+                     .where(Media.id == media_id, *_accessible(owner))).one_or_none()
+    if row is None:
+        raise HTTPException(404, "照片不存在")
+    return row
+
+
+def _story_key(media_id: int, row) -> str:
+    try:
+        digest = hashlib.sha256(storage.read_bytes(row.thumb_key)).hexdigest()
+    except OSError as exc:
+        raise HTTPException(503, "照片缩略图暂不可用") from exc
+    return f"{row.entry_id}-{media_id}-{digest}"
+
+
+@router.get("/{media_id}/story")
+def get_story(media_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    row = _story_row(db, user.id, media_id)
+    return {"key": _story_key(media_id, row), "revision": row.story_revision or "",
+            "story": json.loads(row.story_json) if row.story_json else {"notes": []}}
+
+
+@router.post("/{media_id}/story")
+def put_story(media_id: int, body: StoryChange, user: User = Depends(get_current_user),
+              db: Session = Depends(get_db)) -> dict:
+    owner = user.id
+    row = _story_row(db, owner, media_id)
+    if body.key != _story_key(media_id, row):
+        raise HTTPException(409, "照片已变化")
+    data = body.story.model_dump_json(exclude_none=True) if body.story.caption or body.story.notes else None
+    if data == row.story_json:
+        return {"revision": row.story_revision or ""}
+    token = uuid4().hex
+    # Keep a revision after clearing the text so a stale phone cannot resurrect it.
+    result = db.execute(update(Media).where(
+        Media.id == media_id, Media.entry_id == row.entry_id, Media.thumb_key == row.thumb_key,
+        Media.story_revision == (body.revision or None), *_accessible(owner)
+    ).values(story_json=data, story_revision=token).execution_options(synchronize_session=False))
+    if result.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "故事已变化，请先同步")
+    db.commit()
+    return {"revision": token}
 
 
 @router.get("", response_model=GalleryPage)

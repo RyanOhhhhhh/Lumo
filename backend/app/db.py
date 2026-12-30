@@ -123,6 +123,11 @@ def _ensure_columns() -> None:
         # 老客户端省略请求标识，SQLite 唯一索引允许多行 NULL。
         for table, scope in (("entries", "user_id"), ("media", "entry_id")):
             names = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            if table == "media":
+                if "story_json" not in names:
+                    conn.exec_driver_sql("ALTER TABLE media ADD COLUMN story_json TEXT")
+                if "story_revision" not in names:
+                    conn.exec_driver_sql("ALTER TABLE media ADD COLUMN story_revision VARCHAR(32)")
             if table == "media" and "favorite" not in names:
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN favorite BOOLEAN NOT NULL DEFAULT 0")
             if "request_key" not in names:

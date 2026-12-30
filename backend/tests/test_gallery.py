@@ -191,3 +191,33 @@ def test_gallery_signed_url_is_reused(
     second = client.get("/api/media?limit=1", headers=user_headers).json()["items"][0]
     assert first["thumb_url"] == second["thumb_url"]
     assert first["display_url"] == second["display_url"]
+
+
+def test_photo_story_visibility_revision_and_clear(client, user_headers, second_user, sample_jpeg):
+    entry = _entry_with_photos(client, user_headers, sample_jpeg)["id"]
+    photo = next(i["id"] for i in _all_items(client, user_headers) if i["entry_id"] == entry)
+    path = f"/api/media/{photo}/story"
+    other = {"Authorization": f"Bearer {second_user['token']}"}
+    def index(headers):
+        return [r for r in client.get("/api/media/stories", headers=headers).json()["items"] if r["photo"] == photo]
+    empty = client.get(path, headers=user_headers).json()
+    line = {"id":"cdbbc795-1e64-4d40-82a5-d7e1474bd5fd","date":"2026-12-30","text":"海边"}
+    data = {**empty,"story":{"notes":[line]}}
+    assert client.post(path,headers=other,json=data).status_code == 404
+    assert client.get(path,headers=other).status_code == 404
+    assert client.post(path,headers=user_headers,json={**data,"key":f"1-1-{'0'*64}"}).status_code == 409
+    assert client.post(path,headers=user_headers,json={**data,"story":{"notes":[line,line]}}).status_code == 422
+    put = lambda payload: client.post(path,headers=user_headers,json=payload)
+    first = put(data).json()["revision"]
+    assert first and put(data).json()["revision"] == first
+    assert put(empty).status_code == 409
+    assert not index(other) and index(user_headers)[0]["revision"] == first
+    assert client.get(path,headers=user_headers).json()["story"]["notes"] == [line]
+    clear = put({**empty,"revision":first}).json()["revision"]
+    assert clear != first and put(data).status_code == 409
+    assert client.get(path,headers=user_headers).json()["story"] == {"notes":[]}
+    assert put({**data,"revision":clear}).is_success
+    assert client.post(f"/api/entries/{entry}/hide",headers=user_headers).is_success
+    assert not index(user_headers)
+    assert client.get(path,headers=user_headers).status_code == 404
+    assert put(data).status_code == 404

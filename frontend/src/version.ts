@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.34.0'
+export const APP_VERSION = '0.35.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.35.0',
+    date: '2026-12-30',
+    items: ['新增原生安卓照片故事同步接口，按账号隔离并检测多设备修改冲突。']
+  },
   {
     version: '0.34.0',
     date: '2026-12-29',

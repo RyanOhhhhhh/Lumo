@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "留光 API",
-    "version": "0.34.0"
+    "version": "0.35.0"
   },
   "paths": {
     "/api/auth/login": {
@@ -2630,6 +2630,140 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/api/media/stories": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Story Index",
+        "operationId": "story_index_api_media_stories_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Story Index Api Media Stories Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/media/{media_id}/story": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Get Story",
+        "operationId": "get_story_api_media__media_id__story_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Media Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Story Api Media  Media Id  Story Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Put Story",
+        "operationId": "put_story_api_media__media_id__story_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Media Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoryChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Put Story Api Media  Media Id  Story Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/media": {
@@ -5440,6 +5574,33 @@
         "title": "PhotoLocationOut",
         "description": "照片 EXIF 里的拍摄地点，读不到就是两个 null。"
       },
+      "PhotoStory": {
+        "properties": {
+          "caption": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoryLine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/StoryLine"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "notes"
+        ],
+        "title": "PhotoStory"
+      },
       "RegisterRequest": {
         "properties": {
           "username": {
@@ -5951,6 +6112,57 @@
           "blocked"
         ],
         "title": "SpaceCheck"
+      },
+      "StoryChange": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9]{1,19}-[0-9]{1,19}-[a-f0-9]{64}$",
+            "title": "Key"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{32})?$",
+            "title": "Revision"
+          },
+          "story": {
+            "$ref": "#/components/schemas/PhotoStory"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "revision",
+          "story"
+        ],
+        "title": "StoryChange"
+      },
+      "StoryLine": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 3000,
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "date",
+          "text"
+        ],
+        "title": "StoryLine"
       },
       "TokenOut": {
         "properties": {

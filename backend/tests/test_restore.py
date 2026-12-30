@@ -100,7 +100,7 @@ def _make_snapshot(tmp: Path, *, username: str, password: str, media_dir: Path) 
 
 
 @pytest.mark.parametrize("legacy", [True, False])
-def test_restore_visibility_and_report_metadata(tmp_path, db_session, legacy):
+def test_restore_visibility_and_report_metadata(tmp_path, db_session, client, legacy):
     from sqlalchemy import select
     from app.models import Entry, Report, User
     from app.services import restore
@@ -114,6 +114,9 @@ def test_restore_visibility_and_report_metadata(tmp_path, db_session, legacy):
         conn.execute("UPDATE entries SET hidden_at=?, happened_tz_offset=0 WHERE id=100", (stamp,))
         conn.execute("UPDATE entries SET deleted_at=? WHERE id=101", (stamp,))
         if not legacy:
+            conn.execute("ALTER TABLE media ADD COLUMN story_json TEXT")
+            conn.execute("UPDATE media SET story_json=?", (json.dumps({"notes":[
+                {"id":str(uuid.uuid4()),"text":"海风","date":"2026-12-30"}]}),))
             for field in ("status", "error", "source_fingerprint", "source_entry_count",
                           "source_latest_at", "created_at", "updated_at"):
                 conn.execute(f"ALTER TABLE reports ADD COLUMN {field} TEXT")
@@ -126,6 +129,12 @@ def test_restore_visibility_and_report_metadata(tmp_path, db_session, legacy):
     restore.import_snapshot(db_session, restore.load(path), source, mode="merge")
     uid = db_session.scalar(select(User.id).where(User.username == username))
     entry = db_session.scalars(select(Entry).where(Entry.user_id == uid)).one()
+    from app.models import Media
+    media = db_session.scalars(select(Media).where(Media.entry_id == entry.id)).one()
+    if legacy:
+        assert media.story_json is None
+    else:
+        assert media.story_revision and json.loads(media.story_json)["notes"][0]["text"] == "海风"
     assert entry.hidden_at == datetime.fromisoformat(stamp)
     assert entry.happened_tz_offset == 0
     report = db_session.scalars(select(Report).where(Report.user_id == uid)).one()

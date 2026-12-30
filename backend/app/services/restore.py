@@ -19,6 +19,8 @@
 from __future__ import annotations
 
 import sqlite3
+from uuid import uuid4
+from .story_schema import PhotoStory
 import hashlib
 from contextlib import closing, contextmanager
 from itertools import groupby
@@ -64,6 +66,8 @@ ENTRY_FIELDS = (
     "hidden_at",
 )
 MEDIA_FIELDS = (
+    "story_json",
+    "story_revision",
     "kind",
     "original_key",
     "display_key",
@@ -514,6 +518,9 @@ def import_snapshot(
         imported_entries += 1
 
         for item in media_items:
+            story = item.get("story_json")
+            story_data = PhotoStory.model_validate_json(story).model_dump_json(exclude_none=True) if story else None
+            story_version = uuid4().hex if story_data or item.get("story_revision") else None
             if reuse_existing:
                 keys = _existing_keys(item)
                 if keys is None:
@@ -534,6 +541,7 @@ def import_snapshot(
                         height=int(item.get("height") or 0),
                         captured_at=_as_dt(item.get("captured_at")),
                         captured_tz_offset=item.get("captured_tz_offset"),
+                        story_json=story_data, story_revision=story_version,
                         exif_json=item.get("exif_json"),
                         sort=int(item.get("sort") or 0),
                     )
@@ -573,6 +581,7 @@ def import_snapshot(
                     height=rendered.height,
                     captured_at=_as_dt(item.get("captured_at")),
                     captured_tz_offset=item.get("captured_tz_offset"),
+                    story_json=story_data, story_revision=story_version,
                     exif_json=item.get("exif_json"),
                     sort=int(item.get("sort") or 0),
                 )
