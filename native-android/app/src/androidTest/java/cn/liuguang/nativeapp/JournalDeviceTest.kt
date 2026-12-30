@@ -384,6 +384,38 @@ class JournalDeviceTest {
         } finally { reader.close(); prefs.edit().clear().apply() }
     }
 
+    @Test fun mapReplayControlsAndReturn() {
+        val reader=JournalReader(context,-60123L,LumoApi(),"fixture",memory())
+        val entry=parseEntry(JSONObject(item)).entry
+        val pins=(1..4).map { i -> requireNotNull(entry.copy(story=entry.story.copy(
+            id=i.toLong(),place="站点$i",lat=30.0+i*0.2,lng=120.0)).pin()) }.reversed()
+        val camera=MapCamera()
+        try {
+            compose.setContent { LumoTheme {
+                androidx.compose.foundation.layout.Column {
+                    TripMap(pins,pins,FootprintPeriod(),camera,reader,0,true,{}) {}
+                }
+            } }
+            fun tap(label:String)=compose.onNodeWithText(label).performClick()
+            val start=compose.runOnIdle { camera.frame() }
+            tap("回放")
+            tap("暂停")
+            tap("1×")
+            compose.onNodeWithText("2×").assertExists()
+            compose.onNodeWithContentDescription("回放进度").performSemanticsAction(
+                androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(2f) }
+            compose.onNodeWithText("站点3").assertExists()
+            tap("下一站")
+            compose.onNodeWithText("站点4").assertExists()
+            tap("重播")
+            tap("＋")
+            compose.onNodeWithText("播放").assertExists()
+            tap("退出回放")
+            compose.onNodeWithText("回放").assertExists()
+            compose.runOnIdle { assertEquals(start,camera.frame()) }
+        } finally { reader.close() }
+    }
+
     @Test fun dailyTripAndPlaceDrillDown() {
         val reader = JournalReader(context,-41047L,LumoApi(),"fixture",memory())
         val original = parseEntry(JSONObject(item)).entry

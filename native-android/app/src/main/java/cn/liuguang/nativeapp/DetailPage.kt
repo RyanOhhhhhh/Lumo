@@ -231,7 +231,7 @@ internal fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, origin
 }
 
 @Composable
-private fun Modifier.photoEntrance(): Modifier {
+internal fun Modifier.photoEntrance(): Modifier {
     if (!LocalDisplay.current.motion) return this
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) { progress.animateTo(1f, tween(190)) }

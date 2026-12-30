@@ -261,6 +261,18 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
         Text("还没有带地点坐标的照片记录", Modifier.padding(28.dp))
         return
     }
+    var replay by remember(pins) { mutableStateOf(false) }
+    if (replay && pins.size > 1) {
+        FootprintReplay(pins,reader,revision,offline,open) { replay=false }
+        return
+    }
+    FootprintMap(pins,camera,reader,revision,offline,open,route,fog,launchReplay={ replay=true })
+}
+
+@Composable
+internal fun FootprintMap(pins: List<Pin>, camera: MapCamera, reader: JournalReader, revision: Int,
+                          offline: Boolean, open: (Entry) -> Unit, route: Boolean = false, fog: Boolean = false,
+                          playback: ReplayCursor? = null, launchReplay: (() -> Unit)? = null) {
     var group by remember(pins) { mutableStateOf(emptyList<Pin>()) }
     if (group.isNotEmpty()) AlertDialog(onDismissRequest = { group = emptyList() },
         title = { Text("附近的 ${group.size} 条记录 · ${group.sumOf { it.entry.photos.size }} 张") },
@@ -297,6 +309,7 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
         var failed by remember(frame, offline) { mutableStateOf(false) }
         Box(Modifier.fillMaxSize().pointerInput(camera, w, h) {
             detectTransformGestures { center, pan, scale, _ ->
+                playback?.manual()
                 val old = camera.world
                 camera.zoom = (camera.zoom + log2(scale.toDouble())).coerceIn(1.0, 18.0)
                 val factor = 1/old - 1/camera.world
@@ -310,6 +323,7 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
             val clusters = remember(pins, frame, w, h) { groups(pins, frame, w, h) }
             if (fog && frame.zoom > 0) FogLayer(clusters,frame,camera,density)
             if (route) TripLine(pins,camera)
+            if (playback != null) TripLine(playback.trail(),camera)
             clusters.forEach { nearby ->
                 val pin = nearby.first()
                 key(pin.entry.story.id) {
@@ -334,11 +348,17 @@ internal fun Footprints(pins: List<Pin>, camera: MapCamera, reader: JournalReade
                 }
             }
         }
-        Surface(Modifier.align(Alignment.BottomCenter).padding(10.dp), shape = RoundedCornerShape(22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton({ camera.zoom = max(1.0, camera.zoom-1) }) { Text("−") }
-                TextButton({ fit() }) { Text("查看全部") }
-                TextButton({ camera.zoom = min(18.0, camera.zoom+1) }) { Text("＋") }
+        Surface(Modifier.align(Alignment.BottomCenter).padding(8.dp), shape = RoundedCornerShape(22.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ playback?.manual(); camera.zoom = max(1.0,camera.zoom-1) },
+                    Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("−") }
+                if (playback != null) TextButton({ playback.seek(playback.index) }) { Text("回到本站") }
+                else TextButton({ fit() }) { Text("查看全部") }
+                TextButton({ playback?.manual(); camera.zoom = min(18.0,camera.zoom+1) },
+                    Modifier.width(44.dp),contentPadding=PaddingValues(0.dp)) { Text("＋") }
+                if (launchReplay != null && pins.size>1) TextButton(launchReplay,contentPadding=PaddingValues(4.dp)) {
+                    Text("回放")
+                }
                 Text(if (offline) "离线" else "© 高德地图", Modifier.padding(end = 12.dp), fontSize = 11.sp)
             }
         }
