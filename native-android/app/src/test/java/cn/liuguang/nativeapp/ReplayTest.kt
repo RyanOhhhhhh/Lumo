@@ -17,6 +17,15 @@ class ReplayTest {
         assertEquals(15.0,rows.targetFrame().zoom,0.0)
     }
 
+    @Test fun nearbyVisitOrderAndRange() {
+        val anchor=stop(1)
+        fun other(id: Int, lat: Double): Pin {
+            val e=stop(id,7).entry
+            return requireNotNull(e.copy(story=e.story.copy(lat=lat)).pin())
+        }
+        assertEquals(listOf(2L,1L),nearbyVisits(anchor,listOf(anchor,other(2,30.001),other(3,30.002))).map { it.photo.id })
+    }
+
     @Test fun controlsAndRestart() {
         val cursor=ReplayCursor(listOf(stop(1),stop(2),stop(3)))
         cursor.advance()

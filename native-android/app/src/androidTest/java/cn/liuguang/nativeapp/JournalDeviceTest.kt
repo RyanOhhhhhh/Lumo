@@ -416,6 +416,25 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun compareVisits() {
+        val reader=JournalReader(context,-61047L,LumoApi(),"fixture",memory())
+        val e=parseEntry(JSONObject(item)).entry
+        fun visit(id: Long, day: String)=requireNotNull(e.copy(story=e.story.copy(id=id,place="湖边",
+            lat=30.0,lng=120.0,happenedAt="${day}T08:00:00+08:00"),photos=listOf(Photo(id,id,0,100,100))).pin())
+        val all=listOf(visit(1,"2024-05-01"),visit(2,"2025-05-01"),visit(3,"2026-05-01"))
+        try {
+            compose.setContent { ComparePlace(all.last(),all,reader,0,true) }
+            compose.onNodeWithText("过去与现在").performClick()
+            compose.onNodeWithText("过去 · 2024-05-01 · 湖边").assertExists()
+            compose.onNodeWithContentDescription("过去 2025-05-01").performClick()
+            compose.onNodeWithText("过去 · 2025-05-01 · 湖边").assertExists()
+            compose.onNodeWithContentDescription("现在 2025-05-01").assertDoesNotExist()
+            compose.onNodeWithContentDescription("左右对比").assertExists()
+            compose.onNodeWithText("关闭").performClick()
+            compose.onNodeWithText("过去与现在").assertExists()
+        } finally { reader.close() }
+    }
+
     @Test fun dailyTripAndPlaceDrillDown() {
         val reader = JournalReader(context,-41047L,LumoApi(),"fixture",memory())
         val original = parseEntry(JSONObject(item)).entry

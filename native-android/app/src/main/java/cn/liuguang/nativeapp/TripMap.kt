@@ -70,6 +70,10 @@ internal fun TripMap(all: List<Pin>, pins: List<Pin>, period: FootprintPeriod, c
             TextButton({ itinerary = true },Modifier.weight(1f)) {
                 Text("${filter.province ?: filter.city ?: filter.place ?: filter.day} · ${shown.size} 条 ›",maxLines = 2)
             }
+            if (filter.place != null && shown.isNotEmpty()) {
+                val anchor=remember(shown) { shown.maxBy { it.entry.localTime } }
+                ComparePlace(anchor,all,reader,revision,offline)
+            }
             TextButton({ reset() }) { Text("退出筛选") }
         }
         if (itinerary) AlertDialog(onDismissRequest = { itinerary = false },
