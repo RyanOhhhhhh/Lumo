@@ -350,6 +350,40 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun travelPreviewSplitAndSave() {
+        val uid=-59001L
+        val prefs=context.getSharedPreferences("$HOST-$uid-album-sync",0)
+        prefs.edit().clear().apply()
+        val reader=JournalReader(context,uid,LumoApi(),"fixture",memory())
+        val original=parseEntry(JSONObject(item)).entry
+        val a=original.copy(story=original.story.copy(lat=30.0,lng=120.0))
+        val b=original.copy(story=original.story.copy(id=2,lat=30.2,lng=120.1,happenedAt="2026-12-02T06:00:00"),
+            photos=listOf(Photo(123,2,0,10,10)))
+        val state=MemoryState().apply { show(5) }
+        try {
+            compose.setContent { LumoTheme { MemoryPage(state,listOf(a,b),reader,0,true) {} } }
+            fun tap(label:String)=compose.onNodeWithText(label).performClick()
+            tap("预览行程 ›")
+            tap("路线")
+            tap("返回预览")
+            tap("播放照片故事")
+            compose.onNodeWithText("1 / 3").assertExists()
+            tap("‹ 返回")
+            compose.onNodeWithText("从这里拆分").performScrollTo().performClick()
+            tap("保存成册")
+            compose.onNodeWithText("保存 2 本相册").assertExists()
+            compose.runOnIdle { assertTrue(reader.albums.groups.isEmpty()) }
+            tap("确认成册")
+            compose.runOnIdle {
+                val restored=WallAlbums(context,uid)
+                assertEquals(2,restored.groups.size)
+                assertTrue(restored.waiting)
+                assertEquals(listOf(a,b).travelKeys(),restored.groups.values.flatten().toSet())
+                assertFalse(restored.createTrips(listOf(restored.groups.keys.first() to setOf("2-123"))))
+            }
+        } finally { reader.close(); prefs.edit().clear().apply() }
+    }
+
     @Test fun dailyTripAndPlaceDrillDown() {
         val reader = JournalReader(context,-41047L,LumoApi(),"fixture",memory())
         val original = parseEntry(JSONObject(item)).entry

@@ -26,7 +26,7 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
 internal class Book(val year: Int, val month: Int? = null, val photosOnly: Boolean = false,
-    val parent: Book? = null) {
+    val parent: Book? = null, val travel: Set<String>? = null) {
     var page = 0
     var favoritesOnly by mutableStateOf(false)
     var anchor: String? = null
@@ -35,6 +35,9 @@ internal class Book(val year: Int, val month: Int? = null, val photosOnly: Boole
 internal data class MemoryLeaf(val entry: Entry, val photo: Photo?, val count: Int)
 
 internal fun memoryLeaves(entries: List<Entry>, book: Book, marks: Map<Long, Marks>, stars: Set<String>): List<MemoryLeaf> {
+    if (book.travel != null) return travelEntries(entries,book.travel).flatMap { e ->
+        e.photos.filter { !book.favoritesOnly || it.albumKey in stars }.map { MemoryLeaf(e,it,1) }
+    }
     val rows = entries.filter { it.localTime.year == book.year &&
         (book.month == null || it.localTime.monthValue == book.month) }
         .sortedWith(compareBy<Entry> { it.localTime }.thenBy { it.story.id })
@@ -73,7 +76,7 @@ internal fun MemoryBook(state: MemoryState, book: Book, entries: List<Entry>, re
     }
     fun back() { state.book = book.parent }
     BackHandler { back() }
-    val period = "${book.year} 年" + (book.month?.let { " $it 月" } ?: "")
+    val period = if (book.travel != null) "旅行相册" else "${book.year} 年" + (book.month?.let { " $it 月" } ?: "")
     val title = if (book.photosOnly) "照片故事" else if (book.month == null) "年度回忆" else "月度回顾"
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -144,7 +147,8 @@ internal fun MemoryBook(state: MemoryState, book: Book, entries: List<Entry>, re
             val p = leaf.photo
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(e.localTime.format(DateTimeFormatter.ofPattern("M 月 d 日  ·  HH:mm")) +
+                Text(e.localTime.format(DateTimeFormatter.ofPattern(
+                    if (book.travel != null) "yyyy 年 M 月 d 日  ·  HH:mm" else "M 月 d 日  ·  HH:mm")) +
                     if (!book.photosOnly && book.month == null) "   本月 ${leaf.count} 条" else "",
                     style = MaterialTheme.typography.titleMedium,color = MaterialTheme.colorScheme.primary)
                 if (p != null) {

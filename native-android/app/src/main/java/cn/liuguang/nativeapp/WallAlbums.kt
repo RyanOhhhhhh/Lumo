@@ -128,6 +128,17 @@ internal class WallAlbums(context: Context, owner: Long) {
         }
     }
 
+    fun createTrips(parts: List<Pair<String,Set<String>>>): Boolean {
+        if (parts.isEmpty() || parts.map { it.first }.distinct().size != parts.size ||
+            parts.any { (name,ids) -> name in groups || name.isBlank() || name.length>24 ||
+                name.trim()!=name || ids.isEmpty() }) return false
+        groups = groups + parts.toMap()
+        for ((name,ids) in parts) for (id in ids) enqueue("add",name,id)
+        revision++
+        persist()
+        return true
+    }
+
     fun update(name: String, keys: Set<String>, add: Boolean) {
         val old = groups[name].orEmpty()
         val next = if (add) old + keys else old - keys
