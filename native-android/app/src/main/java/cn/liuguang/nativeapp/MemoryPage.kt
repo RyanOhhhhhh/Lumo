@@ -126,7 +126,7 @@ internal class MemoryState {
 internal fun MemoryLinks(state: MemoryState) {
     Row(Modifier.widthIn(max = 660.dp).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly) {
-        listOf(0 to "日历",1 to "那年今日",4 to "大事记",5 to "旅行",2 to "年度统计",3 to "足迹回顾").forEach { (index,label) ->
+        listOf(0 to "日历",1 to "那年今日",4 to "大事记",5 to "旅行",6 to "未来信",2 to "年度统计",3 to "足迹回顾").forEach { (index,label) ->
             TextButton({ if (index == 1) state.onThisDay(null) else state.show(index) },
                 contentPadding=PaddingValues(horizontal=5.dp), colors = ButtonDefaults.textButtonColors(
                 containerColor = if (state.section == index) MaterialTheme.colorScheme.primary.copy(.1f)
@@ -175,6 +175,10 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
             if (offline) Text("仅本机缓存", Modifier.padding(end = 14.dp), fontSize = 12.sp)
         }
         MemoryLinks(state)
+        if (state.section == 6) {
+            Letters(reader,entries,revision)
+            return@Column
+        }
         if (state.section == 5) {
             TravelPage(state,entries,reader,revision,offline,open)
             return@Column

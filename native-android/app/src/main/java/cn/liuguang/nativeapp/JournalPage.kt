@@ -206,7 +206,7 @@ internal fun JournalPage(
             memories.surprise = if (context.daily().getLong("widget",0L) == home.member.id)
                 widgetEntry(entries, today, context.chosenPhoto(today))?.story?.id else null
             organizing = false
-            if (memoryRequested == CALENDAR) memories.visit(today) else memories.show(1)
+            if (memoryRequested == CALENDAR) memories.visit(today) else memories.show(if (memoryRequested=="letters") 6 else 1)
             consumed()
         }
     }

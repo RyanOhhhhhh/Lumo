@@ -55,7 +55,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun receive(source: android.content.Intent) {
-        if ((source.action == MEMORIES || source.action == CALENDAR) && source.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+        if ((source.action == "letters" || source.action == MEMORIES || source.action == CALENDAR) && source.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             model.memoryRequested = source.action
             return
         }

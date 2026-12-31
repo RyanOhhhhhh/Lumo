@@ -416,6 +416,28 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun letterTransfer() {
+        val owner=-62047L
+        val box=LetterBox(context,owner)
+        val store=TokenStore(context,"letters-$owner")
+        val today=java.time.LocalDate.now()
+        val letter=Letter(today,today.plusDays(1),"给未来的我",listOf("1-2"))
+        val reader=JournalReader(context,owner,LumoApi(),"fixture",memory())
+        try {
+            store.clear()
+            box.update(listOf(letter))
+            val pass="instrument-letters"
+            val file=box.export(pass)
+            store.clear()
+            assertTrue(runCatching { LetterBox(context,owner-1).restore(file,pass) }.isFailure)
+            assertEquals(listOf(letter),box.restore(file,pass))
+            compose.setContent { Letters(reader,emptyList(),0) }
+            compose.waitUntil(10000) { compose.onAllNodesWithText("还有 1 天").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(letter.body).assertDoesNotExist()
+            compose.onNodeWithText("拆信").assertDoesNotExist()
+        } finally { reader.close(); store.clear() }
+    }
+
     @Test fun compareVisits() {
         val reader=JournalReader(context,-61047L,LumoApi(),"fixture",memory())
         val e=parseEntry(JSONObject(item)).entry

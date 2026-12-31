@@ -10,7 +10,7 @@ import kotlinx.coroutines.sync.withPermit
 import java.io.Closeable
 
 internal class JournalReader(
-    context: Context, private val userId: Long, private val api: LumoApi, private val token: String,
+    context: Context, internal val userId: Long, private val api: LumoApi, private val token: String,
     private val db: JournalDb = JournalDb.open(context, userId),
     private val allowedNetwork: () -> Boolean = { context.applicationContext.unmetered() }
 ) : Closeable {

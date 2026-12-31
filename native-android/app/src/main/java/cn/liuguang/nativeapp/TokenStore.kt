@@ -56,6 +56,7 @@ internal class TokenStore(context: Context, name: String = "session") : Tokens {
     }
 
     override fun clear() {
+        alertContext?.let { runCatching { mailReminder(it,0) } }
         file.delete()
         alertContext?.let { runCatching { disableBackupAlerts(it) } }
         if (store.containsAlias(alias)) store.deleteEntry(alias)
