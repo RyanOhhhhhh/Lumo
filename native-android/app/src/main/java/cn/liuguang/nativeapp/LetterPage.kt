@@ -22,9 +22,10 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
 @Composable
-internal fun Letters(reader:JournalReader,entries:List<Entry>,revision:Int) {
+internal fun Letters(reader:JournalReader,entries:List<Entry>,revision:Int,offline:Boolean=false) {
     val ctx=LocalContext.current
-    val box=remember(reader) { LetterBox(ctx,reader.userId) }
+    val sync=reader.letterSync
+    val box=sync.box
     val scope=rememberCoroutineScope()
     var rows by remember(box) { mutableStateOf<List<Letter>?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -43,11 +44,18 @@ internal fun Letters(reader:JournalReader,entries:List<Entry>,revision:Int) {
         scope.launch {
             try {
                 rows=withContext(Dispatchers.IO) { work() }
+                if (success.isNotEmpty()) sync.schedule()
                 writing=false
                 msg=success
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) { msg="操作失败，请检查账号、文件、密码和可用空间" }
             finally { busy=false }
+        }
+    }
+    LaunchedEffect(sync.version,busy) {
+        if (sync.version>0 && !busy) {
+            try { rows=withContext(Dispatchers.IO) { box.load() } }
+            catch (e:java.io.IOException) { msg="请重新打开信箱" }
         }
     }
     LaunchedEffect(box) {
@@ -90,12 +98,13 @@ internal fun Letters(reader:JournalReader,entries:List<Entry>,revision:Int) {
         verticalArrangement=Arrangement.spacedBy(10.dp)) {
         item {
             Text("写给未来的信",style=MaterialTheme.typography.headlineSmall)
-            Text("仅本机加密保存。换机或卸载前请导出，使用同一账号和备份密码恢复。照片关联原记录，隐藏或删除后不可见。")
+            Text("默认本机加密保存。换机可用同步密码恢复，也可手动导出备份。照片关联原记录，隐藏或删除后不可见。")
             Row {
                 Button({ msg=""; writing=true },enabled=rows!=null && !busy) { Text("写信") }
                 TextButton({ transfer="导出" },enabled=!rows.isNullOrEmpty() && !busy) { Text("导出") }
                 TextButton({ transfer="恢复" },enabled=rows!=null && !busy) { Text("恢复") }
             }
+            LetterSyncPanel(sync,offline)
             TextButton({
                 if (!notify && Build.VERSION.SDK_INT>=33) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 else reminder(!notify)
@@ -121,7 +130,7 @@ internal fun Letters(reader:JournalReader,entries:List<Entry>,revision:Int) {
         }
     }
     if (writing) WriteLetter(photos,reader,revision,busy,msg,{ writing=false }) { letter ->
-        runJob("已封存，记得更新换机备份") { box.update(listOf(letter)) }
+        runJob("已封存，请确认同步或导出备份") { box.update(listOf(letter)) }
     }
     opened?.takeIf { it.ready(today) }?.let { letter ->
         Dialog({ opened=null }) {
@@ -212,7 +221,7 @@ private fun WriteLetter(photos:List<Photo>,reader:JournalReader,revision:Int,bus
         }
         if (discard || confirm) AlertDialog(onDismissRequest={ discard=false; confirm=false },
             title={ Text(if (discard) "放弃这封信？" else "在 $due 开启？") },
-            text={ Text(if (discard) "未封存的内容将丢失。" else "封存后无法修改或提前拆信。开启按手机本地日期判断，调整系统时间可能提前开启。信件仅存本机，请另行导出。") },
+            text={ Text(if (discard) "未封存的内容将丢失。" else "封存后无法修改或提前拆信。开启按手机本地日期判断，调整系统时间可能提前开启。请确认同步成功或另行导出。") },
             dismissButton={ TextButton({ discard=false; confirm=false }) { Text("继续写") } },
             confirmButton={ TextButton({
                 if (discard) close() else {

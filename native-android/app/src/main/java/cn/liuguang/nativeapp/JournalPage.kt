@@ -145,6 +145,9 @@ internal fun JournalPage(
             syncing = false
         }
     }
+    LaunchedEffect(reader,revisionLoaded,reader.letterSync.request,home.offline) {
+        if (!home.offline && (revisionLoaded>0 || reader.letterSync.request>0)) reader.letterSync.sync()
+    }
     LaunchedEffect(reader, revisionLoaded, reader.organizer.revision, home.offline) {
         if (!home.offline && revisionLoaded > 0) try {
             kotlinx.coroutines.delay(350)

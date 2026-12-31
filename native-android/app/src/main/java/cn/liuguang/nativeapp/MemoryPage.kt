@@ -176,7 +176,7 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
         }
         MemoryLinks(state)
         if (state.section == 6) {
-            Letters(reader,entries,revision)
+            Letters(reader,entries,revision,offline)
             return@Column
         }
         if (state.section == 5) {

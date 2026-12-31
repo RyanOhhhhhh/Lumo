@@ -71,6 +71,9 @@ internal class LumoApi(
     private val uploads = client.newBuilder().callTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(90, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build()
 
+    fun letters(token:String,known:String)=call("/api/letters?known=$known",token)
+    fun saveLetters(token:String,body:JSONObject)=call("/api/letters",token,body).getString("revision")
+
     fun storyIndex(token: String): Map<String,String> {
         val items = call("/api/media/stories",token).getJSONArray("items")
         return buildMap {

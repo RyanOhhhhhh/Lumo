@@ -16,6 +16,7 @@ internal class JournalReader(
 ) : Closeable {
     private val dao = db.journal()
     private val app = context.applicationContext
+    val letterSync=LetterSync(app,userId,{ api.letters(token,it) },{ api.saveLetters(token,it) })
     val motion = MotionLibrary(app, userId)
     val organizer = Organizer(app,userId)
     val stories = PhotoStories(app,userId)

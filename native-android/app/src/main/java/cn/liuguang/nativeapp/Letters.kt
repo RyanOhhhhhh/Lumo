@@ -57,8 +57,10 @@ internal class LetterBox(context:Context,val owner:Long) {
     fun update(incoming:List<Letter>)=synchronized(lock) {
         mergeLetters(load(),incoming).also { store.save(encode(it)) }
     }
-    fun export(password:String)=LetterArchive.pack(encode(load()).toByteArray(),password)
-    fun restore(bytes:ByteArray,password:String)=update(decode(LetterArchive.unpack(bytes,password).decodeToString()))
+    fun pack(rows:List<Letter>,password:String)=LetterArchive.pack(encode(rows).toByteArray(),password)
+    fun export(password:String)=pack(load(),password)
+    fun unpack(bytes:ByteArray,password:String)=decode(LetterArchive.unpack(bytes,password).decodeToString())
+    fun restore(bytes:ByteArray,password:String)=update(unpack(bytes,password))
     companion object { val lock=Any() }
 }
 

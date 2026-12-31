@@ -16,7 +16,7 @@
  * - 仓库根 `CHANGELOG.md`
  */
 
-export const APP_VERSION = '0.35.0'
+export const APP_VERSION = '0.36.0'
 
 export interface Release {
   version: string
@@ -26,6 +26,11 @@ export interface Release {
 
 /** 最新在前。 */
 export const RELEASES: Release[] = [
+  {
+    version: '0.36.0',
+    date: '2027-01-01',
+    items: ['支持原生安卓未来信加密同步，按账号隔离并检测多设备写入冲突。']
+  },
   {
     version: '0.35.0',
     date: '2026-12-30',

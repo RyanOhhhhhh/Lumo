@@ -29,6 +29,14 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+class LetterVault(Base):
+    __tablename__ = "letter_vaults"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[str] = mapped_column(String(32))
+    archive: Mapped[str] = mapped_column(Text)
+
+
 class SitePolicy(Base):
     """站点级注册规则。没有配置行时沿用部署配置。"""
     __tablename__ = "site_policy"

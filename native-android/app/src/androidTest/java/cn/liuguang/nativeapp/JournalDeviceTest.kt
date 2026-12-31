@@ -416,6 +416,54 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun letterCloudMerge() {
+        val user=-63047L
+        val store=TokenStore(context,"letters-$user")
+        val key=TokenStore(context,"letter-sync-$user")
+        val today=java.time.LocalDate.now()
+        val a=Letter(today,today.plusDays(1),"本机",emptyList())
+        val b=a.copy(body="另一台",id=java.util.UUID.randomUUID().toString())
+        val pass="test-letters-63000"
+        var remote=""
+        var rev=""
+        var writes=0
+        fun device()=LetterSync(context,user,{ known ->
+            JSONObject().put("revision",rev).apply { if (known!=rev) put("archive",remote) }
+        },{ body ->
+            writes++
+            if (writes==1) {
+                remote=java.util.Base64.getEncoder().encodeToString(LetterBox(context,user).pack(listOf(b),pass))
+                rev="first"
+                throw ApiFailure(409)
+            }
+            check(body.getString("revision")==rev)
+            remote=body.getString("archive")
+            rev="rev$writes"
+            rev
+        })
+        try {
+            store.clear()
+            key.clear()
+            val local=device()
+            local.box.update(listOf(a))
+            kotlinx.coroutines.runBlocking {
+                assertTrue(local.sync(pass))
+                assertEquals(setOf(a,b),local.box.load().toSet())
+                assertTrue(local.sync())
+                assertEquals(2,writes)
+                local.disconnect()
+                store.clear()
+                val second=device()
+                assertFalse(second.sync(pass+"x"))
+                assertTrue(second.box.load().isEmpty())
+                assertEquals(2,writes)
+                assertTrue(second.sync(pass))
+                assertEquals(setOf(a,b),second.box.load().toSet())
+                assertEquals(2,writes)
+            }
+        } finally { store.clear(); key.clear() }
+    }
+
     @Test fun letterTransfer() {
         val owner=-62047L
         val box=LetterBox(context,owner)
