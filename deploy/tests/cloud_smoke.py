@@ -29,6 +29,20 @@ with tempfile.TemporaryDirectory() as tmp:
       insert into entries values('fixture-only');
       create table reports(id);create table report_runs(id);create table site_policy(id);create table album_members(id);
     """)
+    from cloud_backup import inventory
+    assert "letter_vaults" not in inventory(db)[1]
+    db.execute("create table letter_vaults(user_id integer primary key,revision text,archive text)")
+    db.execute("insert into letter_vaults values(1,'rev','fixture-ciphertext')")
+    db.commit()
+    assert inventory(db)[1]["letter_vaults"] == 1
+    db.execute("create table unexpected(id)")
+    try:
+        inventory(db)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown tables must require review")
+    db.execute("drop table unexpected")
     out = home/"out"
     from cloud_delta import build, sync
     from cloud_restore import read, restore

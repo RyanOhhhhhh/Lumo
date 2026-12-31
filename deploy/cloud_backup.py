@@ -32,6 +32,9 @@ def inventory(db):
         raise ValueError("database integrity")
     expected = {"users", "entries", "media", "album_members", "reports", "report_runs", "site_policy"}
     tables = {t for t, in db.execute("select name from sqlite_master where type='table'") if not t.startswith("sqlite_")}
+    # Legacy snapshots predate the optional encrypted future-letter vault.
+    if "letter_vaults" in tables:
+        expected.add("letter_vaults")
     if tables != expected:
         raise ValueError("review changed database schema")
     refs = {}
