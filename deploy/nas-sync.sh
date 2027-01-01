@@ -98,18 +98,39 @@ CIFS_OPTS_MIN="credentials=$CREED,vers=3.0,iocharset=utf8"
 NAS_ROOT="$NAS_MOUNT${NAS_SUBDIR:+/$NAS_SUBDIR}"
 
 # ---------- 1. 挂载 ----------
+# 仅重试挂载阶段能识别的临时网络错误。保留 flock，尚未创建快照或写入 NAS。
+mount_share() {
+  local wait_min detail
+  local network_error='mount error\((11|101|103|104|110|111|112|113|115)\)|No route to host|Network is unreachable|Connection timed out|Host is down|Connection refused|Connection reset'
+  for wait_min in 0 5 15 30; do
+    if (( wait_min )); then
+      log "NAS 网络暂不可达，等待 ${wait_min} 分钟后重试挂载"
+      sleep "${wait_min}m"
+      mountpoint -q "$NAS_MOUNT" && die "等待期间挂载点已被占用，停止本次同步"
+    fi
+    log "挂载 //$NAS_HOST/$NAS_SHARE -> $NAS_MOUNT"
+    if mount -t cifs "//$NAS_HOST/$NAS_SHARE" "$NAS_MOUNT" -o "$CIFS_OPTS" 2>/dev/null; then
+      MOUNTED_BY_US=1
+      return 0
+    fi
+    log "完整选项挂载失败，改用最小选项重试"
+    # 只匹配 mount.cifs 的诊断信息，不将可能包含敏感参数的原文写入日志。
+    if detail=$(LC_ALL=C mount -t cifs "//$NAS_HOST/$NAS_SHARE" "$NAS_MOUNT" -o "$CIFS_OPTS_MIN" 2>&1); then
+      MOUNTED_BY_US=1
+      return 0
+    fi
+    if [[ "$MODE" != sync || ! "$detail" =~ $network_error ]]; then
+      die "挂载失败（检查 NAS 地址、共享名、账号密码、SMB 是否开启）"
+    fi
+  done
+  die "NAS 网络故障，挂载重试 3 次仍失败"
+}
+
 mkdir -p "$NAS_MOUNT"
 if mountpoint -q "$NAS_MOUNT"; then
   log "已挂载：$NAS_MOUNT"
 else
-  log "挂载 //$NAS_HOST/$NAS_SHARE -> $NAS_MOUNT"
-  if ! mount -t cifs "//$NAS_HOST/$NAS_SHARE" "$NAS_MOUNT" -o "$CIFS_OPTS" 2>/dev/null; then
-    # 不同内核接受的选项不一样：先退到最小选项，至少保证能挂上
-    log "完整选项挂载失败，改用最小选项重试"
-    mount -t cifs "//$NAS_HOST/$NAS_SHARE" "$NAS_MOUNT" -o "$CIFS_OPTS_MIN" \
-      || die "挂载失败（检查 NAS 地址、共享名、账号密码、SMB 是否开启）"
-  fi
-  MOUNTED_BY_US=1
+  mount_share
 fi
 
 if [[ "$MODE" == "check" ]]; then

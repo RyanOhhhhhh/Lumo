@@ -42,7 +42,7 @@ Environment=TZ=Asia/Shanghai
 ExecStart=/usr/bin/bash /usr/local/bin/lumo-nas-sync
 Nice=10
 IOSchedulingClass=idle
-# NAS 关机/断网时别反复重启，交回给下次定时
+# 挂载网络重试由同步脚本限次处理，避免重复执行整个同步任务
 Restart=no
 TimeoutStartSec=2h
 EOF

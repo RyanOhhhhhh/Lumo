@@ -133,6 +133,16 @@ cd /srv/lumo && docker compose -f deploy/compose.yml restart api
 
 ## 五、每日备份
 
+### N100 的 NAS 定时同步
+
+每天北京时间 01:00 由 lumo-nas-sync.timer 触发，随机延迟最多 5 分钟。新部署使用 nas-sync-install.sh，已安装的机器只需更新 /usr/local/bin/lumo-nas-sync。不要同时配置下方旧版 cron。
+
+正式同步遇到临时网络错误时，挂载会依次等待 5、15、30 分钟再试。期间保留任务锁，最多四轮，每轮先尝试完整选项，失败后再用最小选项。认证错误、未识别错误、传输或回收阶段失败会直接退出。--check 和 --dry-run 不等待。查看 /srv/lumo/lumo-data/nas-sync.log 了解挂载和最终结果。
+
+在 Linux 上运行 bash deploy/tests/nas-mount-retry.sh 可模拟断网与恢复。测试不需要管理员权限或真实 NAS。
+
+### 旧版 backup.sh 定时任务
+
 ```bash
 sudo cp /srv/lumo/deploy/backup.sh /usr/local/bin/lumo-backup
 sudo chmod +x /usr/local/bin/lumo-backup
