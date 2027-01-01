@@ -416,6 +416,24 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun annualPages() {
+        val reader=JournalReader(context,-64047L,LumoApi(),"fixture",memory())
+        val row=parseEntry(JSONObject(item)).entry.copy(photos=emptyList())
+        val review=YearReview(listOf(row),row.localTime.year)
+        try {
+            compose.setContent { AnnualReport(review,reader,0) {} }
+            fun tap(label:String) = compose.onNodeWithText(label).performClick()
+            tap("下一页")
+            compose.onNodeWithText("2 / 3").assertExists()
+            tap("下一页")
+            tap("预览分享长图")
+            compose.onNodeWithText("选择接收方").assertExists()
+            tap("取消")
+            tap("再看一次")
+            compose.onNodeWithText("1 / 3").assertExists()
+        } finally { reader.close() }
+    }
+
     @Test fun letterCloudMerge() {
         val user=-63047L
         val store=TokenStore(context,"letters-$user")

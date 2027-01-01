@@ -148,6 +148,7 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
     val month = YearMonth.from(date)
     val years by remember(entries, today) { lazy { (entries.map { it.localTime.year } + today.year).distinct().sortedDescending() } }
     val selectedYear = state.year
+    var annual by remember(selectedYear,state.section) { mutableStateOf(false) }
     val review by remember(entries, selectedYear) { lazy { YearReview(entries, selectedYear) } }
     val anchor = state.anniversaryDate
     val memories by remember(entries, today,anchor) { lazy {
@@ -160,6 +161,9 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
     val earlier by remember(entries, today) { lazy { entries.filter { it.localTime.toLocalDate() < today } } }
     val pool by remember(entries,today,state.theme) { lazy { earlier.filter(state.theme::accepts) } }
     val surprise = remember(entries, today, state.surprise) { state.surprise?.let { id -> earlier.firstOrNull { it.story.id == id } } }
+    if (annual && review.rows.isNotEmpty()) {
+        key(review) { AnnualReport(review,reader,revision) { annual=false } }
+    }
     val matches = when (state.section) {
         0 -> byDay[date].orEmpty()
         1 -> if (surprise != null) listOf(surprise) else memories
@@ -308,7 +312,10 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                             }
                         }
                         Text("${review.dates.size} 天留下了记录", fontWeight = FontWeight.Bold, fontSize = 23.sp)
-                        if (review.rows.isNotEmpty()) FilledTonalButton({ state.book = Book(selectedYear) }) { Text("年度回忆") }
+                        if (review.rows.isNotEmpty()) {
+                            Button({ annual=true }) { Text("年度回忆报告") }
+                            FilledTonalButton({ state.book = Book(selectedYear) }) { Text("年度回忆") }
+                        }
                         Text("${review.rows.size} 条记录 · ${review.photos} 张照片 · 最长连续 ${review.longest} 天")
                         if (review.moods.isNotEmpty()) Text(review.moods.take(3).joinToString("   ") { "${it.key.moodLabel()} ${it.value} 次" })
                         HorizontalDivider()
