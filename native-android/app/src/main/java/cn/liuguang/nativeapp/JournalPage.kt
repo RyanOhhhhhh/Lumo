@@ -627,7 +627,8 @@ internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modif
             }
             MarkLabel(reader.organizer.rows[s.id])
             if (s.content.isNotBlank()) Text(markedText(searchExcerpt(s.content,terms),terms), maxLines = 4, overflow = TextOverflow.Ellipsis,
-                fontSize = 16.sp, lineHeight = LocalDisplay.current.leading(25))
+                fontSize = 16.sp, fontFamily = LocalDisplay.current.family, fontWeight = LocalDisplay.current.weight,
+                        lineHeight = LocalDisplay.current.leading(25))
             val count = entry.photos.size
             if (count >= 3) Row(Modifier.fillMaxWidth().aspectRatio(1.62f).clip(RoundedCornerShape(15.dp)),
                 horizontalArrangement=Arrangement.spacedBy(4.dp)) {

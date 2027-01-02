@@ -66,6 +66,7 @@ internal fun WritingTools(text: String, enabled: Boolean, update: (String) -> Un
                 }, Modifier.weight(1f).fillMaxWidth().focusRequester(request)
                     .semantics { contentDescription = "专注正文" },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp,
+                        fontFamily = LocalDisplay.current.family, fontWeight = LocalDisplay.current.weight,
                         lineHeight = LocalDisplay.current.leading(29), color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary))
                 Text(stats, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodySmall)

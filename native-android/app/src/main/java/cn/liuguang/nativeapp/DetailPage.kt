@@ -161,7 +161,8 @@ internal fun DetailPage(
                 Text("有本机修改尚未提交，下方仍显示上次同步的内容。", color = colors.primary)
             }
             if (s.content.isNotBlank()) item {
-                SelectionContainer { Text(s.content, fontSize = 18.sp, lineHeight = LocalDisplay.current.leading(31)) }
+                SelectionContainer { Text(s.content, fontSize = 18.sp, fontFamily = LocalDisplay.current.family, fontWeight = LocalDisplay.current.weight,
+                        lineHeight = LocalDisplay.current.leading(31)) }
             }
             if (offline && entry.photos.isNotEmpty()) item {
                 Text("点开可浏览本机缩略图和已缓存的实况", fontSize = 13.sp, color = colors.onSurfaceVariant)

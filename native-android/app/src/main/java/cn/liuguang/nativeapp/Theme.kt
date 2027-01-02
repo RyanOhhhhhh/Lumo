@@ -72,6 +72,14 @@ internal fun journalColors(palette: Int,dark: Boolean): androidx.compose.materia
             onSecondaryContainer=if (dark) Color(0xFFFFE3EA) else Color(0xFF76233D),
             onSurfaceVariant=if (dark) Color(0xFFDEC1CB) else Color(0xFF75565F),
             outlineVariant=if (dark) Color(0xFF63414F) else Color(0xFFF0D9E0))
+        5 -> base.copy(primary=if (dark) Color(0xFFE7BF97) else Color(0xFF74502D),
+            onPrimary=if (dark) Color(0xFF412509) else Color.White,
+            background=if (dark) Color(0xFF211E19) else Color(0xFFFAF6EF),
+            surface=if (dark) Color(0xFF302B24) else Color(0xFFFFFCF6),
+            secondaryContainer=if (dark) Color(0xFF51402B) else Color(0xFFF0E4D1),
+            onSecondaryContainer=if (dark) Color(0xFFFFE6C5) else Color(0xFF52371B),
+            onSurfaceVariant=if (dark) Color(0xFFDACCB9) else Color(0xFF645746),
+            outlineVariant=if (dark) Color(0xFF594D40) else Color(0xFFE6DACA))
         else -> base
     }
     fun layer(amount: Float) = androidx.compose.ui.graphics.lerp(colors.surface,colors.primary,amount)
@@ -108,8 +116,13 @@ internal fun LumoTheme(content: @Composable () -> Unit) {
     val factor = when (options.size) { 0 -> .92f; 2 -> 1.12f; else -> 1f }
     CompositionLocalProvider(LocalMotionEnabled provides (systemMotion && options.motion),
         LocalNight provides dark,LocalDisplay provides options, LocalChangeDisplay provides {
+        val recolor = options.palette != it.palette
         options = it
         it.save(store)
+        if (recolor) {
+            CalendarWidget.refresh(context)
+            MemoryWidget.refresh(context)
+        }
     }, LocalDensity provides Density(density.density, density.fontScale * factor)) {
         MaterialTheme(colorScheme = colors, content = content)
     }

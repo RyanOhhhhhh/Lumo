@@ -124,6 +124,9 @@ class MemoryWidget : AppWidgetProvider() {
         private var job: Job? = null
         private fun render(context: Context, photo: Bitmap? = null, date: String? = null) {
             val views = RemoteViews(context.packageName, R.layout.memory_widget)
+            val accent = context.widgetAccent()
+            views.setInt(R.id.memory_caption, "setBackgroundColor", accent)
+            views.setInt(R.id.memory_actions, "setBackgroundColor", accent)
             if (photo != null) {
                 views.setImageViewBitmap(R.id.memory_photo, photo)
                 views.setTextViewText(R.id.memory_caption, "留光  ·  $date")

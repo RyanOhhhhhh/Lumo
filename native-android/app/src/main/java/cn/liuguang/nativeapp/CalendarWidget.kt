@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.*
 import android.widget.RemoteViews
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.edit
 import java.time.LocalDate
 import java.time.YearMonth
@@ -17,12 +18,15 @@ internal fun monthMarks(entries: List<Entry>, today: LocalDate) = entries.mapNot
     if (YearMonth.from(day) == YearMonth.from(today)) day.dayOfMonth else null
 }.toSet()
 
-private fun grid(today: LocalDate, marks: Set<Int>): Bitmap {
+// Widgets have a light paper background regardless of the app night mode.
+internal fun Context.widgetAccent(): Int =
+    journalColors(DisplayOptions.read(getSharedPreferences("reading",0)).palette,false).primary.toArgb()
+
+private fun grid(today: LocalDate, marks: Set<Int>, accent: Int): Bitmap {
     val image = Bitmap.createBitmap(560,416,Bitmap.Config.ARGB_8888)
     val canvas = Canvas(image)
     val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     val month = YearMonth.from(today)
-    val accent = 0xff93432e.toInt()
     ink.color = accent
     ink.textSize = 31f
     ink.isFakeBoldText = true
@@ -40,7 +44,7 @@ private fun grid(today: LocalDate, marks: Set<Int>): Bitmap {
         val y = 120f + index/7*53f
         ink.color = accent
         if (day == today.dayOfMonth) canvas.drawCircle(x,y,21f,ink)
-        if (day in marks) canvas.drawCircle(x,y+24f,4f,ink)
+        if (day in marks) canvas.drawCircle(x,y+26f,3.5f,ink)
         ink.color = if (day == today.dayOfMonth) Color.WHITE else 0xff392d29.toInt()
         canvas.drawText(day.toString(),x,y+9f,ink)
     }
@@ -71,7 +75,7 @@ class CalendarWidget : AppWidgetProvider() {
                 !app.getSharedPreferences("privacy",0).getBoolean("enabled",false)
             fun render(days: Set<Int>) {
                 val views = RemoteViews(app.packageName,R.layout.calendar_widget)
-                views.setImageViewBitmap(R.id.month_grid,grid(today,days))
+                views.setImageViewBitmap(R.id.month_grid,grid(today,days,app.widgetAccent()))
                 views.setOnClickPendingIntent(R.id.month_grid,app.action(CALENDAR))
                 manager.updateAppWidget(component,views)
             }

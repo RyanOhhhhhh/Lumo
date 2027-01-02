@@ -168,7 +168,8 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                             modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp)
                                 .semantics { contentDescription = "记录正文" },
                             readOnly = !enabled, textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = colors.onSurface, fontSize = 18.sp, lineHeight = LocalDisplay.current.leading(29)
+                                color = colors.onSurface, fontSize = 18.sp, fontFamily = LocalDisplay.current.family, fontWeight = LocalDisplay.current.weight,
+                        lineHeight = LocalDisplay.current.leading(29)
                             ), maxLines = 12, cursorBrush = SolidColor(colors.primary),
                             decorationBox = { field ->
                                 Box {

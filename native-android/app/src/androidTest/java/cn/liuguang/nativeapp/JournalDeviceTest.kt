@@ -1948,7 +1948,19 @@ class JournalDeviceTest {
             val saved = DisplayOptions.read(prefs)
             assertEquals(3,saved.palette)
             assertEquals(2,saved.brightness)
-            compose.onNodeWithText("舒展").performScrollTo().performClick()
+            compose.onNodeWithText("茶棕").performScrollTo().performClick()
+            compose.onNodeWithText("衬线").performScrollTo().performClick()
+            compose.runOnIdle {
+                assertEquals(5, DisplayOptions.read(prefs).palette)
+                assertEquals(1, DisplayOptions.read(prefs).face)
+                assertEquals(0xff74502d.toInt(),context.widgetAccent())
+            }
+            compose.onNodeWithText("加粗").performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(2, DisplayOptions.read(prefs).face) }
+            // Keep the chip clear of the system navigation inset on short screens.
+            compose.onNodeWithText("时间轴与详情时间").performScrollTo()
+            compose.onNodeWithText("舒展").assertIsDisplayed().performClick()
+            compose.onNodeWithText("舒展").assertIsSelected()
             compose.runOnIdle { assertEquals(2,DisplayOptions.read(prefs).spacing) }
             compose.onNodeWithText("恢复默认外观与阅读设置").performScrollTo().performClick()
             assertEquals(DisplayOptions(),DisplayOptions.read(prefs))
