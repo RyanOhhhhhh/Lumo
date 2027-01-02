@@ -535,26 +535,36 @@ private fun Timeline(
         }
         grouped.forEach { (year, byMonth) ->
             item("year-$year") {
+                val total=remember(byMonth) { byMonth.values.sumOf { it.size } }
                 val heading = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
                 Row(heading.fillMaxWidth().clickable { toggleYear(year) }.padding(6.dp, 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("${year} 年", fontWeight = FontWeight.Bold, fontSize = 21.sp)
+                    Text("${year} 年", fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                    Text("  $total 条",fontSize=12.sp,color=colors.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
                     Text(if (year in years) "展开全年 ＋" else "收起全年 －", color = colors.onSurfaceVariant, fontSize = 12.sp)
                 }
             }
             if (year !in years) byMonth.forEach { (month, items) ->
                 stickyHeader("month-$month") {
-                    Row(Modifier.fillMaxWidth().background(colors.background)
-                        .clickable { expanded.toggle(month) }.padding(6.dp, 12.dp),
+                    val isOpen=month in expanded
+                    val count=remember(items) { items.sumOf { it.photos.size } }
+                    val cover=remember(items) { items.firstNotNullOfOrNull { it.photos.firstOrNull() } }
+                    Row(Modifier.fillMaxWidth().background(colors.background).padding(vertical=3.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if(isOpen) colors.primaryContainer.copy(.55f) else colors.surfaceContainerLow)
+                        .clickable { expanded.toggle(month) }.heightIn(min=48.dp).padding(12.dp, 7.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("${month.monthValue} 月", color = colors.primary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text("   ${items.size} 条", color = colors.onSurfaceVariant, fontSize = 12.sp)
+                        Text("   ${items.size} 条" + if(count>0) " · $count 张" else "",
+                            color = colors.onSurfaceVariant, fontSize = 12.sp)
                         Spacer(Modifier.weight(1f))
-                        val angle by animateFloatAsState(if (month in expanded) 180f else 0f,
+                        if(!isOpen && cover!=null) Box(Modifier.padding(end=12.dp).size(34.dp).clip(RoundedCornerShape(9.dp))) {
+                            Cover(cover,reader,revision,"月份封面",enableMotion=false)
+                        }
+                        val angle by animateFloatAsState(if (isOpen) 180f else 0f,
                             tween(if (LocalDisplay.current.motion) 190 else 0), label = "月份折叠")
-                        Text(if (month in expanded) "－" else "＋", Modifier.graphicsLayer { rotationZ = angle },
-                            color = colors.primary)
+                        FoldArrow(isOpen,angle)
                     }
                 }
                 val preview = month == latest && items.size > PREVIEW_COUNT
@@ -578,6 +588,8 @@ private fun Timeline(
                                     Text(day.format(DateTimeFormatter.ofPattern("EEE", Locale.CHINA)),
                                         fontSize = 11.sp, color = colors.onSurfaceVariant)
                                 }
+                                if (!first) Box(Modifier.padding(top=17.dp,bottom=6.dp).size(7.dp)
+                                    .background(colors.primary.copy(.45f),CircleShape))
                                 Box(Modifier.width(1.dp).weight(1f).background(colors.outlineVariant))
                             }
                             StoryCard(entry, reader, revision, Modifier.weight(1f).padding(start = 9.dp, bottom = 16.dp)) {
@@ -630,7 +642,7 @@ internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modif
             } else if (count > 0) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 entry.photos.take(3).forEachIndexed { index, photo ->
-                    val ratio = if (count == 1) (photo.width.toFloat() / photo.height.coerceAtLeast(1)).coerceIn(1f, 1.9f) else 1f
+                    val ratio = if (count == 1) (photo.width.toFloat() / photo.height.coerceAtLeast(1)).coerceIn(.82f, 1.9f) else 1f
                     Box(Modifier.weight(1f).aspectRatio(ratio).background(colors.outlineVariant.copy(.42f)),
                         contentAlignment = Alignment.Center) {
                         val bytes by produceState<ByteArray?>(null, reader, photo.id, revision) {

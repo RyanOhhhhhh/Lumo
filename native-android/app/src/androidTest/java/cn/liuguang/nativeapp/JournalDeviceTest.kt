@@ -1049,6 +1049,14 @@ class JournalDeviceTest {
         }
     }
 
+    private fun openFixtureYear(month:String) {
+        compose.waitUntil(8000) { compose.onAllNodesWithText("2026 年").fetchSemanticsNodes().isNotEmpty() }
+        if(java.time.LocalDate.now().year!=2026) {
+            compose.onNodeWithText(month).assertDoesNotExist()
+            compose.onNodeWithText("2026 年").performClick()
+        }
+    }
+
     @Test fun cachedTimelineAndTwoQueuedPostsWorkWithoutNetwork() {
         val db = memory()
         val tasks = Room.inMemoryDatabaseBuilder(context, OutboxDb::class.java).build()
@@ -1068,6 +1076,7 @@ class JournalDeviceTest {
             }
             val home = Screen.Home(Member(-95, "测试"), null, null, offline = true)
             compose.setContent { if (attached.value) LumoTheme { JournalPage(home, reader, {}, outbox = queue) {} } }
+            openFixtureYear("11 月")
             compose.waitUntil(8000) { compose.onAllNodesWithText("待同步 2 条").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("离线浏览 · 仅显示本机缓存").assertIsDisplayed()
             compose.onNodeWithText("风小了，走路回家。").assertIsDisplayed()
@@ -1259,6 +1268,7 @@ class JournalDeviceTest {
             val first = compose.runOnIdle { requireNotNull(state.surprise) }
             compose.onNodeWithText("再抽一条").performScrollTo().performClick()
             compose.runOnIdle { assertNotEquals(first,requireNotNull(state.surprise)) }
+            compose.onNodeWithText("时光中心").performClick()
             compose.onNodeWithText("足迹回顾").performScrollTo().performClick()
             compose.onNodeWithText("旧桥").assertExists()
             compose.onNodeWithText("在地图看").performClick()
@@ -1266,6 +1276,19 @@ class JournalDeviceTest {
             compose.onNodeWithText("看当天").performClick()
             compose.onNodeWithText("2023-12-01 · 1 条").assertExists()
         } finally { reader.close() }
+    }
+
+    @Test fun memoryHubSwitchAndDismiss() {
+        val state=MemoryState()
+        compose.setContent { LumoTheme { MemoryLinks(state) } }
+        compose.onNodeWithText("时光中心").performClick()
+        compose.onNodeWithText("关闭").performClick()
+        compose.runOnIdle { assertEquals(-1,state.section) }
+        for ((id,title) in memoryGroups.flatMap { it.second }.sortedByDescending { it.first }) {
+            compose.onNodeWithText("时光中心").performClick()
+            compose.onNodeWithText(title).performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(id,state.section) }
+        }
     }
 
     @Test fun calendarMemoryAndYearLinksOpenSameEntry() {
@@ -1301,8 +1324,10 @@ class JournalDeviceTest {
             compose.onNodeWithText("$today · 1 条").assertExists()
             compose.waitUntil(8000) { compose.onAllNodesWithContentDescription("$today 日历封面").fetchSemanticsNodes().isNotEmpty() }
             preview("calendar")
+            compose.onNodeWithText("时光中心").performClick()
             compose.onNodeWithText("那年今日").performClick()
             compose.onNodeWithText("去年散步").assertExists()
+            compose.onNodeWithText("时光中心").performClick()
             compose.onNodeWithText("年度统计").performClick()
             compose.onNodeWithText("${last.year} 年").performClick()
             compose.onNodeWithText("${days.size + 1} 天留下了记录").assertExists()
@@ -2107,15 +2132,25 @@ class JournalDeviceTest {
             compose.setContent { LumoTheme {
                 JournalPage(Screen.Home(Member(-87, "示例"), null, null, true), reader, {}) {}
             } }
+            openFixtureYear("12 月")
+            fun reveal(title:String) {
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(title))
+            }
             compose.waitUntil(8000) { compose.onAllNodesWithText("十二月第4条").fetchSemanticsNodes().isNotEmpty() }
             for (i in 2..4) compose.onNodeWithText("十二月第${i}条").assertExists()
             compose.onNodeWithText("十二月第1条").assertDoesNotExist()
+            reveal("展开本月其余 1 条")
             compose.onNodeWithText("展开本月其余 1 条").performScrollTo().performClick()
+            reveal("十二月第1条")
             compose.onNodeWithText("十二月第1条").performScrollTo().assertIsDisplayed()
+            reveal("收起至最近三条")
             compose.onNodeWithText("收起至最近三条").performScrollTo().performClick()
             compose.onNodeWithText("十二月第1条").assertDoesNotExist()
+            reveal("11 月")
             compose.onNodeWithText("11 月").performScrollTo().performClick()
+            reveal("风小了，走路回家。")
             compose.onNodeWithText("风小了，走路回家。").performScrollTo().assertIsDisplayed()
+            reveal("展开本月其余 1 条")
             compose.onNodeWithText("展开本月其余 1 条").assertExists()
         } finally { reader.close() }
     }
@@ -2144,6 +2179,7 @@ class JournalDeviceTest {
             compose.setContent { LumoTheme {
                 JournalPage(Screen.Home(Member(77, "示例"), null, null), reader, {}) {}
             } }
+            openFixtureYear("12 月")
             compose.waitUntil(8000) { compose.onAllNodesWithText("12 月").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("12 月").performClick()
             pull()
