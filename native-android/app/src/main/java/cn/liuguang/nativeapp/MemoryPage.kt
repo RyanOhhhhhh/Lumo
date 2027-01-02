@@ -64,7 +64,7 @@ internal enum class MemoryTheme(val title: String) {
 
 @Composable
 private fun Envelope(opened: Int) {
-    val motion = LocalDisplay.current.motion
+    val motion = LocalMotionEnabled.current
     val progress = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(opened,motion) {
         progress.snapTo(0f)
@@ -346,7 +346,7 @@ internal fun MemoryPage(state: MemoryState, entries: List<Entry>, reader: Journa
                     }
                 }
                 StoryCard(entry, reader, revision, Modifier.fillMaxWidth().then(
-                    if (state.section == 1 && surprise != null && LocalDisplay.current.motion)
+                    if (state.section == 1 && surprise != null && LocalMotionEnabled.current)
                         Modifier.animateItem(fadeInSpec = androidx.compose.animation.core.tween(320))
                     else Modifier)) { open(entry) }
             }

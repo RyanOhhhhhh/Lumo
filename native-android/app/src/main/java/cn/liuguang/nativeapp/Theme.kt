@@ -84,6 +84,13 @@ internal fun journalColors(palette: Int,dark: Boolean): androidx.compose.materia
 
 @Composable
 internal fun LumoTheme(content: @Composable () -> Unit) {
+    var systemMotion by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(android.animation.ValueAnimator.areAnimatorsEnabled())
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        systemMotion = android.animation.ValueAnimator.areAnimatorsEnabled()
+        onPauseOrDispose {}
+    }
     val context = LocalContext.current
     val store = remember(context) { context.getSharedPreferences("reading", 0) }
     var options by remember(store) { mutableStateOf(DisplayOptions.read(store)) }
@@ -99,7 +106,8 @@ internal fun LumoTheme(content: @Composable () -> Unit) {
     }
     val density = LocalDensity.current
     val factor = when (options.size) { 0 -> .92f; 2 -> 1.12f; else -> 1f }
-    CompositionLocalProvider(LocalNight provides dark,LocalDisplay provides options, LocalChangeDisplay provides {
+    CompositionLocalProvider(LocalMotionEnabled provides (systemMotion && options.motion),
+        LocalNight provides dark,LocalDisplay provides options, LocalChangeDisplay provides {
         options = it
         it.save(store)
     }, LocalDensity provides Density(density.density, density.fontScale * factor)) {

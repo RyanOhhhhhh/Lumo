@@ -136,7 +136,9 @@ internal fun EditPage(entry: Entry, reader: JournalReader, expired: () -> Unit, 
         }
         if (reviewed && patch.length() == 0) Text("内容与当前记录一致，无需提交。可丢弃本机修改。")
         OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), enabled = !busy,
-            label = { Text("正文") }, minLines = 5)
+            label = { Text("正文") }, minLines = 5,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = LocalDisplay.current.leading(25)))
+        WritingTools(text, !busy) { text = it }
         OutlinedTextField(place, { place = it }, Modifier.fillMaxWidth(), enabled = !busy,
             label = { Text("地点名称（保留坐标）") }, singleLine = true)
         TextButton({ chooseDate(context, time) { time = it } }, enabled = !busy) {

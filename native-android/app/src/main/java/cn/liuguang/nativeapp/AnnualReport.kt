@@ -45,7 +45,7 @@ internal fun AnnualReport(review:YearReview,reader:JournalReader,revision:Int,cl
     val leaves=remember(review,marks,stars) { memoryLeaves(review.rows,Book(review.year),marks,stars) }
     val pager=rememberPagerState(pageCount={leaves.size+2})
     val scope=rememberCoroutineScope()
-    val motion=LocalDisplay.current.motion
+    val motion=LocalMotionEnabled.current
     val colors=MaterialTheme.colorScheme
     var dates by remember { mutableStateOf(false) }
     var places by remember { mutableStateOf(false) }

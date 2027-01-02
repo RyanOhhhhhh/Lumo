@@ -168,7 +168,7 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                             modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp)
                                 .semantics { contentDescription = "记录正文" },
                             readOnly = !enabled, textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = colors.onSurface, fontSize = 18.sp, lineHeight = 29.sp
+                                color = colors.onSurface, fontSize = 18.sp, lineHeight = LocalDisplay.current.leading(29)
                             ), maxLines = 12, cursorBrush = SolidColor(colors.primary),
                             decorationBox = { field ->
                                 Box {
@@ -178,6 +178,9 @@ internal fun EditorPage(editor: Editor, actions: MediaActions, reader: JournalRe
                                 }
                             }
                         )
+                        key(draft.key) {
+                            WritingTools(draft.text, enabled) { editor.edit(editor.draft.copy(text = it)) }
+                        }
                         if (draft.photos.isNotEmpty()) {
                             if (enabled && draft.photos.size > 1) {
                                 if (editor.prefs.drafts) TextButton({ focus.clearFocus(); grouping = true }) {

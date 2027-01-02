@@ -46,7 +46,7 @@ internal fun dailyHighlight(entries: List<Entry>, today: LocalDate): Entry? {
 
 @Composable
 internal fun Modifier.pageMotion(section: Int): Modifier {
-    if (!LocalDisplay.current.motion) return this
+    if (!LocalMotionEnabled.current) return this
     val progress = remember { Animatable(1f) }
     var previous by remember { mutableIntStateOf(section) }
     var direction by remember { mutableIntStateOf(1) }

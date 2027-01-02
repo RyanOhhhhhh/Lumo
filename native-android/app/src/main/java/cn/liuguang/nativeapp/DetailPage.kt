@@ -161,7 +161,7 @@ internal fun DetailPage(
                 Text("有本机修改尚未提交，下方仍显示上次同步的内容。", color = colors.primary)
             }
             if (s.content.isNotBlank()) item {
-                SelectionContainer { Text(s.content, fontSize = 18.sp, lineHeight = 31.sp) }
+                SelectionContainer { Text(s.content, fontSize = 18.sp, lineHeight = LocalDisplay.current.leading(31)) }
             }
             if (offline && entry.photos.isNotEmpty()) item {
                 Text("点开可浏览本机缩略图和已缓存的实况", fontSize = 13.sp, color = colors.onSurfaceVariant)
@@ -232,7 +232,7 @@ internal fun LargePhoto(reader: JournalReader, photo: Photo, urls: Links, origin
 
 @Composable
 internal fun Modifier.photoEntrance(): Modifier {
-    if (!LocalDisplay.current.motion) return this
+    if (!LocalMotionEnabled.current) return this
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) { progress.animateTo(1f, tween(190)) }
     return graphicsLayer {

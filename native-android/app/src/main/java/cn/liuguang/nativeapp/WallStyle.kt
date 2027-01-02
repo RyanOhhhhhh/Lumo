@@ -29,7 +29,7 @@ internal fun WallHeading(month:YearMonth,records:List<Entry>,folded:Boolean,read
     val colors=MaterialTheme.colorScheme
     val count=remember(records) { records.sumOf { it.photos.size } }
     val angle by animateFloatAsState(if(folded) 0f else 180f,
-        tween(if(LocalDisplay.current.motion) 180 else 0),label="照片月份")
+        tween(if(LocalMotionEnabled.current) 180 else 0),label="照片月份")
     Row(Modifier.fillMaxWidth().background(colors.background).clickable(onClick=toggle)
         .heightIn(min=52.dp).padding(horizontal=6.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {

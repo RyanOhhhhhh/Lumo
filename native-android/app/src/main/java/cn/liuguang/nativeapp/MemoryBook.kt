@@ -119,7 +119,7 @@ internal fun MemoryBook(state: MemoryState, book: Book, entries: List<Entry>, re
             scope.launch { pager.scrollToPage(destination) }
         }
         val current = pages[index]
-        val animate = LocalDisplay.current.motion
+        val animate = LocalMotionEnabled.current
         LaunchedEffect(playing,pager) {
             if (!playing) return@LaunchedEffect
             if (pager.currentPage == pages.lastIndex) pager.scrollToPage(0)

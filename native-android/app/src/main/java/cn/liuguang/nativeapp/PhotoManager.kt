@@ -178,7 +178,7 @@ internal fun PhotoManager(entry: Entry, reader: JournalReader, outbox: Outbox, e
             }
         }, state = list, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
             itemsIndexed(photos, key = { _, photo -> photo.id }) { index, photo ->
-                val animate = LocalDisplay.current.motion
+                val animate = LocalMotionEnabled.current
                 val motion = if (animate) Modifier.animateItem() else Modifier
                 val emphasis by animateFloatAsState(when (index) {
                     dragging -> -1f

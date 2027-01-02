@@ -536,7 +536,7 @@ private fun Timeline(
         grouped.forEach { (year, byMonth) ->
             item("year-$year") {
                 val total=remember(byMonth) { byMonth.values.sumOf { it.size } }
-                val heading = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
+                val heading = if (LocalMotionEnabled.current) Modifier.animateItem() else Modifier
                 Row(heading.fillMaxWidth().clickable { toggleYear(year) }.padding(6.dp, 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("${year} 年", fontWeight = FontWeight.Bold, fontSize = 22.sp)
@@ -563,7 +563,7 @@ private fun Timeline(
                             Cover(cover,reader,revision,"月份封面",enableMotion=false)
                         }
                         val angle by animateFloatAsState(if (isOpen) 180f else 0f,
-                            tween(if (LocalDisplay.current.motion) 190 else 0), label = "月份折叠")
+                            tween(if (LocalMotionEnabled.current) 190 else 0), label = "月份折叠")
                         FoldArrow(isOpen,angle)
                     }
                 }
@@ -574,7 +574,7 @@ private fun Timeline(
                         contentType = { _, _ -> "story" }) { i, entry ->
                         val day = entry.localTime.toLocalDate()
                         val first = i == 0 || items[i - 1].localTime.toLocalDate() != day
-                        val card = if (LocalDisplay.current.motion) Modifier.animateItem(tween(170), tween(220), tween(130)) else Modifier
+                        val card = if (LocalMotionEnabled.current) Modifier.animateItem(tween(170), tween(220), tween(130)) else Modifier
                         Row(card.fillMaxWidth().height(IntrinsicSize.Min)) {
                             Column(Modifier.width(45.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (first) {
@@ -599,7 +599,7 @@ private fun Timeline(
                     }
                 }
                 if (month in expanded && preview) item("more-$month") {
-                    val toggle = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
+                    val toggle = if (LocalMotionEnabled.current) Modifier.animateItem() else Modifier
                     TextButton(togglePreview, toggle.fillMaxWidth()) {
                         Text(if (showAll) "收起至最近三条" else "展开本月其余 ${items.size - PREVIEW_COUNT} 条")
                     }
@@ -627,7 +627,7 @@ internal fun StoryCard(entry: Entry, reader: JournalReader, revision: Int, modif
             }
             MarkLabel(reader.organizer.rows[s.id])
             if (s.content.isNotBlank()) Text(markedText(searchExcerpt(s.content,terms),terms), maxLines = 4, overflow = TextOverflow.Ellipsis,
-                fontSize = 16.sp, lineHeight = 25.sp)
+                fontSize = 16.sp, lineHeight = LocalDisplay.current.leading(25))
             val count = entry.photos.size
             if (count >= 3) Row(Modifier.fillMaxWidth().aspectRatio(1.62f).clip(RoundedCornerShape(15.dp)),
                 horizontalArrangement=Arrangement.spacedBy(4.dp)) {

@@ -227,7 +227,7 @@ private fun WallGrid(months: Map<java.time.YearMonth,List<Entry>>,compact: Boole
                 val date=entry.localTime.toLocalDate()
                 val firstDay=index==0 || records[index-1].localTime.toLocalDate()!=date
                 items(count, key = { entry.photos[it].id }) { i ->
-                    val tile = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
+                    val tile = if (LocalMotionEnabled.current) Modifier.animateItem() else Modifier
                     Box(tile.aspectRatio(1f).clip(RoundedCornerShape(if(compact) 7.dp else 12.dp)).clickable { view(entry.photos[i]) }) {
                         Cover(entry.photos[i], reader, revision, "${entry.localTime.toLocalDate()} 的照片",
                             enableMotion = chosen == null,wall=true,hideBadge=chosen!=null)

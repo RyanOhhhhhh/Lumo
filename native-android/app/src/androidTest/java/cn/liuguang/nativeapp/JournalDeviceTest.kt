@@ -1236,6 +1236,7 @@ class JournalDeviceTest {
             fun waitFor(label: String) = compose.waitUntil(10000) {
                 compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
             }
+            openFixtureYear("12 月")
             waitFor("早晨的第一缕光")
             compose.onNode(hasText("照片") and isSelectable()).performClick()
             compose.onNodeWithText("  2 张").assertExists()
@@ -1912,6 +1913,20 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun writingUndoRedoAndReturn() {
+        val value = androidx.compose.runtime.mutableStateOf("湖边")
+        assertEquals("3 字 · 2 段", writingStats(" 湖边\n\n🌙 "))
+        compose.setContent { LumoTheme { WritingTools(value.value, true) { value.value = it } } }
+        compose.onNodeWithText("专注书写").performClick()
+        compose.onNodeWithContentDescription("专注正文").performTextReplacement("晚风")
+        compose.onNodeWithText("撤销").performClick()
+        compose.runOnIdle { assertEquals("湖边", value.value) }
+        compose.onNodeWithText("重做").performClick()
+        compose.onNodeWithText("完成").performClick()
+        compose.runOnIdle { assertEquals("晚风", value.value) }
+        compose.onNodeWithText("专注书写").assertExists()
+    }
+
     @Test fun appearancePreviewFollowsManualModeAndRestoresDefaults() {
         val prefs = context.getSharedPreferences("reading",0)
         val previous = DisplayOptions.read(prefs)
@@ -1933,6 +1948,8 @@ class JournalDeviceTest {
             val saved = DisplayOptions.read(prefs)
             assertEquals(3,saved.palette)
             assertEquals(2,saved.brightness)
+            compose.onNodeWithText("舒展").performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(2,DisplayOptions.read(prefs).spacing) }
             compose.onNodeWithText("恢复默认外观与阅读设置").performScrollTo().performClick()
             assertEquals(DisplayOptions(),DisplayOptions.read(prefs))
         } finally { previous.save(prefs) }

@@ -31,7 +31,7 @@ internal fun JournalNav(active: Int, select: (Int) -> Unit) {
                     val id = if (i == 4) 5 else i
                     val selected = active == id
                     val progress by animateFloatAsState(if (selected) 1f else 0f,
-                        tween(if (LocalDisplay.current.motion) 210 else 0), label = "选中")
+                        tween(if (LocalMotionEnabled.current) 210 else 0), label = "选中")
                     val ink = lerp(colors.onSurfaceVariant, colors.primary, progress)
                     Column(Modifier.weight(1f).selectable(selected, role = Role.Tab) { select(id) }
                         .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {

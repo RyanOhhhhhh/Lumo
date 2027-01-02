@@ -82,7 +82,7 @@ internal fun FootprintReplay(pins: List<Pin>,reader: JournalReader,revision: Int
                              open: (Entry) -> Unit,close: () -> Unit) {
     val cursor = remember(pins) { ReplayCursor(pins) }
     val camera = remember(cursor) { MapCamera().apply { setFrame(cursor.targetFrame()) } }
-    val motion = LocalDisplay.current.motion
+    val motion = LocalMotionEnabled.current
     val entry = cursor.current.entry
     fun detail(item: Entry) {
         cursor.pause()
