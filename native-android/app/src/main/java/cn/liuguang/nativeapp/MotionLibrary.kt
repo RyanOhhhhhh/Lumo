@@ -141,7 +141,7 @@ internal class MotionLibrary(context: Context, user: Long, private val fixedLimi
 
 @Composable
 internal fun BoxScope.MotionBadge(reader: JournalReader, photo: Photo, crop: Boolean = true,
-    enabled: Boolean = true, offline: Boolean = LocalPhotoOffline.current, signed: Links? = null) {
+    enabled: Boolean = true, offline: Boolean = LocalPhotoOffline.current, signed: Links? = null,wall:Boolean=false) {
     if (!reader.motion.known(photo)) return
     val play = remember(reader,photo) { InlinePlayback() }
     var holding by remember(play) { mutableStateOf(false) }
@@ -188,12 +188,12 @@ internal fun BoxScope.MotionBadge(reader: JournalReader, photo: Photo, crop: Boo
             }
         }
     }
-    val badge = Modifier.align(Alignment.BottomStart).padding(5.dp)
+    val badge = Modifier.align(if(wall) Alignment.TopStart else Alignment.BottomStart).padding(5.dp)
     Text(if (holding) "松开停止" else if (play.playing && enabled) "停止" else "实况",
         badge.background(Color.Black.copy(alpha=.64f),CircleShape)
             .then(if (enabled) Modifier.clickable(onClickLabel = if (play.playing) "停止" else "原位播放实况") {
                 if (play.playing) play.stop() else play.playing = true
-            } else Modifier).padding(horizontal=9.dp,vertical=6.dp),
+            } else Modifier).padding(horizontal=if(wall) 6.dp else 9.dp,vertical=if(wall) 4.dp else 6.dp),
         color=Color.White,style=MaterialTheme.typography.labelSmall)
 }
 

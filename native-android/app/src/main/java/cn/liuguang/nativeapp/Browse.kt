@@ -28,12 +28,12 @@ import kotlin.math.*
 
 @Composable
 internal fun Cover(photo: Photo, reader: JournalReader, revision: Int, label: String, placeholder: Boolean = true,
-    enableMotion: Boolean = true) {
+    enableMotion: Boolean = true,wall:Boolean=false,hideBadge:Boolean=false) {
     val bytes by produceState<ByteArray?>(null, reader, photo.id, revision) { value = reader.thumbnail(photo.id) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
         if (bytes != null) AsyncImage(bytes, label, reader.images, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else if (placeholder) Text("照片", fontSize = 12.sp)
-        MotionBadge(reader,photo,enabled=enableMotion)
+        if(!hideBadge) MotionBadge(reader,photo,enabled=enableMotion,wall=wall)
     }
 }
 
@@ -90,7 +90,9 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
             chosen = chosen.mapNotNull { visible[it.albumKey] }
         }
     }
-    var compact by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val preferences=remember(reader) { context.getSharedPreferences("wall-layout-${reader.userId}",0) }
+    var compact by remember(reader) { mutableStateOf(preferences.getBoolean("compact",false)) }
+    val total=remember(months) { months.values.sumOf { group -> group.sumOf { it.photos.size } } }
     var collapsed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(listOf<String>()) }
     var viewing by remember(reader) { mutableStateOf<Long?>(null) }
     viewing?.let { id ->
@@ -124,7 +126,18 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
                 FilterChip(starred,{ starred = !starred; state.requestScrollToItem(0) },{ Text("收藏夹") })
                 FilterChip(live,{ live = !live; state.requestScrollToItem(0) },{ Text("实况") })
                 FilterChip(album != null,{ picking = true },{ Text("相册") })
-            } else Text(if (offline) "已选 ${ids.size} / 20" else "按点选顺序导出",fontSize=13.sp)
+            } else {
+                Text(if (offline) "已选 ${ids.size} / 20" else "按点选顺序导出",fontSize=13.sp)
+                val anchor=chosen.lastOrNull()
+                val siblings=remember(months,anchor) {
+                    months.values.asSequence().flatten().firstOrNull { it.story.id==anchor?.storyId }?.photos.orEmpty()
+                }
+                val next=remember(chosen,siblings) { completeWallSelection(chosen,siblings) }
+                TextButton({
+                    if(next!=null) chosen=next
+                    else android.widget.Toast.makeText(context,"选同条会超过 20 张，已保留原选择",android.widget.Toast.LENGTH_SHORT).show()
+                },enabled=anchor!=null && next!=chosen,contentPadding=PaddingValues(horizontal=5.dp)) { Text("选同条") }
+            }
             Spacer(Modifier.weight(1f))
             TextButton({ if (selecting) finishSelection() else selecting = true },Modifier.width(48.dp),contentPadding=PaddingValues(0.dp)) {
                 Text(if (selecting) "取消" else "多选")
@@ -133,7 +146,7 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
         }
         if (album != null && !selecting) Row(Modifier.fillMaxWidth()) {
             TextButton({ current = null; state.requestScrollToItem(0) },Modifier.weight(1f)) {
-                Text((if (album.tag) "#" else "") + album.name + "  ·  ${months.values.sumOf { group -> group.sumOf { it.photos.size } }} 张  ×")
+                Text((if (album.tag) "#" else "") + album.name + "  ·  ${total} 张  ×")
             }
             if (!album.tag) TextButton({ managing = true }) { Text("管理相册") }
         }
@@ -151,6 +164,11 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
             }
             if (!offline) BatchBar(chosen,reader,::finishSelection)
         }
+        if (!selecting && (starred || live || album!=null)) Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            Text("筛选结果 · $total 张",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+            TextButton({ starred=false;live=false;current=null;state.requestScrollToItem(0) }) { Text("清除筛选") }
+        }
         if (starred && reader.favorites.waiting) Text("收藏更改待同步，联网后下拉刷新",Modifier.padding(8.dp),fontSize=12.sp)
         if (months.isEmpty()) Text(when {
             photos.isEmpty() -> "还没有照片"
@@ -160,7 +178,10 @@ internal fun PhotoWall(photos: List<Entry>, reader: JournalReader, revision: Int
             else -> "没有已识别的实况照片，可在大图中点「查实况」"
         }, Modifier.padding(24.dp))
         CompositionLocalProvider(LocalPhotoOffline provides offline) {
-        WallGrid(months,compact,{ compact = !compact },collapsed,{ collapsed = it },reader,revision,state,
+        WallGrid(months,compact,{
+            compact = !compact
+            preferences.edit().putBoolean("compact",compact).apply()
+        },collapsed,{ collapsed = it },reader,revision,state,
             if (selecting) chosen else null) { photo ->
             when {
                 !selecting -> viewing = photo.id
@@ -178,9 +199,10 @@ private fun WallGrid(months: Map<java.time.YearMonth,List<Entry>>,compact: Boole
                      collapsed: List<String>,fold: (List<String>) -> Unit,reader: JournalReader,revision: Int,
                      state: LazyGridState,chosen: List<Photo>?,view: (Photo) -> Unit) {
     val palette = listOf(Color(0xffc26743), Color(0xff308777), Color(0xff7666ad), Color(0xffb78328))
-    LazyVerticalGrid(GridCells.Adaptive(if (compact) 76.dp else 106.dp), modifier = Modifier.fillMaxSize(),
-        state = state, contentPadding = PaddingValues(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyVerticalGrid(GridCells.Adaptive(if (compact) 74.dp else 98.dp), modifier = Modifier.fillMaxSize(),
+        state = state, contentPadding = PaddingValues(start=10.dp,end=10.dp,bottom=94.dp),
+        horizontalArrangement = Arrangement.spacedBy(if(compact) 3.dp else 5.dp),
+        verticalArrangement = Arrangement.spacedBy(if(compact) 3.dp else 5.dp)) {
         if (months.isNotEmpty()) item("wall-controls",span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                 val anyFolded = months.keys.any { it.toString() in collapsed }
@@ -193,27 +215,22 @@ private fun WallGrid(months: Map<java.time.YearMonth,List<Entry>>,compact: Boole
         months.forEach { (month, records) ->
             val name = month.toString()
             val folded = name in collapsed
-            item("month-$month", span = { GridItemSpan(maxLineSpan) }) {
-                Row(Modifier.fillMaxWidth().clickable {
-                    fold(if (folded) collapsed - name else collapsed + name)
-                }.padding(6.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(4.dp, 18.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
-                    Text(month.format(DateTimeFormatter.ofPattern("yyyy 年 M 月")), Modifier.weight(1f).padding(start = 9.dp),
-                        fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-                    Text("${records.size} 条 · ${records.sumOf { it.photos.size }} 张",
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(if (folded) "  ›" else "  ⌄")
+            stickyHeader("month-$month") {
+                WallHeading(month,records,folded,reader,revision) {
+                    fold(if(folded) collapsed-name else collapsed+name)
                 }
             }
             if (folded) return@forEach
             records.forEachIndexed { index, entry ->
                 val tint = palette[index % palette.size]
                 val count = entry.photos.size
+                val date=entry.localTime.toLocalDate()
+                val firstDay=index==0 || records[index-1].localTime.toLocalDate()!=date
                 items(count, key = { entry.photos[it].id }) { i ->
                     val tile = if (LocalDisplay.current.motion) Modifier.animateItem() else Modifier
-                    Box(tile.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { view(entry.photos[i]) }) {
+                    Box(tile.aspectRatio(1f).clip(RoundedCornerShape(if(compact) 7.dp else 12.dp)).clickable { view(entry.photos[i]) }) {
                         Cover(entry.photos[i], reader, revision, "${entry.localTime.toLocalDate()} 的照片",
-                            enableMotion = chosen == null)
+                            enableMotion = chosen == null,wall=true,hideBadge=chosen!=null)
                         if (chosen != null) {
                             val n = chosen.indexOf(entry.photos[i]) + 1
                             if (n > 0) Box(Modifier.fillMaxSize().background(Color.Black.copy(.32f)))
@@ -223,13 +240,7 @@ private fun WallGrid(months: Map<java.time.YearMonth,List<Entry>>,compact: Boole
                         } else if (reader.favorites.contains(entry.photos[i])) Text("★",Modifier.align(Alignment.TopEnd)
                             .padding(5.dp).background(Color.Black.copy(.55f),RoundedCornerShape(10.dp))
                             .padding(horizontal=5.dp),color=Color(0xffffda87))
-                        if (count > 1) {
-                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(tint))
-                            Text("${i+1}/$count", Modifier.align(Alignment.BottomEnd).padding(6.dp)
-                                .background(Color.Black.copy(.68f), RoundedCornerShape(8.dp))
-                                .border(1.5.dp, tint, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp),
-                                color = Color.White, fontSize = 11.sp)
-                        }
+                        WallCaption(if(firstDay && i==0) date.dayOfMonth else null,i,count,tint,compact)
                     }
                 }
             }

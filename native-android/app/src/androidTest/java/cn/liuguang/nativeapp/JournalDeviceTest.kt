@@ -685,6 +685,35 @@ class JournalDeviceTest {
         } finally { reader.motion.clear(); reader.close(); clip.delete() }
     }
 
+    @Test fun wallFoldSelectAndReset() {
+        val uid=-67007L
+        val prefs=context.getSharedPreferences("wall-layout-$uid",0)
+        prefs.edit().clear().apply()
+        val reader=JournalReader(context,uid,LumoApi(),"fixture",memory())
+        val entry=parseEntry(JSONObject(item)).entry
+        try {
+            compose.setContent { LumoTheme {
+                PhotoWall(listOf(entry),reader,0,androidx.compose.foundation.lazy.grid.rememberLazyGridState(),true) {}
+            } }
+            fun tap(label:String)=compose.onNodeWithText(label).performClick()
+            compose.onNodeWithText("1日").assertExists()
+            preview("wall67")
+            tap("全部收起")
+            compose.onNodeWithText("1/2").assertDoesNotExist()
+            compose.onNodeWithText("全部展开").performClick()
+            tap("紧凑排列")
+            assertTrue(prefs.getBoolean("compact",false))
+            tap("多选")
+            tap("2/2")
+            tap("选同条")
+            compose.onNodeWithText("已选 2 / 20").assertExists()
+            tap("取消")
+            tap("收藏夹")
+            tap("清除筛选")
+            compose.onNodeWithText("1/2").assertExists()
+        } finally { prefs.edit().clear().apply();reader.close() }
+    }
+
     @Test fun offlineAlbumAndBatchStars() {
         val uid = -37043L
         val reader = JournalReader(context,uid,LumoApi(),"fixture",memory())
