@@ -285,6 +285,14 @@ internal fun FootprintMap(pins: List<Pin>, camera: MapCamera, reader: JournalRea
                           offline: Boolean, open: (Entry) -> Unit, route: Boolean = false, fog: Boolean = false,
                           playback: ReplayCursor? = null, launchReplay: (() -> Unit)? = null) {
     var group by remember(pins) { mutableStateOf(emptyList<Pin>()) }
+    val index=remember(pins) {
+        mutableStateOf(if(pins.size<512) PinIndex(pins) else null)
+    }
+    LaunchedEffect(index) {
+        if(index.value==null) index.value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            PinIndex(pins)
+        }
+    }
     if (group.isNotEmpty()) AlertDialog(onDismissRequest = { group = emptyList() },
         title = { Text("附近的 ${group.size} 条记录 · ${group.sumOf { it.entry.photos.size }} 张") },
         text = {
@@ -297,7 +305,7 @@ internal fun FootprintMap(pins: List<Pin>, camera: MapCamera, reader: JournalRea
                             Cover(entry.photos.first(), reader, revision, "首图")
                         }
                         Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                            Text(entry.localTime.format(DateTimeFormatter.ofPattern("MM-dd HH:mm")) +
+                            Text(entry.localTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) +
                                 " · ${entry.photos.size} 张", color = MaterialTheme.colorScheme.primary)
                             Text(entry.story.place ?: entry.story.content, maxLines = 2)
                         }
@@ -305,8 +313,11 @@ internal fun FootprintMap(pins: List<Pin>, camera: MapCamera, reader: JournalRea
                 }
             }
         }, dismissButton = {
-            if (group.any { it.x != group.first().x || it.y != group.first().y }) TextButton({
+            if (camera.zoom<18 && group.any { it.x != group.first().x || it.y != group.first().y }) TextButton({
+                playback?.manual()
+                val closer=(camera.zoom+1).coerceAtMost(18.0)
                 camera.fit(group,180.0,210.0)
+                camera.zoom=max(closer,camera.zoom)
                 group = emptyList()
             }) { Text("放大这片区域") }
         }, confirmButton = { TextButton({ group = emptyList() }) { Text("关闭") } })
@@ -317,7 +328,8 @@ internal fun FootprintMap(pins: List<Pin>, camera: MapCamera, reader: JournalRea
         LaunchedEffect(camera) { if (camera.zoom == 0.0) fit() }
         val density = LocalDensity.current.density
         val frame by mapViewport(camera)
-        var failed by remember(frame, offline) { mutableStateOf(false) }
+        var failed by remember(offline) { mutableStateOf(false) }
+        var retry by remember { mutableIntStateOf(0) }
         Box(Modifier.fillMaxSize().pointerInput(camera, w, h) {
             detectTransformGestures { center, pan, scale, _ ->
                 playback?.manual()
@@ -329,29 +341,37 @@ internal fun FootprintMap(pins: List<Pin>, camera: MapCamera, reader: JournalRea
             }
         }) {
             if (!offline && frame.zoom > 0) {
-                MapTiles(camera, frame, w, h, density, reader) { failed = true }
+                MapTiles(camera, frame, w, h, density, reader,retry) { failed = it }
             }
-            val clusters = remember(pins, frame, w, h) { groups(pins, frame, w, h) }
-            if (fog && frame.zoom > 0) FogLayer(clusters,frame,camera,density)
+            val window=frame.markerWindow()
+            val source=index.value
+            val clusters=remember(source,window,w,h) {
+                if(frame.zoom<=0 || source==null) emptyList() else source.clusters(window,w,h)
+            }
+            if (fog && frame.zoom > 0) FogLayer(clusters,window,camera,density)
             if (route) TripLine(pins,camera)
             if (playback != null) TripLine(playback.trail(),camera)
+            val liveWorld=remember(camera) { derivedStateOf { camera.world } }
             clusters.forEach { nearby ->
                 val pin = nearby.first()
                 key(pin.entry.story.id) {
+                val total=remember(nearby) { nearby.sumOf { it.entry.photos.size } }
+
                 Surface(onClick = { if (nearby.size == 1) open(pin.entry) else group = nearby },
                     modifier = Modifier.size(48.dp).graphicsLayer {
-                        translationX = (((pin.x-camera.x)*camera.world+w/2-24)*density).toFloat()
-                        translationY = (((pin.y-camera.y)*camera.world+h/2-24)*density).toFloat()
+                        val world=liveWorld.value
+                        translationX = (((pin.x-camera.x)*world+w/2-24)*density).toFloat()
+                        translationY = (((pin.y-camera.y)*world+h/2-24)*density).toFloat()
                     },
                     shape = RoundedCornerShape(13.dp), border = BorderStroke(2.dp, Color.White), shadowElevation = 4.dp) {
                     Box {
-                        Cover(pin.entry.photos.first(), reader, revision, pin.entry.story.place ?: "足迹照片",enableMotion=false)
+                        Cover(pin.entry.photos.first(), reader, revision, pin.entry.story.place ?: "足迹照片",enableMotion=false,hideBadge=true)
                         if (route && (pins.first() in nearby || pins.last() in nearby)) {
                             val label = if (pins.first() in nearby && pins.last() in nearby) "起终" else if (pins.first() in nearby) "起" else "终"
                             Text(label,Modifier.align(Alignment.TopStart).background(Color.Black.copy(.7f)).padding(horizontal=4.dp),
                                 color=Color.White,fontSize=11.sp)
                         }
-                        if (nearby.size > 1) Text("${nearby.sumOf { it.entry.photos.size }}张", Modifier.align(Alignment.BottomEnd)
+                        if (nearby.size > 1) Text("${total}张", Modifier.align(Alignment.BottomEnd)
                             .background(MaterialTheme.colorScheme.primary).padding(horizontal = 5.dp),
                             color = MaterialTheme.colorScheme.onPrimary, fontSize = 12.sp)
                     }
@@ -370,11 +390,16 @@ internal fun FootprintMap(pins: List<Pin>, camera: MapCamera, reader: JournalRea
                 if (launchReplay != null && pins.size>1) TextButton(launchReplay,contentPadding=PaddingValues(4.dp)) {
                     Text("回放")
                 }
-                Text(if (offline) "离线" else "© 高德地图", Modifier.padding(end = 12.dp), fontSize = 11.sp)
+                if(offline) Text("离线", Modifier.padding(end = 12.dp), fontSize = 11.sp)
             }
         }
+        if(!offline) Surface(Modifier.align(Alignment.BottomStart).padding(start=4.dp,bottom=66.dp),
+            color=MaterialTheme.colorScheme.surface.copy(alpha=.86f),shape=RoundedCornerShape(6.dp)) {
+            Text("© 高德地图",Modifier.padding(horizontal=5.dp),fontSize=11.sp)
+        }
         if (failed || offline) Surface(Modifier.align(Alignment.TopCenter), shape = RoundedCornerShape(10.dp)) {
-            Text(if (offline) "离线 · 只显示照片位置" else "部分底图加载失败", Modifier.padding(8.dp))
+            if(offline) Text("离线 · 只显示照片位置", Modifier.padding(8.dp))
+            else TextButton({ failed=false;retry++ }) { Text("部分底图加载失败 · 重试") }
         }
     }
 }

@@ -40,8 +40,9 @@ internal fun groups(pins: List<Pin>, frame: Frame, width: Double, height: Double
         val x = (pin.x-frame.x)*frame.world
         val y = (pin.y-frame.y)*frame.world
         if (abs(x) > width/2+50 || abs(y) > height/2+50) continue
-        val col = floor(x/56).toInt()
-        val row = floor(y/56).toInt()
+        // World-anchored buckets keep the same neighbours while panning.
+        val col = floor(pin.x*frame.world/56).toInt()
+        val row = floor(pin.y*frame.world/56).toInt()
         var match: MutableList<Pin>? = null
         search@ for (i in col-1..col+1) for (j in row-1..row+1) {
             val near = cells[i to j] ?: continue
@@ -63,8 +64,14 @@ internal data class Tile(val x: Int, val y: Int, val z: Int) {
 internal fun tileLevel(zoom: Double, density: Float) =
     (zoom + log2(density.toDouble())).roundToInt().coerceIn(1,18)
 
-internal fun Frame.tiles(w: Double, h: Double, density: Float): List<Tile> {
-    val z = tileLevel(zoom, density)
+internal fun stableTileLevel(zoom:Double,density:Float,previous:Int):Int {
+    val requested=zoom+log2(density.toDouble())
+    // Switch up before labels stretch too far, but require a wider reversal to switch back.
+    return if(requested-previous in -0.75..0.42) previous
+        else (requested+0.10).roundToInt().coerceIn(1,18)
+}
+
+internal fun Frame.tiles(w: Double, h: Double, density: Float,z:Int=tileLevel(zoom,density)): List<Tile> {
     val count = 1 shl z
     fun range(center: Double, size: Double): IntRange {
         val radius = size/2/world
@@ -78,17 +85,20 @@ internal fun Frame.tiles(w: Double, h: Double, density: Float): List<Tile> {
 // Only the draw pass tracks continuous gestures. Keep the previous tiles until replacements arrive.
 @Composable
 internal fun MapTiles(camera: MapCamera, frame: Frame, w: Double, h: Double, density: Float,
-                      reader: JournalReader, failed: () -> Unit) {
+                      reader: JournalReader, retry:Int, failed: (Boolean) -> Unit) {
     val context = LocalContext.current
     val cache = remember(reader) { LruCache<Tile, ImageBitmap>(72) }
     val images = remember(reader) { mutableStateMapOf<Tile, ImageBitmap>() }
     val limit = remember { Semaphore(5) }
-    val tiles = remember(frame,w,h,density) { frame.tiles(w,h,density) }
+    val previous=remember(reader,density) { intArrayOf(tileLevel(frame.zoom,density)) }
+    val level=stableTileLevel(frame.zoom,density,previous[0])
+    SideEffect { previous[0]=level }
+    val tiles = remember(frame,w,h,density,level) { frame.tiles(w,h,density,level) }
     val viewport by rememberUpdatedState(frame)
     val onFailure by rememberUpdatedState(failed)
     // A pan often changes only one row. Keep overlapping requests and cancel those off screen.
     for (tile in tiles) key(tile) {
-        LaunchedEffect(reader, tile) {
+        LaunchedEffect(reader, tile, retry) {
             if (tile in images) return@LaunchedEffect
             val hit = cache.get(tile)
             if (hit != null) {
@@ -97,6 +107,7 @@ internal fun MapTiles(camera: MapCamera, frame: Frame, w: Double, h: Double, den
             }
             val request = ImageRequest.Builder(context).data(tile.url).size(256,256)
                 .allowHardware(false).build()
+            var attempts=0
             while (true) {
                 val drawable = limit.withPermit { reader.images.execute(request).drawable }
                 ensureActive()
@@ -108,10 +119,14 @@ internal fun MapTiles(camera: MapCamera, frame: Frame, w: Double, h: Double, den
                     images[tile] = image
                     break
                 }
-                onFailure()
-                val atFailure = viewport
-                delay(1000)
-                snapshotFlow { viewport }.first { it != atFailure }
+                if(++attempts<=2) {
+                    delay(if(attempts==1) 900L else 2400L)
+                } else {
+                    onFailure(true)
+                    val atFailure = viewport
+                    snapshotFlow { viewport }.first { it != atFailure }
+                    attempts=0
+                }
             }
         }
     }
@@ -121,12 +136,13 @@ internal fun MapTiles(camera: MapCamera, frame: Frame, w: Double, h: Double, den
         stale.drop(80).forEach { images.remove(it) }
         snapshotFlow { wanted.all { it in images } }.first { it }
         stale.forEach { images.remove(it) }
+        onFailure(false)
     }
     Canvas(Modifier.fillMaxSize()) {
         val world = camera.world*density
         val cx = camera.x
         val cy = camera.y
-        val target = tileLevel(frame.zoom, density)
+        val target = level
         fun drawLevel(current: Boolean) {
             images.forEach { (tile, image) ->
                 if ((tile.z == target) != current) return@forEach

@@ -42,7 +42,8 @@ internal fun LocationPicker(reader: JournalReader, initial: Point?, close: () ->
                     val w = maxWidth.value.toDouble()
                     val h = maxHeight.value.toDouble()
                     val density = LocalDensity.current.density
-                    var failed by remember(frame) { mutableStateOf(false) }
+                    var failed by remember { mutableStateOf(false) }
+                    var retry by remember { mutableIntStateOf(0) }
                     Box(Modifier.fillMaxSize().pointerInput(camera,w,h) {
                         detectTapGestures { tap ->
                             camera.x = (camera.x + (tap.x/density - w/2)/camera.world).coerceIn(0.0,1.0)
@@ -58,7 +59,7 @@ internal fun LocationPicker(reader: JournalReader, initial: Point?, close: () ->
                             camera.y = (camera.y + (center.y/density-h/2)*factor - pan.y/density/camera.world).coerceIn(0.0,1.0)
                             touched = true
                         }
-                    }) { MapTiles(camera, frame, w, h, density, reader) { failed = true } }
+                    }) { MapTiles(camera, frame, w, h, density, reader,retry) { failed = it } }
                     val ink = MaterialTheme.colorScheme.primary
                     Canvas(Modifier.size(34.dp).align(Alignment.Center)) {
                         for ((color, width) in listOf(androidx.compose.ui.graphics.Color.White to 5.dp, ink to 2.dp)) {
@@ -68,7 +69,9 @@ internal fun LocationPicker(reader: JournalReader, initial: Point?, close: () ->
                             drawLine(color, center-dy, center+dy, width.toPx())
                         }
                     }
-                    if (failed) Surface { Text("部分底图加载失败，请核对后再选点") }
+                    if (failed) Surface {
+                        TextButton({ failed=false;retry++ }) { Text("部分底图加载失败 · 重试") }
+                    }
                     Surface(Modifier.align(Alignment.BottomCenter).padding(10.dp), shape = MaterialTheme.shapes.large) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton({ camera.zoom = (camera.zoom-1).coerceAtLeast(1.0) }) { Text("−") }

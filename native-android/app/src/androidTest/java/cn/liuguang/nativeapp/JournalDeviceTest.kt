@@ -1402,6 +1402,25 @@ class JournalDeviceTest {
         } finally { pages.forEach { it.file.delete() } }
     }
 
+    @Test fun mapRetryDoesNotPickLocation() {
+        val attempts=java.util.concurrent.atomic.AtomicInteger()
+        val client=OkHttpClient.Builder().addInterceptor { chain ->
+            attempts.incrementAndGet()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(503).message("offline")
+                .body("".toResponseBody()).build()
+        }.build()
+        val reader=JournalReader(context,-68001L,LumoApi(transport=client),"fixture",memory())
+        try {
+            compose.setContent { LumoTheme { LocationPicker(reader,null,{}) {} } }
+            val retry="部分底图加载失败 · 重试"
+            compose.waitUntil(20000) {compose.onAllNodesWithText(retry).fetchSemanticsNodes().isNotEmpty()}
+            val before=attempts.get()
+            compose.onNodeWithText(retry).performClick()
+            compose.waitUntil(10000) {attempts.get()>before}
+            compose.onNodeWithText("使用此位置").assertIsNotEnabled()
+        } finally {reader.close()}
+    }
+
     @Test fun manualMapSelectionRequiresAction() {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(404).message("missing")
