@@ -416,6 +416,92 @@ class JournalDeviceTest {
         } finally { reader.close() }
     }
 
+    @Test fun studioMovie() {
+        val target=java.io.File.createTempFile("test-movie",".mp4",context.cacheDir)
+        val live=java.io.File.createTempFile("test-live",".mp4",context.cacheDir)
+        val bitmap=Bitmap.createBitmap(160,120,Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.RED)
+        val bytes=ByteArrayOutputStream().also {bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}.toByteArray()
+        bitmap.recycle()
+        val music=java.io.File.createTempFile("test-audio",".mp4",context.cacheDir)
+        InstrumentationRegistry.getInstrumentation().context.assets.open("motion-fixture.mp4").use { input ->
+            music.outputStream().use { input.copyTo(it) }
+        }
+        val scene=Scene(Photo(1,1,0,160,120),"留光")
+        try {
+            kotlinx.coroutines.runBlocking {
+                makeFilm(context,live,listOf(scene),null,{null},{bytes},{})
+                makeFilm(context,target,listOf(scene,scene.copy(photo=scene.photo.copy(id=2))),android.net.Uri.fromFile(music),
+                    {if(it.id==1L) live else null},{bytes},{})
+            }
+            val frames=android.media.MediaMetadataRetriever()
+            try {
+                frames.setDataSource(target.path)
+                assertEquals("yes",frames.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO))
+                val duration=frames.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+                assertTrue(duration in 5800L..6200L)
+                for(time in listOf(500000L,4500000L)) {
+                    val frame=frames.getFrameAtTime(time,android.media.MediaMetadataRetriever.OPTION_CLOSEST)!!
+                    assertTrue(android.graphics.Color.red(frame.getPixel(320,240))>180)
+                    frame.recycle()
+                }
+            } finally { frames.release() }
+        } finally {target.delete();live.delete();music.delete()}
+    }
+
+    @Test fun studioVoice() {
+        val shelf=VoiceShelf(context,-6501)
+        val note=Voice(text="测试",sound=ByteArray(32000) {it.toByte()})
+        var restored:Voice?=null
+        try {
+            shelf.save(note)
+            val pass="fixture-pass-65"
+            val data=shelf.backup(shelf.load(note.id),pass)
+            assertTrue(runCatching { VoiceShelf(context,-6502).restore(data,pass) }.isFailure)
+            shelf.save(note.copy(sound=byteArrayOf()))
+            assertTrue(shelf.load(note.id).sound.isEmpty())
+            shelf.delete(note.id)
+            assertFalse(note.id in shelf.list())
+            val copy=shelf.restore(data,pass)
+            restored=copy
+            assertArrayEquals(note.sound,copy.sound)
+            assertEquals(note.text,copy.text)
+        } finally {shelf.delete(note.id);restored?.let {shelf.delete(it.id)}}
+    }
+
+    @Test fun studioLabels() {
+        val bitmap=Bitmap.createBitmap(128,128,Bitmap.Config.ARGB_8888)
+        val labeler=com.google.mlkit.vision.label.ImageLabeling.getClient(com.google.mlkit.vision.label.defaults.ImageLabelerOptions.DEFAULT_OPTIONS)
+        try {
+            val image=com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap,0)
+            com.google.android.gms.tasks.Tasks.await(labeler.process(image),30,java.util.concurrent.TimeUnit.SECONDS)
+        } finally {labeler.close();bitmap.recycle()}
+    }
+
+    @Test fun studioScreens() {
+        val reader=JournalReader(context,-6503L,LumoApi(),"fixture",memory())
+        val entries=listOf(parseEntry(JSONObject(item)).entry)
+        val page=androidx.compose.runtime.mutableIntStateOf(0)
+        try {
+            compose.setContent {
+                when(page.intValue) {
+                    0 -> Cinema(entries,reader,0,true)
+                    1 -> Subjects(entries,reader,0)
+                    else -> VoicePage(reader.userId)
+                }
+            }
+            compose.onNodeWithText("按时间选取前 30 张").performClick()
+            compose.onNodeWithText("生成预览").assertIsEnabled()
+            compose.runOnIdle {page.intValue=1}
+            compose.onAllNodesWithText("纠正")[0].performClick()
+            compose.onAllNodesWithText("猫").onLast().performClick()
+            compose.onNodeWithText("清空标签").performClick()
+            compose.onNodeWithText("清空").performClick()
+            compose.runOnIdle {page.intValue=2}
+            compose.onNodeWithText("开始录音").assertExists()
+        } finally {reader.close()}
+    }
+
     @Test fun annualPages() {
         val reader=JournalReader(context,-64047L,LumoApi(),"fixture",memory())
         val row=parseEntry(JSONObject(item)).entry.copy(photos=emptyList())
